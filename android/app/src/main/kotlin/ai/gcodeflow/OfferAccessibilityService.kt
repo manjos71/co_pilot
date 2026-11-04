@@ -2,22 +2,109 @@ package ai.gcodeflow
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 /**
  * Lê os textos visíveis dos apps de corrida (Uber, 99, inDrive), extrai a oferta,
  * avalia com o Semáforo configurado e exibe a tarja de recomendação.
- * Não toca na tela nem aceita corridas automaticamente.
+ * Suporta TELA DIVIDIDA (multi-window): a tarja fica contida no espaço de cada app.
+ * Salva automaticamente capturas de tela organizadas por plataforma.
+ * Destrói a tarja imediatamente ao recusar ou aceitar a corrida ou quando a oferta sumir da tela.
  */
 class OfferAccessibilityService : AccessibilityService() {
     private lateinit var store: Store
     private lateinit var overlay: OverlayController
 
     private var lastScanAt = 0L
-    private var lastSignature: String? = null
-    private var lastSignatureAt = 0L
-    private var dismissedSignature: String? = null
+    private var lastWindowScanAt = 0L
+    private val lastSignatures = ConcurrentHashMap<String, String>()
+    private val dismissedSignatures = ConcurrentHashMap<String, String>()
+    private val dismissedPrices = ConcurrentHashMap<String, Double>()
+    private val dismissedUntil = ConcurrentHashMap<String, Long>()
+    private val nullScansCount = ConcurrentHashMap<String, Int>()
+
+    private val windowBoundsCache = ConcurrentHashMap<String, Rect>()
+    private val windowBoundsCacheTime = ConcurrentHashMap<String, Long>()
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    @Volatile
+    private var isCapturingScreenshot = false
+    private var lastScreenshotTime = 0L
+    private var lastCapturedSignature: String? = null
+    private var lastDebugLogAt = 0L
+
+    private val testReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == "ai.gcodeflow.TEST_OVERLAY" || intent?.action == "ai.gcodeflow.copilot.TEST_OVERLAY") {
+                val source = intent.getStringExtra("source") ?: "Uber"
+                val extras = intent.extras
+                val price = (extras?.get("price") as? Number)?.toDouble() ?: 19.41
+                val totalKm = (extras?.get("totalKm") as? Number)?.toDouble() ?: 8.7
+                val totalMin = (extras?.get("totalMin") as? Number)?.toInt() ?: 26
+                val rating = if (extras?.containsKey("rating") == true) (extras.get("rating") as? Number)?.toDouble() else 4.89
+                val matchedBlacklist = extras?.getString("matchedBlacklist")
+                val rawTexts = extras?.getStringArrayList("rawTexts") ?: (extras?.getString("address")?.let { arrayListOf(it) } ?: arrayListOf())
+                if (matchedBlacklist != null && !rawTexts.contains(matchedBlacklist)) {
+                    rawTexts.add(matchedBlacklist)
+                }
+
+                val offer = Offer(
+                    source = source,
+                    price = price,
+                    pickupKm = 1.2,
+                    pickupMin = 4,
+                    tripKm = (totalKm - 1.2).coerceAtLeast(0.1),
+                    tripMin = (totalMin - 4).coerceAtLeast(1),
+                    rating = rating,
+                    rawTexts = rawTexts,
+                )
+                val settings = store.settings()
+                val evaluation = if (matchedBlacklist != null) {
+                    Evaluation(
+                        overallStatus = SemaforoStatus.PURPLE,
+                        kmStatus = SemaforoStatus.PURPLE,
+                        hourStatus = SemaforoStatus.PURPLE,
+                        ratingStatus = SemaforoStatus.GOOD,
+                        matchedBlacklist = matchedBlacklist,
+                        perKm = price / totalKm,
+                        perHour = price / (totalMin / 60.0),
+                        totalKm = totalKm,
+                        totalMin = totalMin,
+                        score = 0,
+                        verdict = Verdict.REJECT,
+                    )
+                } else {
+                    DecisionEngine.evaluate(offer, settings)
+                }
+                val windowBounds = findPlatformWindowBounds(source)
+                android.util.Log.i("CoPilot", "Disparando teste de tarja via Broadcast: $source R$$price, bounds=$windowBounds, status=${evaluation.overallStatus}")
+                overlay.show(
+                    source = source,
+                    offer = offer,
+                    e = evaluation,
+                    windowBounds = windowBounds,
+                    durationSeconds = settings.overlayDurationSeconds,
+                ) {
+                    android.util.Log.i("CoPilot", "Tarja de teste destruída ao toque do motorista.")
+                }
+            }
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -25,7 +112,20 @@ class OfferAccessibilityService : AccessibilityService() {
         overlay = OverlayController(this)
         instance = this
 
-        // Configuração dinâmica para habilitar leitura de janelas interativas (popups, diálogos do Uber e 99)
+        try {
+            val filter = IntentFilter().apply {
+                addAction("ai.gcodeflow.TEST_OVERLAY")
+                addAction("ai.gcodeflow.copilot.TEST_OVERLAY")
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(testReceiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(testReceiver, filter)
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("CoPilot", "Erro ao registrar testReceiver: ${e.message}")
+        }
+
         try {
             val info = serviceInfo ?: AccessibilityServiceInfo()
             info.eventTypes = AccessibilityEvent.TYPES_ALL_MASK
@@ -34,112 +134,539 @@ class OfferAccessibilityService : AccessibilityService() {
                     AccessibilityServiceInfo.DEFAULT or
                     AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
                     AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
-            info.notificationTimeout = 100
+            info.notificationTimeout = 16
             serviceInfo = info
+            ScreenshotHelper.ensureFoldersExist(this)
             android.util.Log.i("CoPilot", "Serviço de Acessibilidade do Co-Pilot conectado com sucesso!")
         } catch (_: Exception) {}
     }
 
     fun showTestOverlay(offer: Offer, e: Evaluation) {
         if (::overlay.isInitialized) {
-            overlay.show(offer, e)
+            val settings = store.settings()
+            val platformKey = offer.source.lowercase().trim()
+            val sig = offer.signature()
+            overlay.show(
+                source = offer.source,
+                offer = offer,
+                e = e,
+                durationSeconds = settings.overlayDurationSeconds,
+            ) {
+                val dismissTime = System.currentTimeMillis()
+                dismissedSignatures[platformKey] = sig
+                dismissedPrices[platformKey] = offer.price
+                dismissedUntil[platformKey] = dismissTime + 10000L
+                android.util.Log.i("CoPilot", "Tarja de teste destruída ao toque do usuário.")
+            }
+            if (settings.saveScreenshots && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                captureScreenshot(offer.source, offer)
+            }
         }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val pkg = event?.packageName?.toString() ?: ""
-        // Ignora IMEDIATAMENTE eventos do nosso próprio aplicativo ou da nossa tarja (evita loop infinito / biruta)
-        if (pkg == packageName || pkg == "ai.gcodeflow") return
+        if (event == null) return
+        val pkg = event.packageName?.toString() ?: ""
+        if (isOurApp(pkg)) return
 
-        val now = System.currentTimeMillis()
-        if (now - lastScanAt < SCAN_INTERVAL_MS) return
-
-        val source = resolveSource(pkg) ?: return
-
-        val texts = ArrayList<String>(128)
-        val collectedRoots = HashSet<Int>()
-
-        // 1. Coleta os nós da janela principal (se não for nosso app)
-        val activeRoot = rootInActiveWindow
-        if (activeRoot != null) {
-            val rootPkg = activeRoot.packageName?.toString() ?: ""
-            if (rootPkg != packageName && rootPkg != "ai.gcodeflow") {
-                collectedRoots.add(activeRoot.hashCode())
-                collect(activeRoot, texts, 0)
-            }
-        }
-
-        // 2. Coleta de todas as janelas interativas (popups do Uber e 99, mas NUNCA a nossa própria tarja)
-        try {
-            for (window in windows) {
-                val root = window.root ?: continue
-                val rootPkg = root.packageName?.toString() ?: ""
-                if (rootPkg == packageName || rootPkg == "ai.gcodeflow") continue // NUNCA ler a própria tarja!
-                if (!collectedRoots.add(root.hashCode())) continue // Evita duplicar a mesma janela
-                collect(root, texts, 0)
-            }
-        } catch (_: Exception) {}
-
-        if (texts.isEmpty()) return
-
-        val offer = OfferParser.parse(texts, source)
-        if (offer == null) {
-            // Se estiver no inDrive e não houver corrida selecionada (ex: está na lista ou voltou da seleção),
-            // esconde a tarja imediatamente para não ficar exibindo valores da tela anterior!
-            if (source.equals("inDrive", ignoreCase = true) && overlay.isShowing()) {
-                overlay.hide()
-                lastSignature = null
+        val settings = store.settings()
+        // Se a leitura de tarja foi desativada no app pelo motorista, fecha tudo e não processa nada!
+        if (!settings.overlayEnabled) {
+            if (::overlay.isInitialized && overlay.isShowing()) {
+                overlay.hideAll()
+                lastSignatures.clear()
+                nullScansCount.clear()
             }
             return
         }
 
+        val source = resolveSource(pkg)
+        if (source != null && (System.currentTimeMillis() - lastDebugLogAt > 1500L)) {
+            android.util.Log.d("CoPilot", "Evento $source recebido: pkg=$pkg, type=${AccessibilityEvent.eventTypeToString(event.eventType)}")
+        }
+        if (source == null) {
+            // Se o usuário foi para a tela inicial (Launcher), fecha todas as tarjas ativas
+            if (isLauncher(pkg) && ::overlay.isInitialized && overlay.isShowing()) {
+                overlay.hideAll()
+                lastSignatures.clear()
+                nullScansCount.clear()
+            }
+            return
+        }
+
+        // Verifica se a respectiva plataforma está ativada nas configurações
+        if (source.equals("99", ignoreCase = true) && !settings.app99Enabled) return
+        if (source.equals("Uber", ignoreCase = true) && !settings.uberEnabled) return
+        if (source.equals("inDrive", ignoreCase = true) && !settings.inDriveEnabled) return
+
+        val platformKey = source.lowercase().trim()
+
+        // 1. DETECÇÃO IMEDIATA DE CLIQUE EM "RECUSAR" OU "ACEITAR" ("Tenho interesse", "X", etc):
+        // Destrói a tarja no exato instante do toque (0ms) sem esperar o timer de scan!
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && ::overlay.isInitialized && overlay.isShowing(source)) {
+            val isDecline = isDeclineClick(event)
+            val isAccept = isAcceptClick(event)
+            if (isDecline || isAccept) {
+                val actionName = if (isDecline) "Recusar" else "Aceitar"
+                android.util.Log.i("CoPilot", "Toque em '$actionName' detectado em $source. Destruindo tarja imediatamente!")
+                val clickTime = System.currentTimeMillis()
+                lastSignatures[platformKey]?.let {
+                    dismissedSignatures[platformKey] = it
+                    dismissedUntil[platformKey] = clickTime + 10000L
+                }
+                overlay.hide(source)
+                lastSignatures.remove(platformKey)
+                nullScansCount[platformKey] = 0
+                return
+            }
+        }
+
+        val isShowing = ::overlay.isInitialized && overlay.isShowing(source)
+        val now = System.currentTimeMillis()
+
+        // Se a tarja da plataforma já está visível na tela:
+        // Throttling de 800ms para estabilidade absoluta (evita que múltiplos eventos do mesmo card reiniciem a tarja)
+        // Se a tarja NÃO estiver visível, processa com latência ZERO (0ms) para subir instantaneamente!
+        if (isShowing && (now - lastScanAt < 800L)) return
+
+        // 2. Coleta de textos e extração com hierarquia de 3 níveis em cascata:
+        var offer: Offer? = null
+        val texts = ArrayList<String>(128)
+        var detectedBounds: Rect? = null
+
+        // Nível 1: Nó raiz do próprio evento (<1ms fast path)
+        val eventNode = event.source
+        if (eventNode != null) {
+            try {
+                var p: AccessibilityNodeInfo? = eventNode
+                while (p?.parent != null) {
+                    p = p.parent
+                }
+                val pPkg = p?.packageName?.toString() ?: ""
+                val isValidPkg = pPkg.isEmpty() || pPkg == pkg || isSameApp(pPkg, source)
+                if (p != null && isValidPkg && !isOurApp(pPkg)) {
+                    collect(p, texts, 0)
+                    if (texts.isNotEmpty()) {
+                        offer = OfferParser.parse(texts, source)
+                        if (offer != null) {
+                            val r = Rect()
+                            p.getBoundsInScreen(r)
+                            if (r.width() >= dp(180) && r.height() >= dp(180)) {
+                                detectedBounds = r
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        // Nível 2: Se o nó do evento não continha a oferta completa, busca na janela ativa (<2ms)
+        if (offer == null) {
+            val activeRoot = rootInActiveWindow
+            if (activeRoot != null) {
+                val rootPkg = activeRoot.packageName?.toString() ?: ""
+                val isValidPkg = rootPkg.isEmpty() || rootPkg == pkg || isSameApp(rootPkg, source)
+                if (isValidPkg && !isOurApp(rootPkg)) {
+                    texts.clear()
+                    collect(activeRoot, texts, 0)
+                    if (texts.isNotEmpty()) {
+                        offer = OfferParser.parse(texts, source)
+                        if (offer != null) {
+                            val r = Rect()
+                            activeRoot.getBoundsInScreen(r)
+                            if (r.width() >= dp(180) && r.height() >= dp(180)) {
+                                detectedBounds = r
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Nível 3: Janelas do sistema (ignora janelas de sistema ou handles multi-window menores que 180dp)
+        if (offer == null) {
+            texts.clear()
+            val collectedRoots = HashSet<Int>()
+            try {
+                for (window in windows) {
+                    val r = Rect()
+                    window.getBoundsInScreen(r)
+                    if (r.width() < dp(180) || r.height() < dp(180)) continue
+
+                    val root = window.root ?: continue
+                    val rootPkg = root.packageName?.toString() ?: ""
+                    if (isOurApp(rootPkg)) continue
+                    if (rootPkg.isNotEmpty() && !isSameApp(rootPkg, source)) continue
+                    if (!collectedRoots.add(root.hashCode())) continue
+
+                    val winTexts = ArrayList<String>(128)
+                    collect(root, winTexts, 0)
+                    if (winTexts.isNotEmpty()) {
+                        if (texts.isEmpty()) {
+                            texts.addAll(winTexts)
+                        }
+                        val parsed = OfferParser.parse(winTexts, source)
+                        if (parsed != null) {
+                            offer = parsed
+                            detectedBounds = r
+                            texts.clear()
+                            texts.addAll(winTexts)
+                            break
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("CoPilot", "Erro no Nível 3 (windows): ${e.message}")
+            }
+        }
+
+        // Log de diagnóstico detalhado para monitoramento live via Logcat
+        if (offer != null) {
+            android.util.Log.i("CoPilot", "✅ Oferta detectada em $source: R$ ${offer.price}, ${(offer.tripKm + offer.pickupKm)}km, ${(offer.tripMin + offer.pickupMin)}min, rating=${offer.rating}")
+        } else if (texts.isNotEmpty() && (now - lastDebugLogAt > 1000L)) {
+            lastDebugLogAt = now
+            android.util.Log.i("CoPilot", "🔍 Scan $source (${texts.size} textos): ${texts.take(12)}")
+        }
+
+        // Se após todos os níveis nenhuma oferta foi identificada:
+        if (offer == null) {
+            val count = (nullScansCount[platformKey] ?: 0) + 1
+            nullScansCount[platformKey] = count
+            // Quando a oferta sumir da tela por 5 scans consecutivos, liberamos lastSignatures
+            // para que caso a mesma oferta reapareça (ex: redispacho da Uber), ela possa ser lida sem travar.
+            if (count >= 5) {
+                lastSignatures.remove(platformKey)
+                nullScansCount[platformKey] = 0
+            }
+            return
+        }
+
+        nullScansCount[platformKey] = 0
         val sig = offer.signature()
 
-        // Se o usuário dispensou essa oferta tocando nela, não reabre enquanto for a mesma
-        if (sig == dismissedSignature) return
-
-        // Se a mesma oferta já estiver na tela, não recria a janela para não ficar piscando ("biruta")
-        if (sig == lastSignature && overlay.isShowing()) return
-
-        lastSignature = sig
-        lastSignatureAt = now
-        lastScanAt = now
-        dismissedSignature = null
-
-        val settings = store.settings()
-        val evaluation = DecisionEngine.evaluate(offer, settings)
-        store.addHistory(offer, evaluation)
-        if (settings.overlayEnabled) {
-            overlay.show(offer, evaluation) {
-                dismissedSignature = sig
+        // VERIFICAÇÃO DE DISPENSAS:
+        // Se a oferta foi dispensada pelo motorista tocando na tarja, NÃO reabre a MESMA oferta por 10s!
+        val until = dismissedUntil[platformKey] ?: 0L
+        if (now < until) {
+            val dSig = dismissedSignatures[platformKey]
+            if (sig == dSig) {
+                return
             }
+        }
+
+        if (sig == dismissedSignatures[platformKey]) return
+        // Se a corrida com esta assinatura já foi exibida, não reabre enquanto ela permanecer na tela!
+        if (sig == lastSignatures[platformKey]) return
+
+        lastSignatures[platformKey] = sig
+        lastScanAt = now
+
+        val evaluation = DecisionEngine.evaluate(offer, settings)
+
+        // 3. Obtém com precisão absoluta as coordenadas da janela da aplicação ofertante (suporte a tela dividida)
+        if (detectedBounds != null) {
+            windowBoundsCache[platformKey] = detectedBounds
+            windowBoundsCacheTime[platformKey] = now
+        }
+        val windowBounds = detectedBounds ?: findPlatformWindowBounds(source)
+
+        // 4. SOBE A TARJA IMEDIATAMENTE (0ms) no thread principal
+        if (settings.overlayEnabled) {
+            overlay.show(
+                source = source,
+                offer = offer,
+                e = evaluation,
+                windowBounds = windowBounds,
+                durationSeconds = settings.overlayDurationSeconds,
+            ) {
+                // Motorista tocou na tarja para fechar: bloqueia reabertura desta oferta por 10s!
+                val dismissTime = System.currentTimeMillis()
+                dismissedSignatures[platformKey] = sig
+                dismissedPrices[platformKey] = offer.price
+                dismissedUntil[platformKey] = dismissTime + 10000L
+                android.util.Log.i("CoPilot", "Tarja de $source destruída ao toque do motorista. Bloqueando reabertura por 10s.")
+            }
+        }
+
+        // 5. Salva histórico em segundo plano (ioExecutor) para não travar a UI!
+        ioExecutor.execute {
+            store.addHistory(offer, evaluation)
+        }
+
+        // Salva captura de tela com delay de apenas 200ms para layout estar renderizado!
+        if (settings.saveScreenshots && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val cropRect = if (windowBounds != null && !windowBounds.isEmpty) Rect(windowBounds) else null
+            mainHandler.postDelayed({
+                captureScreenshot(source, offer, cropRect)
+            }, 200L)
+        }
+    }
+
+    private fun isDeclineClick(event: AccessibilityEvent): Boolean {
+        for (t in event.text) {
+            if (matchesDecline(t.toString())) return true
+        }
+        event.contentDescription?.let {
+            if (matchesDecline(it.toString())) return true
+        }
+        try {
+            val node = event.source ?: return false
+            if (checkNodeForDecline(node)) return true
+        } catch (_: Exception) {}
+        return false
+    }
+
+    private fun checkNodeForDecline(node: AccessibilityNodeInfo): Boolean {
+        val text = node.text?.toString()
+        if (text != null && matchesDecline(text)) return true
+
+        val desc = node.contentDescription?.toString()
+        if (desc != null && matchesDecline(desc)) return true
+
+        val resId = node.viewIdResourceName?.lowercase() ?: ""
+        if (resId.contains("close") || resId.contains("dismiss") ||
+            resId.contains("reject") || resId.contains("decline") ||
+            resId.contains("recusar")) {
+            return true
+        }
+
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val cText = child.text?.toString()
+            if (cText != null && matchesDecline(cText)) return true
+            val cDesc = child.contentDescription?.toString()
+            if (cDesc != null && matchesDecline(cDesc)) return true
+            val cId = child.viewIdResourceName?.lowercase() ?: ""
+            if (cId.contains("close") || cId.contains("dismiss") || cId.contains("reject") || cId.contains("decline")) return true
+        }
+
+        return false
+    }
+
+    private fun matchesDecline(raw: String): Boolean {
+        val s = raw.lowercase().trim()
+        if (s.isEmpty()) return false
+        return s == "recusar" ||
+               s == "rejeitar" ||
+               s == "descartar" ||
+               s == "fechar" ||
+               s == "close" ||
+               s == "decline" ||
+               s == "reject" ||
+               s == "dismiss" ||
+               s == "ignorar" ||
+               s == "não aceitar" ||
+               s == "nao aceitar" ||
+               s == "x" ||
+               s == "✕" ||
+               s == "×" ||
+               s == "✕ fechar" ||
+               s.contains("recusar") ||
+               s.contains("rejeitar") ||
+               s.contains("descartar") ||
+               s.contains("não aceitar") ||
+               s.contains("nao aceitar")
+    }
+
+    private fun isAcceptClick(event: AccessibilityEvent): Boolean {
+        for (t in event.text) {
+            if (matchesAccept(t.toString())) return true
+        }
+        event.contentDescription?.let {
+            if (matchesAccept(it.toString())) return true
+        }
+        try {
+            val node = event.source ?: return false
+            val text = node.text?.toString()
+            if (text != null && matchesAccept(text)) return true
+            val desc = node.contentDescription?.toString()
+            if (desc != null && matchesAccept(desc)) return true
+        } catch (_: Exception) {}
+        return false
+    }
+
+    private fun matchesAccept(raw: String): Boolean {
+        val s = raw.lowercase().trim()
+        if (s.isEmpty()) return false
+        return s == "aceitar" ||
+               s.startsWith("aceitar") ||
+               s == "fazer viagem" ||
+               s.startsWith("fazer viagem") ||
+               s.contains("tenho interesse")
+    }
+
+    private fun findPlatformWindowBounds(source: String): Rect {
+        val platformKey = source.lowercase().trim()
+        val now = System.currentTimeMillis()
+        val cached = windowBoundsCache[platformKey]
+        if (cached != null && !cached.isEmpty && (now - (windowBoundsCacheTime[platformKey] ?: 0L) < 60000L)) {
+            return cached
+        }
+
+        val bounds = Rect()
+        try {
+            var maxArea = 0
+            for (w in windows) {
+                val r = Rect()
+                w.getBoundsInScreen(r)
+                // Ignora barras de sistema ou janelas espúrias menores que 150dp antes de tocar no root
+                if (r.width() < dp(150) || r.height() < dp(150)) continue
+
+                val root = w.root ?: continue
+                val rootPkg = root.packageName?.toString() ?: ""
+                if (isOurApp(rootPkg)) continue
+                if (!isSameApp(rootPkg, source)) continue
+
+                val area = r.width() * r.height()
+                if (area > maxArea) {
+                    maxArea = area
+                    bounds.set(r)
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("CoPilot", "Erro ao obter bounds da janela de $source: ${e.message}")
+        }
+        if (!bounds.isEmpty) {
+            windowBoundsCache[platformKey] = Rect(bounds)
+            windowBoundsCacheTime[platformKey] = now
+        }
+        return bounds
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun isOurApp(pkg: String): Boolean {
+        val p = pkg.lowercase().trim()
+        return p == packageName.lowercase() || p == "ai.gcodeflow" || p == "ai.gcodeflow.copilot"
+    }
+
+    private fun isLauncher(pkg: String): Boolean {
+        val p = pkg.lowercase()
+        return p.contains("launcher") || p.contains("home") || p.contains("trebuchet")
+    }
+
+    private fun isSameApp(pkg: String, source: String): Boolean {
+        val p = pkg.lowercase()
+        return when (source.lowercase().trim()) {
+            "uber" -> p.contains("uber")
+            "99" -> p.contains("99") || p.contains("didi")
+            "indrive" -> p.contains("indrive") || p.contains("sinet")
+            else -> false
         }
     }
 
     private fun resolveSource(pkg: String): String? {
         val p = pkg.lowercase()
         if (p.contains("ubercab") || p.contains("uber")) return "Uber"
-        if (p.contains("app99") || p.contains("taxis99") || p.contains("didi")) return "99"
+        if (p.contains("app99") || p.contains("taxis99") || p.contains("didi") || p.contains("99")) return "99"
         if (p.contains("indriver") || p.contains("indrive") || p.contains("sinet")) return "inDrive"
-
-        // Se o evento veio de um serviço do sistema ou diálogo, inspeciona as janelas em primeiro plano
-        try {
-            for (w in windows) {
-                val wp = w.root?.packageName?.toString()?.lowercase() ?: ""
-                if (wp == packageName || wp == "ai.gcodeflow") continue
-                if (wp.contains("ubercab") || wp.contains("uber")) return "Uber"
-                if (wp.contains("app99") || wp.contains("taxis99") || wp.contains("didi")) return "99"
-                if (wp.contains("indriver") || wp.contains("indrive") || wp.contains("sinet")) return "inDrive"
-            }
-        } catch (_: Exception) {}
-
         return null
+    }
+
+    private fun captureScreenshot(source: String, offer: Offer, cropBounds: Rect? = null) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+
+        val sig = offer.signature()
+        val now = System.currentTimeMillis()
+
+        // Evita capturar a mesma oferta repetidamente
+        if (sig == lastCapturedSignature && (now - lastScreenshotTime < 10000L)) {
+            return
+        }
+
+        // Se já está capturando ou intervalo mínimo do Android (< 1500ms), agenda retry
+        if (isCapturingScreenshot || (now - lastScreenshotTime < 1500L)) {
+            mainHandler.postDelayed({
+                if (sig != lastCapturedSignature && !isCapturingScreenshot) {
+                    captureScreenshot(source, offer, cropBounds)
+                }
+            }, 800L)
+            return
+        }
+
+        isCapturingScreenshot = true
+        lastCapturedSignature = sig
+        lastScreenshotTime = now
+
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                ioExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshotResult: ScreenshotResult) {
+                        isCapturingScreenshot = false
+                        lastScreenshotTime = System.currentTimeMillis()
+                        try {
+                            val hwBuffer = screenshotResult.hardwareBuffer
+                            val colorSpace = screenshotResult.colorSpace
+                            val bitmap = Bitmap.wrapHardwareBuffer(hwBuffer, colorSpace)
+                            if (bitmap != null) {
+                                // Se estiver em tela dividida, recorta EXATAMENTE a divisão da janela do app lido
+                                val processedBitmap: Bitmap = if (cropBounds != null && !cropBounds.isEmpty) {
+                                    val left = cropBounds.left.coerceIn(0, bitmap.width)
+                                    val top = cropBounds.top.coerceIn(0, bitmap.height)
+                                    val width = cropBounds.width().coerceAtMost(bitmap.width - left)
+                                    val height = cropBounds.height().coerceAtMost(bitmap.height - top)
+                                    if (width > 50 && height > 50) {
+                                        Bitmap.createBitmap(bitmap, left, top, width, height)
+                                    } else {
+                                        bitmap
+                                    }
+                                } else {
+                                    bitmap
+                                }
+
+                                // Redimensiona para metade para salvar rapidamente e economizar espaço
+                                val targetWidth = (processedBitmap.width / 2).coerceAtLeast(1)
+                                val targetHeight = (processedBitmap.height / 2).coerceAtLeast(1)
+                                val scaledBitmap = Bitmap.createScaledBitmap(processedBitmap, targetWidth, targetHeight, true)
+                                val softwareBitmap = scaledBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                scaledBitmap.recycle()
+                                if (processedBitmap !== bitmap) {
+                                    processedBitmap.recycle()
+                                }
+
+                                val savedUri = ScreenshotHelper.saveBitmap(
+                                    this@OfferAccessibilityService,
+                                    softwareBitmap,
+                                    source,
+                                    offer
+                                )
+                                android.util.Log.i("CoPilot", "Screenshot da oferta $source salvo com sucesso (recorte=${cropBounds != null}): $savedUri")
+                            } else {
+                                android.util.Log.w("CoPilot", "Bitmap nulo ao capturar screenshot")
+                            }
+                            hwBuffer.close()
+                        } catch (e: Exception) {
+                            android.util.Log.w("CoPilot", "Erro ao processar screenshot: ${e.message}")
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        isCapturingScreenshot = false
+                        android.util.Log.w("CoPilot", "Falha ao capturar screenshot automático (código $errorCode)")
+                        // Se erro for intervalo muito curto (código 3), tenta novamente após 1s
+                        if (errorCode == 3) {
+                            mainHandler.postDelayed({
+                                if (sig == lastCapturedSignature) {
+                                    lastScreenshotTime = 0L
+                                    captureScreenshot(source, offer, cropBounds)
+                                }
+                            }, 1000L)
+                        }
+                    }
+                }
+            )
+        } catch (e: Exception) {
+            isCapturingScreenshot = false
+            android.util.Log.w("CoPilot", "Falha na chamada takeScreenshot: ${e.message}")
+        }
     }
 
     private fun collect(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int) {
         if (node == null || depth > MAX_DEPTH || out.size >= MAX_TEXTS) return
         val nodePkg = node.packageName?.toString() ?: ""
-        if (nodePkg == packageName || nodePkg == "ai.gcodeflow") return // NUNCA coleta texto do nosso próprio app/overlay
+        if (isOurApp(nodePkg)) return
 
         val txt = node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
         val desc = node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }
@@ -154,13 +681,33 @@ class OfferAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * Rotação, tela dividida ou mudança de tamanho de janela: os limites cacheados deixam de valer.
+     * Fecha a tarja e limpa caches para reposicionar na nova geometria imediatamente.
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        windowBoundsCache.clear()
+        windowBoundsCacheTime.clear()
+        if (::overlay.isInitialized) overlay.hideAll()
+        lastSignatures.clear()
+        nullScansCount.clear()
+    }
+
     override fun onInterrupt() {
-        if (::overlay.isInitialized) overlay.hide()
+        if (::overlay.isInitialized) overlay.hideAll()
+        lastSignatures.clear()
+        nullScansCount.clear()
     }
 
     override fun onDestroy() {
-        if (::overlay.isInitialized) overlay.hide()
+        try {
+            unregisterReceiver(testReceiver)
+        } catch (_: Exception) {}
+        if (::overlay.isInitialized) overlay.hideAll()
         if (instance === this) instance = null
+        lastSignatures.clear()
+        nullScansCount.clear()
         super.onDestroy()
     }
 
@@ -169,7 +716,6 @@ class OfferAccessibilityService : AccessibilityService() {
         var instance: OfferAccessibilityService? = null
 
         private const val SCAN_INTERVAL_MS = 250L
-        private const val DEDUP_MS = 3_000L
         private const val MAX_DEPTH = 35
         private const val MAX_TEXTS = 400
     }

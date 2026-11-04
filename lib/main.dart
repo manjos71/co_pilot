@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'screens/history_screen.dart';
 import 'screens/home_screen.dart';
+import 'screens/maps_screen.dart';
 import 'screens/settings_screen.dart';
 import 'theme.dart';
 
@@ -47,6 +48,7 @@ class _ShellState extends State<Shell> {
       HomeScreen(active: _index == 0),
       HistoryScreen(active: _index == 1),
       const SettingsScreen(),
+      MapsScreen(active: _index == 3),
     ];
     return Scaffold(
       body: SafeArea(child: IndexedStack(index: _index, children: pages)),
@@ -57,6 +59,11 @@ class _ShellState extends State<Shell> {
           NavigationDestination(icon: Icon(Icons.radar), label: 'Painel'),
           NavigationDestination(icon: Icon(Icons.history), label: 'Histórico'),
           NavigationDestination(icon: Icon(Icons.traffic), label: 'Semáforo'),
+          NavigationDestination(
+            icon: Icon(Icons.map_outlined),
+            selectedIcon: Icon(Icons.map),
+            label: 'Mapas',
+          ),
         ],
       ),
     );

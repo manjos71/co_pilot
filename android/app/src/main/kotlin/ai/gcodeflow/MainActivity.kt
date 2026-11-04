@@ -14,11 +14,13 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var pendingResult: MethodChannel.Result? = null
+    private var pendingFolderResult: MethodChannel.Result? = null
     private lateinit var store: Store
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
+        ScreenshotHelper.ensureFoldersExist(this)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -31,6 +33,45 @@ class MainActivity : FlutterActivity() {
                 return
             }
             processScreenshotUri(uri)
+        } else if (requestCode == REQUEST_CODE_PICK_FOLDER) {
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                pendingFolderResult?.success(mapOf("success" to false, "message" to "Nenhuma pasta selecionada."))
+                pendingFolderResult = null
+                return
+            }
+
+            try {
+                // Concede permissão persistente de leitura e escrita para esta pasta se suportado
+                val takeFlags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                try {
+                    contentResolver.takePersistableUriPermission(uri, takeFlags)
+                } catch (e: Exception) {
+                    android.util.Log.w("CoPilot", "takePersistableUriPermission falhou ou não necessário: ${e.message}")
+                }
+
+                val displayPath = formatFolderDisplayPath(uri)
+                val current = store.settings()
+                val updated = current.copy(
+                    customStorageDirUri = uri.toString(),
+                    customStorageDirPath = displayPath,
+                )
+                store.save(updated)
+                ScreenshotHelper.ensureFoldersExist(this)
+
+                pendingFolderResult?.success(mapOf(
+                    "success" to true,
+                    "uri" to uri.toString(),
+                    "displayPath" to displayPath,
+                ))
+            } catch (e: Exception) {
+                pendingFolderResult?.success(mapOf(
+                    "success" to false,
+                    "message" to "Erro ao configurar permissões da pasta: ${e.message}",
+                ))
+            } finally {
+                pendingFolderResult = null
+            }
         }
     }
 
@@ -68,6 +109,7 @@ class MainActivity : FlutterActivity() {
                     val totalKm = call.argument<Double>("totalKm") ?: 10.2
                     val totalMin = call.argument<Int>("totalMin") ?: 23
                     val rating = call.argument<Double>("rating") ?: 5.0
+                    val rawTexts = (call.argument<List<*>>("rawTexts"))?.mapNotNull { it?.toString() } ?: emptyList()
 
                     val offer = Offer(
                         source = source,
@@ -77,6 +119,7 @@ class MainActivity : FlutterActivity() {
                         tripKm = totalKm,
                         tripMin = totalMin,
                         rating = rating,
+                        rawTexts = rawTexts,
                     )
 
                     val settings = store.settings()
@@ -105,11 +148,63 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                "pickStorageFolder" -> {
+                    pendingFolderResult = result
+                    try {
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                            addFlags(
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                                Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+                            )
+                        }
+                        startActivityForResult(intent, REQUEST_CODE_PICK_FOLDER)
+                    } catch (e: Exception) {
+                        pendingFolderResult = null
+                        result.success(mapOf("success" to false, "message" to "Não foi possível abrir o seletor de pastas: ${e.message}"))
+                    }
+                }
+
+                "resetStorageFolder" -> {
+                    val current = store.settings()
+                    val updated = current.copy(
+                        customStorageDirUri = null,
+                        customStorageDirPath = null,
+                    )
+                    store.save(updated)
+                    ScreenshotHelper.ensureFoldersExist(this)
+                    result.success(mapOf("success" to true))
+                }
+
                 "getHistory" -> result.success(store.history())
 
                 "clearHistory" -> {
                     store.clearHistory()
                     result.success(null)
+                }
+
+                "getAppVersion" -> {
+                    try {
+                        val pInfo = packageManager.getPackageInfo(packageName, 0)
+                        val vName = pInfo.versionName ?: "1.0.0"
+                        val vCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                            pInfo.longVersionCode
+                        } else {
+                            @Suppress("DEPRECATION")
+                            pInfo.versionCode.toLong()
+                        }
+                        result.success(mapOf(
+                            "versionName" to vName,
+                            "versionCode" to vCode,
+                            "versionDisplay" to "v$vName ($vCode)"
+                        ))
+                    } catch (e: Exception) {
+                        result.success(mapOf(
+                            "versionName" to "1.0.0",
+                            "versionCode" to 1L,
+                            "versionDisplay" to "v1.0.0 (1)"
+                        ))
+                    }
                 }
 
                 else -> result.notImplemented()
@@ -167,7 +262,11 @@ class MainActivity : FlutterActivity() {
                         joined.contains("99 poupa", ignoreCase = true) ||
                         joined.contains("99", ignoreCase = true) ||
                         joined.contains("didi", ignoreCase = true) ||
-                        joined.contains("recusar", ignoreCase = true) -> "99"
+                        joined.contains("recusar", ignoreCase = true) ||
+                        joined.contains("tarifa base", ignoreCase = true) ||
+                        joined.contains("pqto", ignoreCase = true) ||
+                        joined.contains("pgto", ignoreCase = true) ||
+                        joined.contains("corridas", ignoreCase = true) -> "99"
 
                         else -> "Uber"
                     }
@@ -176,7 +275,11 @@ class MainActivity : FlutterActivity() {
                     if (offer != null) {
                         val settings = store.settings()
                         val eval = DecisionEngine.evaluate(offer, settings)
+                        android.util.Log.d("CoPilotOCR", "Sucesso: $source | R$ ${offer.price} | Emb: ${offer.pickupKm}km ${offer.pickupMin}min | Viag: ${offer.tripKm}km ${offer.tripMin}min | Total: ${eval.totalKm}km ${eval.totalMin}min | $/km: ${eval.perKm}")
                         store.addHistory(offer, eval)
+
+                        // Salva cópia do print categorizado na galeria (Pictures/CoPilot/<Platform>/)
+                        ScreenshotHelper.copyFromUri(this, uri, offer.source, offer)
 
                         // Tenta disparar a tarja na tela se a acessibilidade estiver ativa
                         OfferAccessibilityService.instance?.showTestOverlay(offer, eval)
@@ -233,8 +336,28 @@ class MainActivity : FlutterActivity() {
         return enabled.split(':').any { it.equals(id, ignoreCase = true) }
     }
 
+    private fun formatFolderDisplayPath(uri: Uri): String {
+        return try {
+            val docId = android.provider.DocumentsContract.getTreeDocumentId(uri)
+            when {
+                docId.startsWith("primary:") -> {
+                    val sub = docId.removePrefix("primary:").trim('/')
+                    if (sub.isEmpty()) "Armazenamento Principal" else "Armazenamento Principal > " + sub.replace("/", " > ")
+                }
+                docId.contains(":") -> {
+                    val parts = docId.split(":", limit = 2)
+                    "Cartão SD (${parts[0]}) > " + parts[1].trim('/').replace("/", " > ")
+                }
+                else -> docId.replace("/", " > ")
+            }
+        } catch (_: Exception) {
+            uri.lastPathSegment ?: "Pasta Personalizada"
+        }
+    }
+
     private companion object {
         const val CHANNEL = "ai.gcodeflow/native"
         const val REQUEST_CODE_PICK_IMAGE = 1001
+        const val REQUEST_CODE_PICK_FOLDER = 1002
     }
 }

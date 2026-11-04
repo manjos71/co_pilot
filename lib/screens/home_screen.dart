@@ -19,6 +19,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _accessibilityOn = false;
   AppSettings _settings = const AppSettings();
   List<OfferRecord> _history = const [];
+  String _versionDisplay = '';
   Timer? _timer;
 
   @override
@@ -49,12 +50,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         Native.isAccessibilityEnabled(),
         Native.getSettings(),
         Native.getHistory(),
+        Native.getAppVersion(),
       ]);
       if (!mounted) return;
+      final verInfo = results[3] as Map<String, dynamic>;
       setState(() {
         _accessibilityOn = results[0] as bool;
         _settings = results[1] as AppSettings;
         _history = (results[2] as List<OfferRecord>).where((o) => o.price >= 4.0).toList();
+        _versionDisplay = (verInfo['versionDisplay'] ?? '') as String;
       });
     } catch (_) {
       // Canal nativo indisponível fora do Android
@@ -63,6 +67,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _setOverlay(bool on) async {
     final next = _settings.copyWith(overlayEnabled: on);
+    setState(() => _settings = next);
+    await Native.saveSettings(next);
+  }
+
+  Future<void> _setSaveScreenshots(bool on) async {
+    final next = _settings.copyWith(saveScreenshots: on);
+    setState(() => _settings = next);
+    await Native.saveSettings(next);
+  }
+
+  Future<void> _setSaveVideos(bool on) async {
+    final next = _settings.copyWith(saveVideos: on);
     setState(() => _settings = next);
     await Native.saveSettings(next);
   }
@@ -160,6 +176,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         _rowInfo('Nota Passageiro', '★ ${rec.rating!.toStringAsFixed(2)}'),
                       _rowInfo('Ganho / Km', 'R\$ ${rec.perKm.toStringAsFixed(2)}/km (${rec.kmStatus})'),
                       _rowInfo('Ganho / Hora', 'R\$ ${rec.perHour.toStringAsFixed(2)}/h (${rec.hourStatus})'),
+                      if (rec.badReason != null)
+                        _rowInfo('Motivo', rec.badReason!),
                     ],
                   ),
                 ),
@@ -201,6 +219,40 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _pickStorageFolder() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final res = await Native.pickStorageFolder();
+    if (!mounted) return;
+    if (res['success'] == true) {
+      await _refresh();
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Pasta personalizada configurada: ${res['path']}'),
+          backgroundColor: const Color(0xFF15803D),
+        ),
+      );
+    } else if (res['message'] != null && res['message'] != 'Operação cancelada.') {
+      messenger.showSnackBar(
+        SnackBar(content: Text('${res['message']}'), backgroundColor: Neon.red),
+      );
+    }
+  }
+
+  Future<void> _resetStorageFolder() async {
+    final messenger = ScaffoldMessenger.of(context);
+    await Native.resetStorageFolder();
+    if (!mounted) return;
+    await _refresh();
+    if (!mounted) return;
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('Pasta de prints restaurada para o padrão da Galeria.'),
+        backgroundColor: Neon.cyan,
+      ),
+    );
+  }
+
   List<OfferRecord> get _today {
     final now = DateTime.now();
     final start = DateTime(now.year, now.month, now.day).millisecondsSinceEpoch;
@@ -220,7 +272,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
         children: [
-          const _Header(),
+          _Header(versionText: _versionDisplay),
           const SizedBox(height: 18),
 
           // Status do Serviço de Acessibilidade
@@ -260,8 +312,178 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           _OcrScanCard(onAnalyze: _analyzeScreenshot),
           const SizedBox(height: 14),
 
-          // Resumo dos Parâmetros do Semáforo
-          _SemaforoSummaryCard(config: _settings.global),
+          // Card de Salvar Prints, Gravar Vídeos e Escolha do Lugar
+          NeonCard(
+            color: Neon.lime,
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // 1. Opção de Salvar Prints
+                Row(
+                  children: [
+                    const Icon(Icons.photo_library, color: Neon.lime, size: 26),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Salvar Prints das Ofertas',
+                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                          ),
+                          Text(
+                            'Captura a foto da tela ao receber oferta',
+                            style: TextStyle(color: Neon.textDim, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Switch(
+                      value: _settings.saveScreenshots,
+                      activeTrackColor: Neon.lime,
+                      onChanged: _setSaveScreenshots,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+
+                // 2. Opção de Gravar Vídeo (abaixo de Salvar Prints)
+                Row(
+                  children: [
+                    const Icon(Icons.videocam, color: Neon.cyan, size: 26),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Gravar Vídeo das Ofertas',
+                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                          ),
+                          Text(
+                            'Grava clipe de vídeo da oferta para auditoria de trajeto e dados',
+                            style: TextStyle(color: Neon.textDim, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Switch(
+                      value: _settings.saveVideos,
+                      activeTrackColor: Neon.cyan,
+                      onChanged: _setSaveVideos,
+                    ),
+                  ],
+                ),
+
+                if (_settings.saveScreenshots || _settings.saveVideos) ...[
+                  const Divider(color: Colors.white12, height: 20),
+                  const Text(
+                    'Local de Armazenamento dos Prints e Vídeos:',
+                    style: TextStyle(color: Neon.textDim, fontSize: 11.5, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: Neon.surface,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: _settings.customStorageDirPath != null ? Neon.lime.withValues(alpha: 0.5) : Colors.white12,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          _settings.customStorageDirPath != null ? Icons.folder_special : Icons.folder,
+                          color: _settings.customStorageDirPath != null ? Neon.lime : Neon.cyan,
+                          size: 22,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _settings.customStorageDirPath != null ? 'Pasta Personalizada:' : 'Galeria Padrão do Android:',
+                                style: TextStyle(
+                                  color: _settings.customStorageDirPath != null ? Neon.lime : Neon.cyan,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              Text(
+                                _settings.customStorageDirPath ?? 'Pictures/CoPilot/ e Movies/CoPilot/ (Galeria)',
+                                style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: _pickStorageFolder,
+                          icon: const Icon(Icons.folder_open, size: 18, color: Colors.black),
+                          label: const Text(
+                            'ESCOLHER LUGAR PARA SALVAR',
+                            style: TextStyle(color: Colors.black, fontWeight: FontWeight.w800, fontSize: 12),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Neon.lime,
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                        ),
+                      ),
+                      if (_settings.customStorageDirPath != null) ...[
+                        const SizedBox(width: 8),
+                        OutlinedButton(
+                          onPressed: _resetStorageFolder,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Neon.textDim,
+                            side: const BorderSide(color: Colors.white24),
+                            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                          child: const Text('PADRÃO', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Neon.surface,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '• Além de prints, vídeos também são salvos e organizados automaticamente.',
+                          style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold),
+                        ),
+                        SizedBox(height: 4),
+                        Text(
+                          'Ao gerar o 1º print ou vídeo de uma plataforma é criada a pasta com o nome da plataforma (Uber, 99, inDrive) e daí por diante todos os arquivos são salvos na sua respectiva pasta.',
+                          style: TextStyle(color: Neon.textDim, fontSize: 11),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
           const SizedBox(height: 14),
 
           // Estatísticas do dia com cores do semáforo
@@ -354,6 +576,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               price: _history.first.price,
               rating: _history.first.rating,
               config: _settings.getForApp(_history.first.source),
+              isBlacklisted: _history.first.overallStatus == 'PURPLE',
+              matchedBlacklist: _history.first.matchedBlacklist,
             ),
             const SizedBox(height: 12),
             OfferTile(offer: _history.first, big: false),
@@ -365,7 +589,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 }
 
 class _Header extends StatelessWidget {
-  const _Header();
+  const _Header({this.versionText});
+
+  final String? versionText;
 
   @override
   Widget build(BuildContext context) {
@@ -382,21 +608,46 @@ class _Header extends StatelessWidget {
           child: const Icon(Icons.navigation, color: Neon.cyan),
         ),
         const SizedBox(width: 12),
-        const Expanded(
+        Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'CO PILOT',
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 3,
-                  color: Neon.cyan,
-                  shadows: [Shadow(color: Neon.cyan, blurRadius: 12)],
-                ),
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  const Text(
+                    'CO PILOT',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 3,
+                      color: Neon.cyan,
+                      shadows: [Shadow(color: Neon.cyan, blurRadius: 12)],
+                    ),
+                  ),
+                  if (versionText != null && versionText!.isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Neon.cyan.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: Neon.cyan.withValues(alpha: 0.4), width: 1),
+                      ),
+                      child: Text(
+                        versionText!,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          color: Neon.cyan,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ),
+                ],
               ),
-              Text('Semáforo inteligente para motoristas', style: TextStyle(color: Neon.textDim, fontSize: 12)),
+              const Text('Semáforo inteligente para motoristas', style: TextStyle(color: Neon.textDim, fontSize: 12)),
             ],
           ),
         ),
@@ -445,116 +696,6 @@ class _StatusCard extends StatelessWidget {
               style: TextButton.styleFrom(foregroundColor: Neon.lime),
               child: const Text('ATIVAR'),
             ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SemaforoSummaryCard extends StatelessWidget {
-  const _SemaforoSummaryCard({required this.config});
-
-  final SemaforoConfig config;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Neon.surfaceHi,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Row(
-            children: [
-              Icon(Icons.traffic, color: Neon.amber, size: 18),
-              SizedBox(width: 8),
-              Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'PARÂMETROS ATIVOS DO SEMÁFORO',
-                    style: TextStyle(
-                      color: Neon.amber,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.2,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: _thresholdPill(
-                  title: 'Ganhos / Km',
-                  ruim: 'R\$ ${config.kmRuim.toStringAsFixed(2)}',
-                  bom: 'R\$ ${config.kmBom.toStringAsFixed(2)}',
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: _thresholdPill(
-                  title: 'Ganhos / Hora',
-                  ruim: 'R\$ ${config.horaRuim.toStringAsFixed(0)}',
-                  bom: 'R\$ ${config.horaBom.toStringAsFixed(0)}',
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: _thresholdPill(
-                  title: 'Nota Mínima',
-                  ruim: '★ ${config.notaRuim.toStringAsFixed(2)}',
-                  bom: '★ ${config.notaBom.toStringAsFixed(2)}',
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _thresholdPill({
-    required String title,
-    required String ruim,
-    required String bom,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
-      decoration: BoxDecoration(
-        color: Neon.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.white10),
-      ),
-      child: Column(
-        children: [
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              title,
-              style: const TextStyle(color: Neon.textDim, fontSize: 10, fontWeight: FontWeight.bold),
-            ),
-          ),
-          const SizedBox(height: 4),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(ruim, style: const TextStyle(color: Color(0xFFEF4444), fontSize: 11, fontWeight: FontWeight.w800)),
-                const Text(' / ', style: TextStyle(color: Colors.white24, fontSize: 11)),
-                Text(bom, style: const TextStyle(color: Color(0xFF22C55E), fontSize: 11, fontWeight: FontWeight.w800)),
-              ],
-            ),
-          ),
         ],
       ),
     );
@@ -688,6 +829,44 @@ class OfferTile extends StatelessWidget {
             '${offer.pickupKm > 0 ? ' (Busca: ${offer.pickupKm.toStringAsFixed(1)}km, Viagem: ${offer.tripKm.toStringAsFixed(1)}km)' : ''}',
             style: const TextStyle(color: Neon.textDim, fontSize: 12),
           ),
+          if (offer.overallStatus == 'PURPLE' || offer.overallStatus == 'BAD' || offer.badReason != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+              decoration: BoxDecoration(
+                color: (offer.overallStatus == 'PURPLE' ? const Color(0xFF9333EA) : const Color(0xFFEF4444))
+                    .withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: (offer.overallStatus == 'PURPLE' ? const Color(0xFF9333EA) : const Color(0xFFEF4444))
+                      .withValues(alpha: 0.5),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    offer.overallStatus == 'PURPLE' ? Icons.block : Icons.warning_amber_rounded,
+                    size: 13,
+                    color: offer.overallStatus == 'PURPLE' ? const Color(0xFFD8B4FE) : const Color(0xFFFCA5A5),
+                  ),
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      offer.overallStatus == 'PURPLE'
+                          ? (offer.badReason ?? 'Local Indesejado')
+                          : 'Motivo: ${offer.badReason ?? (offer.kmStatus == 'BAD' && offer.hourStatus == 'BAD' ? 'R\$/Hora e R\$/Km' : (offer.kmStatus == 'BAD' ? 'R\$/Km' : 'R\$/Hora'))}',
+                      style: TextStyle(
+                        color: offer.overallStatus == 'PURPLE' ? const Color(0xFFE9D5FF) : const Color(0xFFFEE2E2),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );

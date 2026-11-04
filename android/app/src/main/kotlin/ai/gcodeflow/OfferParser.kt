@@ -11,6 +11,7 @@ data class Offer(
     val tripKm: Double,
     val tripMin: Int,
     val rating: Double?,
+    val rawTexts: List<String> = emptyList(),
 ) {
     /** Assinatura usada para ignorar a mesma oferta lida repetidas vezes seguidas. */
     fun signature(): String = "$source|$price|$pickupKm|$pickupMin|$tripKm|$tripMin|${rating ?: 0.0}"
@@ -43,22 +44,39 @@ object OfferParser {
         RegexOption.IGNORE_CASE,
     )
 
-    // 2. Distância e Tempo Combinados (dual-order, baseado na engenharia reversa do Zeca):
-    // Formato A: Minutos primeiro, depois km (ex: inDrive pins "17 min | 4,9 km", "17 min | A | 4,9 km", "19 min | B | 17,4 km")
-    private val minThenKmRe = Regex(
-        """\b(\d+)\s*(?:min|minutos?)\b[^\d\n]{1,30}~?\s*(\d+(?:[.,]\d+)?)\s*km\b""",
+    // 2. Distância e Tempo Combinados (suporte nativo a Horas e Minutos):
+    // Formato A: Tempo primeiro, depois km (ex: "1h e 44 min | 85 km", "17 min | 4,9 km", "19 min | B | 17,4 km")
+    private val durationThenKmRe = Regex(
+        """\b(?:(\d+)\s*(?:h|horas?)(?:\s*(?:e\s*)?|\s*)(\d+)\s*(?:min|minutos?)\b|(\d+)\s*(?:h|horas?)\b|(\d+)\s*(?:min|minutos?)\b)[^\d\n]{1,30}~?\s*(\d+(?:\s*[.,]\s*\d+)?|[.,]\d+)\s*km\b""",
         RegexOption.IGNORE_CASE,
     )
 
-    // Formato B: Km primeiro, depois minutos (ex: "2,1 km • 5 min", "17,4 km | B | 19 min", "4,9 km | A | 17 min")
-    private val kmThenMinRe = Regex(
-        """~?\s*(\d+(?:[.,]\d+)?)\s*km\b[^\d\n]{1,30}\b(\d+)\s*(?:min|minutos?)\b""",
+    // Formato B: Km primeiro, depois tempo (ex: "85 km • 1h 44 min", "2,1 km • 5 min", "17,4 km | B | 19 min")
+    private val kmThenDurationRe = Regex(
+        """~?\s*(\d+(?:\s*[.,]\s*\d+)?|[.,]\d+)\s*km\b[^\d\n]{1,30}\b(?:(\d+)\s*(?:h|horas?)(?:\s*(?:e\s*)?|\s*)(\d+)\s*(?:min|minutos?)\b|(\d+)\s*(?:h|horas?)\b|(\d+)\s*(?:min|minutos?)\b)""",
         RegexOption.IGNORE_CASE,
     )
 
-    // Padrões avulsos para captura de distâncias e minutos
-    private val kmRe = Regex("""~?\s*(\d+(?:[.,]\d+)?)\s*km\b""", RegexOption.IGNORE_CASE)
-    private val minRe = Regex("""\b(\d+)\s*(?:min|minutos?)\b""", RegexOption.IGNORE_CASE)
+    // Formato nativo ultrarrápido de ofertas da Uber e 99 com Horas e Minutos:
+    // ex: "1h e 44 min (85 km)", "1 h 44 min (85 km)", "7 min (2.2 km)", "3 min (353 m)", "1 h (50 km)"
+    private val durationKmOrMetersParenthesesRe = Regex(
+        """\b(?:(\d+)\s*(?:h|horas?)(?:\s*(?:e\s*)?|\s*)(\d+)\s*(?:min|minutos?)\b|(\d+)\s*(?:h|horas?)\b|(\d+)\s*(?:min|minutos?)\b)\s*\(\s*(\d+(?:[.,]\d+)?)\s*(km|m)\s*\)""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    // Formato invertido ocasional: "85 km (1 h e 44 min)", "2.2 km (7 min)", "353 m (3 min)"
+    private val kmOrMetersDurationParenthesesRe = Regex(
+        """\b(\d+(?:[.,]\d+)?)\s*(km|m)\s*\(\s*(?:(\d+)\s*(?:h|horas?)(?:\s*(?:e\s*)?|\s*)(\d+)\s*(?:min|minutos?)\b|(\d+)\s*(?:h|horas?)\b|(\d+)\s*(?:min|minutos?)\b)\s*\)""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    // Padrões avulsos para captura de distâncias e duração isolada (com suporte a horas)
+    private val kmRe = Regex("""~?\s*(\d+(?:\s*[.,]\s*\d+)?|[.,]\d+)\s*km\b""", RegexOption.IGNORE_CASE)
+    private val metersRe = Regex("""\b(\d{2,4})\s*m\b""", RegexOption.IGNORE_CASE)
+    private val standaloneDurationRe = Regex(
+        """\b(?:(\d+)\s*(?:h|horas?)(?:\s*(?:e\s*)?|\s*)(\d+)\s*(?:min|minutos?)\b|(\d+)\s*(?:h|horas?)\b|(\d+)\s*(?:min|minutos?)\b)""",
+        RegexOption.IGNORE_CASE,
+    )
 
     // Formato de espera do passageiro no inDrive (ex: "★ 4.76 (42) | 2 min." ou "5.0 (36) | 5 min.")
     // Deve ser desconsiderado do cálculo de duração da viagem para não distorcer o tempo real.
@@ -68,9 +86,21 @@ object OfferParser {
         RegexOption.IGNORE_CASE,
     )
 
-    // Formatos de avaliação do passageiro: "4.76 (42)", "★ 4.95", "4.95 ★", "4.95"
-    private val ratingWithCountRe = Regex("""\b([345][.,]\d{1,2})\s*\(\d+\)""")
+    // Formatos de avaliação do passageiro: "4.76 (42)", "★ 4.95", "4.95 ★", "4,94 395 corridas"
+    private val ratingWithCountRe = Regex("""\b([345][.,]\d{1,2})\s*(?:\(\d+\)|\d+\s*corridas)""")
     private val ratingWithStarRe = Regex("""(?:★|⭐)\s*([345][.,]\d{1,2})|([345][.,]\d{1,2})\s*(?:★|⭐)""")
+
+    // Palavras que caracterizam um card legítimo de oferta nos apps (Uber e 99)
+    private val offerCardIndicatorsRe = Regex(
+        """\b(aceitar|atender|confirmar|responder|receber|deslize|deslizar|tocar|corrida|corridas|chamada|passageiro|embarque|desembarque|destino|tenho\s*interesse|fazer\s*viagem|exclusivo|radar|solicitação|solicitacao|proposta|nova\s*viagem|nova\s*corrida|oferta|pgto|tarifa\s*base|99|99pop|99plus|99moto|99comfort|99poupa|99negocia|99entrega|confort|táxi|taxi|entrega|uberx|comfort|black|flash|vip|uberpromo)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    // Palavras que indicam corrida já em andamento, navegação em rota ou abastecimento (NÃO são ofertas)
+    private val activeNavigationIndicatorsRe = Regex(
+        """\b(navegar|iniciar|destino\s*de|posto\s*|abastece|gasolina|etanol|limite\s*\d+|dirija-se|rota)\b""",
+        RegexOption.IGNORE_CASE,
+    )
 
     fun parse(texts: List<String>, source: String): Offer? {
         if (texts.isEmpty()) return null
@@ -86,10 +116,24 @@ object OfferParser {
                 // Está na lista geral de ofertas: não exibe a tarja
                 return null
             }
+        } else {
+            // Regra para Uber e 99:
+            // Se for tela de navegação de corrida já em andamento (ex: botão "Navegar" com "Destino de..."), ignora!
+            val hasNavigate = joined.contains("navegar", ignoreCase = true)
+            val hasActiveTrip = joined.contains("destino de", ignoreCase = true) || joined.contains("iniciar", ignoreCase = true)
+            if (hasNavigate && hasActiveTrip && !joined.contains("aceitar", ignoreCase = true)) {
+                return null
+            }
+
+            val isOfferCard = offerCardIndicatorsRe.containsMatchIn(joined)
+            // No 99, se não encontrou palavra-chave exata mas tem preço e trechos válidos, permite prosseguir
+            if (!isOfferCard && !source.equals("99", ignoreCase = true)) {
+                return null
+            }
         }
 
         // 2. Extração do Preço da Corrida
-        val price = parsePrice(joined, source) ?: return null
+        val price = parsePrice(texts, joined, source) ?: return null
         if (price < 4.0) return null
 
         // 3. Extração da Nota do Passageiro
@@ -101,6 +145,14 @@ object OfferParser {
         val totalMin = dt.pickupMin + dt.tripMin
         if (totalKm <= 0.1 || totalMin <= 0) return null
 
+        // 5. Validação de Sanidade de Valor Hora (evita bugs de leitura absurdos como R$ 2000/h com 0 minutos)
+        if (totalMin > 0) {
+            val calcPerHour = price / (totalMin / 60.0)
+            if (calcPerHour > 1500.0) {
+                return null
+            }
+        }
+
         return Offer(
             source = source,
             price = price,
@@ -109,70 +161,244 @@ object OfferParser {
             tripKm = dt.tripKm,
             tripMin = dt.tripMin,
             rating = rating,
+            rawTexts = texts,
         )
     }
 
-    private fun parsePrice(text: String, source: String): Double? {
+    // Expressão para identificar saldo, carteira e ganhos diários do motorista ("Hoje R$ 7,00", "Saldo", "Ganhos")
+    // que NÃO devem ser confundidos com o preço da corrida ofertada.
+    private val earningsKeywordsRe = Regex(
+        """\b(hoje|saldo|ganhos?|meta|carteira|semana|rendimento|total)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun parsePrice(texts: List<String>, joined: String, source: String): Double? {
         // Se for inDrive, exige o preço do botão de aceitação da corrida selecionada ("Aceitar por R$ 28")
         if (source.equals("inDrive", ignoreCase = true)) {
-            inDriveSelectedPriceRe.find(text)?.let { m ->
+            inDriveSelectedPriceRe.find(joined)?.let { m ->
                 val intPart = m.groupValues[1].replace(".", "")
                 val cents = m.groupValues[2].padEnd(2, '0').ifEmpty { "00" }
                 val p = "$intPart.$cents".toDoubleOrNull()
                 if (p != null && p >= 4.0) return p
             }
-            // No inDrive, se não tiver o botão "Aceitar por R$ ...", descarta para não pegar preços soltos da lista
             return null
         }
 
-        // Busca todos os R$ válidos que NÃO sejam "/km" ou "por km"
-        for (m in rawPricePattern.findAll(text)) {
-            val fullMatch = m.value.lowercase()
-            // Ignora se for valor por km (ex: "R$ 1,3/km")
-            if (fullMatch.contains("/km") || fullMatch.contains("por km")) {
+        val candidatePrices = ArrayList<Double>()
+
+        // 1. Prioridade: busca nos elementos de texto individuais (isolamento total contra contaminação entre views)
+        for (item in texts) {
+            val itemTrimmed = item.trim()
+            if (itemTrimmed.isEmpty()) continue
+            val itemLower = itemTrimmed.lowercase()
+
+            // Ignora se for taxa por km (ex: "R$ 1,3/km" ou "Est. de R$1,43/km")
+            if (itemLower.contains("/km") || itemLower.contains("por km")) {
                 continue
             }
+
+            // Ignora ganhos/saldo diários do motorista ("Hoje R$ 7,00", "Saldo", "Ganhos")
+            if (earningsKeywordsRe.containsMatchIn(itemLower)) {
+                continue
+            }
+
+            // Ignora bônus, adicional ou pedágio incluído (ex: "+R$ 1,75 incluído", "pedágio", "bônus", "dinâmica incl.")
+            if (itemLower.startsWith("+") ||
+                itemLower.contains("+r$") ||
+                itemLower.contains("+ r$") ||
+                itemLower.contains("incluído") ||
+                itemLower.contains("incluido") ||
+                itemLower.contains("incl.") ||
+                itemLower.contains("dinâmica incl") ||
+                itemLower.contains("dinamica incl") ||
+                itemLower.contains("tarifa base") ||
+                itemLower.contains("adicional") ||
+                itemLower.contains("pedágio") ||
+                itemLower.contains("pedagio") ||
+                itemLower.contains("bônus") ||
+                itemLower.contains("bonus")
+            ) {
+                continue
+            }
+
+            for (m in rawPricePattern.findAll(itemTrimmed)) {
+                val fullMatch = m.value.lowercase()
+                if (fullMatch.contains("/km") || fullMatch.contains("por km")) continue
+
+                val intPart = m.groupValues[1].replace(".", "")
+                val cents = m.groupValues[2].padEnd(2, '0').ifEmpty { "00" }
+                val price = "$intPart.$cents".toDoubleOrNull()
+                if (price != null && price >= 4.0) {
+                    candidatePrices.add(price)
+                }
+            }
+        }
+
+        if (candidatePrices.isNotEmpty()) {
+            return candidatePrices.maxOrNull()
+        }
+
+        // 2. Fallback: avalia segmentos do texto concatenado delimitados por '|'
+        for (m in rawPricePattern.findAll(joined)) {
+            val fullMatch = m.value.lowercase()
+            if (fullMatch.contains("/km") || fullMatch.contains("por km")) continue
+
+            val pipeBefore = joined.lastIndexOf('|', m.range.first)
+            val pipeAfter = joined.indexOf('|', m.range.last)
+            val segStart = if (pipeBefore == -1) 0 else pipeBefore + 1
+            val segEnd = if (pipeAfter == -1) joined.length else pipeAfter
+            val segment = joined.substring(segStart, segEnd).trim().lowercase()
+
+            if (segment.startsWith("+") ||
+                segment.contains("+r$") ||
+                segment.contains("+ r$") ||
+                segment.contains("incluído") ||
+                segment.contains("incluido") ||
+                segment.contains("incl.") ||
+                segment.contains("dinâmica incl") ||
+                segment.contains("dinamica incl") ||
+                segment.contains("tarifa base") ||
+                segment.contains("adicional") ||
+                segment.contains("pedágio") ||
+                segment.contains("pedagio") ||
+                segment.contains("bônus") ||
+                segment.contains("bonus") ||
+                earningsKeywordsRe.containsMatchIn(segment)
+            ) {
+                continue
+            }
+
             val intPart = m.groupValues[1].replace(".", "")
             val cents = m.groupValues[2].padEnd(2, '0').ifEmpty { "00" }
             val price = "$intPart.$cents".toDoubleOrNull()
             if (price != null && price >= 4.0) {
-                return price
+                candidatePrices.add(price)
             }
         }
 
+        return candidatePrices.maxOrNull()
+    }
+
+    /**
+     * Corrige distorções e erros comuns gerados pelo OCR (Google ML Kit):
+     * 1. Confusão de '1' com 'l', 'I', '|', '!' antes de ponto/vírgula e km (ex: 'l.9 km', 'I.9 km')
+     * 2. Espaços inseridos ao redor de ponto ou vírgula decimal (ex: '1 . 9 km', '1. 9 km', '1 , 9 km')
+     * 3. Ponto decimal lido como hífen, traço, apóstrofo ou ponto mediano (ex: '1-9 km', '1·9 km', '1'9 km')
+     * 4. Dígitos isolados separados por espaço antes de km (ex: '(1 9 km)' -> '1.9 km')
+     * 5. Ponto decimal isolado sem zero à esquerda (ex: '.9 km' -> '0.9 km')
+     */
+    private fun sanitizeOcrText(text: String): String {
+        var s = text
+        // 1. Corrige 'l', 'I', '|', '!' lidos no lugar do número '1' imediatamente antes de decimais e km
+        s = s.replace(Regex("""([(\[\s]|^)[lI|!](?=[.,\s]\s*\d+\s*km)""", RegexOption.IGNORE_CASE)) { m ->
+            "${m.groupValues[1]}1"
+        }
+        // 2. Remove espaços ao redor de separadores decimais antes de km: "1 . 9 km", "1. 9 km" -> "1.9 km"
+        s = s.replace(Regex("""(\d+)\s*([.,])\s*(\d+)\s*km""", RegexOption.IGNORE_CASE)) { m ->
+            "${m.groupValues[1]}.${m.groupValues[3]} km"
+        }
+        // 3. Corrige caracteres comuns confundidos com separador decimal (hífen, traço, apóstrofo, ponto mediano)
+        s = s.replace(Regex("""(\d+)\s*[-–·•'`~]\s*(\d+)\s*km""", RegexOption.IGNORE_CASE)) { m ->
+            "${m.groupValues[1]}.${m.groupValues[2]} km"
+        }
+        // 4. Corrige dígitos isolados separados por espaço simples antes de km: "(1 9 km)" -> "1.9 km"
+        s = s.replace(Regex("""([(\[\s]|^)(\d)\s+(\d)\s*km""", RegexOption.IGNORE_CASE)) { m ->
+            "${m.groupValues[1]}${m.groupValues[2]}.${m.groupValues[3]} km"
+        }
+        // 5. Normaliza decimais com ponto/vírgula inicial sem zero: ".9 km" -> "0.9 km"
+        s = s.replace(Regex("""([(\[\s]|^)[.,](\d+)\s*km""", RegexOption.IGNORE_CASE)) { m ->
+            "${m.groupValues[1]}0.${m.groupValues[2]} km"
+        }
+        return s
+    }
+
+    private fun extractMinutes(
+        hAndM_H: String?, hAndM_M: String?,
+        onlyH: String?,
+        onlyM: String?
+    ): Int? {
+        if (!hAndM_H.isNullOrEmpty() && !hAndM_M.isNullOrEmpty()) {
+            val h = hAndM_H.toIntOrNull() ?: 0
+            val m = hAndM_M.toIntOrNull() ?: 0
+            return h * 60 + m
+        }
+        if (!onlyH.isNullOrEmpty()) {
+            val h = onlyH.toIntOrNull() ?: return null
+            return h * 60
+        }
+        if (!onlyM.isNullOrEmpty()) {
+            return onlyM.toIntOrNull()
+        }
         return null
     }
 
     private fun parseDistanceAndTime(text: String, source: String, price: Double): DistanceTimeResult? {
+        val ocrFixed = sanitizeOcrText(text)
         // Mascara o timer de espera do passageiro EXCLUSIVAMENTE no inDrive (ex: "★ 4.76 (42) | 2 min.")
         // para não poluir o tempo de viagem, preservando tempos legítimos de embarque da Uber e 99
         val sanitizedText = if (source.equals("inDrive", ignoreCase = true)) {
-            passengerWaitTimerRe.replace(text) { m ->
+            passengerWaitTimerRe.replace(ocrFixed) { m ->
                 val full = m.value
                 val timerPart = m.groupValues[1]
                 full.replace("$timerPart min", "passenger_wait")
             }
         } else {
-            text
+            ocrFixed
         }
 
         val legs = ArrayList<Pair<Double, Int>>()
 
-        // Passo 1: Busca trechos combinados com "min" seguido de "km" (inDrive pins, Uber, 99)
-        // ex: "17 min | 4,9 km", "17 min | A | 4,9 km", "19 min | B | 17,4 km", "31 min | 17,4 km"
-        for (m in minThenKmRe.findAll(sanitizedText)) {
-            val minVal = m.groupValues[1].toIntOrNull() ?: continue
-            val kmVal = toDouble(m.groupValues[2]) ?: continue
+        // Passo 0 (Fast Path Uber e 99): Formato padrão nativo com suporte completo a Horas e Minutos
+        // ex: "1h e 44 min (85 km)", "1 h 44 min (85 km)", "7 min (2.2 km)", "3 min (353 m)", "4 min (1,5 km)"
+        val parenthesesLegs = ArrayList<Pair<Double, Int>>()
+        for (m in durationKmOrMetersParenthesesRe.findAll(sanitizedText)) {
+            val minVal = extractMinutes(m.groupValues[1], m.groupValues[2], m.groupValues[3], m.groupValues[4]) ?: continue
+            val numVal = toDouble(m.groupValues[5]) ?: continue
+            val unit = m.groupValues[6].lowercase()
+            val kmVal = if (unit == "m") numVal / 1000.0 else numVal
+            parenthesesLegs.add(Pair(kmVal, minVal))
+        }
+        for (m in kmOrMetersDurationParenthesesRe.findAll(sanitizedText)) {
+            val numVal = toDouble(m.groupValues[1]) ?: continue
+            val unit = m.groupValues[2].lowercase()
+            val minVal = extractMinutes(m.groupValues[3], m.groupValues[4], m.groupValues[5], m.groupValues[6]) ?: continue
+            val kmVal = if (unit == "m") numVal / 1000.0 else numVal
+            parenthesesLegs.add(Pair(kmVal, minVal))
+        }
+
+        // Deduplica trechos idênticos lidos repetidamente na árvore de acessibilidade
+        val distinctParenthesesLegs = ArrayList<Pair<Double, Int>>()
+        for (leg in parenthesesLegs) {
+            if (distinctParenthesesLegs.none { abs(it.first - leg.first) < 0.05 && it.second == leg.second }) {
+                distinctParenthesesLegs.add(leg)
+            }
+        }
+
+        if (distinctParenthesesLegs.size >= 2) {
+            val pKm = distinctParenthesesLegs[0].first
+            val pMin = distinctParenthesesLegs[0].second
+            val tKm = distinctParenthesesLegs[1].first
+            val tMin = distinctParenthesesLegs[1].second
+            return DistanceTimeResult(pKm, pMin, tKm, tMin)
+        } else if (distinctParenthesesLegs.size == 1 && !source.equals("inDrive", ignoreCase = true)) {
+            return DistanceTimeResult(0.0, 0, distinctParenthesesLegs[0].first, distinctParenthesesLegs[0].second)
+        }
+
+        // Passo 1: Busca trechos combinados com tempo seguido de "km" (inDrive pins, Uber, 99)
+        // ex: "1h e 44 min | 85 km", "17 min | 4,9 km", "19 min | B | 17,4 km", "31 min | 17,4 km"
+        for (m in durationThenKmRe.findAll(sanitizedText)) {
+            val minVal = extractMinutes(m.groupValues[1], m.groupValues[2], m.groupValues[3], m.groupValues[4]) ?: continue
+            val kmVal = toDouble(m.groupValues[5]) ?: continue
             legs.add(Pair(kmVal, minVal))
         }
 
-        // Passo 2: Se não encontrou formato min-km suficiente, busca formato km-min
-        // ex: "2,1 km • 5 min", "17,4 km | B | 19 min"
+        // Passo 2: Se não encontrou formato tempo-km suficiente, busca formato km-tempo
+        // ex: "85 km • 1h 44 min", "2,1 km • 5 min", "17,4 km | B | 19 min"
         if (legs.size < 2) {
             val kmFirstLegs = ArrayList<Pair<Double, Int>>()
-            for (m in kmThenMinRe.findAll(sanitizedText)) {
+            for (m in kmThenDurationRe.findAll(sanitizedText)) {
                 val kmVal = toDouble(m.groupValues[1]) ?: continue
-                val minVal = m.groupValues[2].toIntOrNull() ?: continue
+                val minVal = extractMinutes(m.groupValues[2], m.groupValues[3], m.groupValues[4], m.groupValues[5]) ?: continue
                 kmFirstLegs.add(Pair(kmVal, minVal))
             }
             if (kmFirstLegs.size > legs.size) {
@@ -208,8 +434,19 @@ object OfferParser {
             }
             toDouble(m.groupValues[1])?.let { validKms.add(it) }
         }
+        for (m in metersRe.findAll(sanitizedText)) {
+            val meters = m.groupValues[1].toDoubleOrNull() ?: continue
+            val km = meters / 1000.0
+            if (km in 0.05..1.5) {
+                validKms.add(km)
+            }
+        }
 
-        val validMins = minRe.findAll(sanitizedText).mapNotNull { it.groupValues[1].toIntOrNull() }.toList()
+        val validMins = ArrayList<Int>()
+        for (m in standaloneDurationRe.findAll(sanitizedText)) {
+            val mins = extractMinutes(m.groupValues[1], m.groupValues[2], m.groupValues[3], m.groupValues[4]) ?: continue
+            validMins.add(mins)
+        }
 
         // Quando há pelo menos 2 distâncias e 2 minutagens na tela:
         if (validKms.size >= 2 && validMins.size >= 2) {
@@ -306,7 +543,7 @@ object OfferParser {
         return null
     }
 
-    private fun toDouble(s: String): Double? = s.replace(',', '.').toDoubleOrNull()
+    private fun toDouble(s: String): Double? = s.replace(" ", "").replace(',', '.').toDoubleOrNull()
 
     private data class DistanceTimeResult(
         val pickupKm: Double,

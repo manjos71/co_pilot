@@ -65,6 +65,12 @@ class SemaforoConfig {
 class AppSettings {
   const AppSettings({
     this.overlayEnabled = true,
+    this.overlayDurationSeconds = 5,
+    this.hourDelta = 0.0,
+    this.saveScreenshots = true,
+    this.saveVideos = true,
+    this.customStorageDirUri,
+    this.customStorageDirPath,
     this.global = const SemaforoConfig(),
     this.uber,
     this.app99,
@@ -72,9 +78,17 @@ class AppSettings {
     this.uberEnabled = true,
     this.app99Enabled = true,
     this.inDriveEnabled = true,
+    this.blacklistedAddresses = const [],
+    this.zoneMapsJson,
   });
 
   final bool overlayEnabled;
+  final int overlayDurationSeconds;
+  final double hourDelta;
+  final bool saveScreenshots;
+  final bool saveVideos;
+  final String? customStorageDirUri;
+  final String? customStorageDirPath;
   final SemaforoConfig global;
   final SemaforoConfig? uber;
   final SemaforoConfig? app99;
@@ -82,27 +96,42 @@ class AppSettings {
   final bool uberEnabled;
   final bool app99Enabled;
   final bool inDriveEnabled;
+  final List<String> blacklistedAddresses;
+  final String? zoneMapsJson;
 
   // Compatibilidade com código legado
   double get minPerKm => global.kmBom;
-  double get minPerHour => global.horaBom;
+  double get minPerHour => (global.horaBom + hourDelta).clamp(10.0, 300.0);
   String get mode => 'semaforo';
 
   SemaforoConfig getForApp(String appName) {
-    switch (appName.toLowerCase().trim()) {
-      case 'uber':
-        return uber ?? global;
-      case '99':
-        return app99 ?? global;
-      case 'indrive':
-        return inDrive ?? global;
-      default:
-        return global;
-    }
+    final base = () {
+      switch (appName.toLowerCase().trim()) {
+        case 'uber':
+          return uber ?? global;
+        case '99':
+          return app99 ?? global;
+        case 'indrive':
+          return inDrive ?? global;
+        default:
+          return global;
+      }
+    }();
+    if (hourDelta == 0.0) return base;
+    return base.copyWith(
+      horaRuim: (base.horaRuim + hourDelta).clamp(5.0, 300.0),
+      horaBom: (base.horaBom + hourDelta).clamp(10.0, 350.0),
+    );
   }
 
   AppSettings copyWith({
     bool? overlayEnabled,
+    int? overlayDurationSeconds,
+    double? hourDelta,
+    bool? saveScreenshots,
+    bool? saveVideos,
+    String? customStorageDirUri,
+    String? customStorageDirPath,
     SemaforoConfig? global,
     SemaforoConfig? uber,
     SemaforoConfig? app99,
@@ -110,9 +139,17 @@ class AppSettings {
     bool? uberEnabled,
     bool? app99Enabled,
     bool? inDriveEnabled,
+    List<String>? blacklistedAddresses,
+    String? zoneMapsJson,
   }) {
     return AppSettings(
       overlayEnabled: overlayEnabled ?? this.overlayEnabled,
+      overlayDurationSeconds: overlayDurationSeconds ?? this.overlayDurationSeconds,
+      hourDelta: hourDelta ?? this.hourDelta,
+      saveScreenshots: saveScreenshots ?? this.saveScreenshots,
+      saveVideos: saveVideos ?? this.saveVideos,
+      customStorageDirUri: customStorageDirUri ?? this.customStorageDirUri,
+      customStorageDirPath: customStorageDirPath ?? this.customStorageDirPath,
       global: global ?? this.global,
       uber: uber ?? this.uber,
       app99: app99 ?? this.app99,
@@ -120,11 +157,19 @@ class AppSettings {
       uberEnabled: uberEnabled ?? this.uberEnabled,
       app99Enabled: app99Enabled ?? this.app99Enabled,
       inDriveEnabled: inDriveEnabled ?? this.inDriveEnabled,
+      blacklistedAddresses: blacklistedAddresses ?? this.blacklistedAddresses,
+      zoneMapsJson: zoneMapsJson ?? this.zoneMapsJson,
     );
   }
 
   Map<String, dynamic> toMap() => {
         'overlayEnabled': overlayEnabled,
+        'overlayDurationSeconds': overlayDurationSeconds,
+        'hourDelta': hourDelta,
+        'saveScreenshots': saveScreenshots,
+        'saveVideos': saveVideos,
+        'customStorageDirUri': customStorageDirUri,
+        'customStorageDirPath': customStorageDirPath,
         'global': global.toMap(),
         'uber': uber?.toMap(),
         'app99': app99?.toMap(),
@@ -132,11 +177,19 @@ class AppSettings {
         'uberEnabled': uberEnabled,
         'app99Enabled': app99Enabled,
         'inDriveEnabled': inDriveEnabled,
+        'blacklistedAddresses': blacklistedAddresses,
+        'zoneMapsJson': zoneMapsJson,
       };
 
   factory AppSettings.fromMap(Map<dynamic, dynamic> m) {
     return AppSettings(
       overlayEnabled: (m['overlayEnabled'] as bool?) ?? true,
+      overlayDurationSeconds: ((m['overlayDurationSeconds'] as num?)?.toInt() ?? 5).clamp(2, 8),
+      hourDelta: ((m['hourDelta'] as num?)?.toDouble() ?? 0.0).clamp(-15.0, 15.0),
+      saveScreenshots: (m['saveScreenshots'] as bool?) ?? true,
+      saveVideos: (m['saveVideos'] as bool?) ?? true,
+      customStorageDirUri: m['customStorageDirUri'] as String?,
+      customStorageDirPath: m['customStorageDirPath'] as String?,
       global: SemaforoConfig.fromMap(m['global'] as Map<dynamic, dynamic>?),
       uber: m['uber'] != null ? SemaforoConfig.fromMap(m['uber'] as Map<dynamic, dynamic>) : null,
       app99: m['app99'] != null ? SemaforoConfig.fromMap(m['app99'] as Map<dynamic, dynamic>) : null,
@@ -144,6 +197,11 @@ class AppSettings {
       uberEnabled: (m['uberEnabled'] as bool?) ?? true,
       app99Enabled: (m['app99Enabled'] as bool?) ?? true,
       inDriveEnabled: (m['inDriveEnabled'] as bool?) ?? true,
+      blacklistedAddresses: (m['blacklistedAddresses'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const [],
+      zoneMapsJson: m['zoneMapsJson'] as String?,
     );
   }
 }
@@ -168,6 +226,8 @@ class OfferRecord {
     required this.kmStatus,
     required this.hourStatus,
     required this.ratingStatus,
+    this.badReason,
+    this.matchedBlacklist,
   });
 
   final int time;
@@ -184,10 +244,12 @@ class OfferRecord {
   final double perHour;
   final int score;
   final String verdict; // ACCEPT | MAYBE | REJECT
-  final String overallStatus; // BAD | REGULAR | GOOD
+  final String overallStatus; // BAD | REGULAR | GOOD | PURPLE
   final String kmStatus;
   final String hourStatus;
   final String ratingStatus;
+  final String? badReason;
+  final String? matchedBlacklist;
 
   factory OfferRecord.fromMap(Map<dynamic, dynamic> m) => OfferRecord(
         time: (m['time'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch,
@@ -210,6 +272,8 @@ class OfferRecord {
         kmStatus: (m['kmStatus'] as String?) ?? 'REGULAR',
         hourStatus: (m['hourStatus'] as String?) ?? 'REGULAR',
         ratingStatus: (m['ratingStatus'] as String?) ?? 'REGULAR',
+        badReason: m['badReason'] as String?,
+        matchedBlacklist: m['matchedBlacklist'] as String?,
       );
 }
 
@@ -236,6 +300,7 @@ class Native {
     double totalKm = 10.2,
     int totalMin = 23,
     double rating = 5.0,
+    List<String> rawTexts = const [],
   }) async {
     final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('testOverlay', {
       'source': source,
@@ -243,6 +308,7 @@ class Native {
       'totalKm': totalKm,
       'totalMin': totalMin,
       'rating': rating,
+      'rawTexts': rawTexts,
     });
     return res ?? {};
   }
@@ -253,11 +319,40 @@ class Native {
     return res.map((k, v) => MapEntry(k.toString(), v));
   }
 
+  static Future<Map<String, dynamic>> pickStorageFolder() async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('pickStorageFolder');
+      if (res == null) return {'success': false, 'message': 'Operação cancelada.'};
+      return res.map((k, v) => MapEntry(k.toString(), v));
+    } catch (e) {
+      return {'success': false, 'message': 'Erro ao chamar seletor nativo: $e'};
+    }
+  }
+
+  static Future<void> resetStorageFolder() async {
+    try {
+      await _channel.invokeMethod('resetStorageFolder');
+    } catch (_) {}
+  }
+
   static Future<List<OfferRecord>> getHistory() async {
     final l = await _channel.invokeMethod<List<dynamic>>('getHistory') ?? const [];
     return l.map((e) => OfferRecord.fromMap(e as Map<dynamic, dynamic>)).toList();
   }
-  
+
+  static Future<Map<String, dynamic>> getAppVersion() async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('getAppVersion');
+      if (res != null) {
+        return res.map((k, v) => MapEntry(k.toString(), v));
+      }
+    } catch (_) {}
+    return {
+      'versionName': '1.3.7',
+      'versionCode': 16,
+      'versionDisplay': 'v1.3.7 (16)',
+    };
+  }
 
   static Future<void> clearHistory() => _channel.invokeMethod('clearHistory');
 }

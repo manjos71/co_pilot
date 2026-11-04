@@ -20,8 +20,8 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "ai.gcodeflow"
+        // Application ID do Co-Pilot (diferente de send_adress para poderem coexistir no tablet)
+        applicationId = "ai.gcodeflow.copilot"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -45,4 +45,5 @@ flutter {
 
 dependencies {
     implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
+    implementation("androidx.documentfile:documentfile:1.0.1")
 }

@@ -15,6 +15,8 @@ class SemaforoTarjaWidget extends StatelessWidget {
     this.rating,
     required this.config,
     this.onTap,
+    this.isBlacklisted = false,
+    this.matchedBlacklist,
   });
 
   final String source;
@@ -24,6 +26,8 @@ class SemaforoTarjaWidget extends StatelessWidget {
   final double? rating;
   final SemaforoConfig config;
   final VoidCallback? onTap;
+  final bool isBlacklisted;
+  final String? matchedBlacklist;
 
   double get perKm => price / (totalKm <= 0 ? 0.1 : totalKm);
   double get perHour => price / ((totalMin <= 0 ? 1 : totalMin) / 60.0);
@@ -47,19 +51,37 @@ class SemaforoTarjaWidget extends StatelessWidget {
     return 'REGULAR';
   }
 
+  /// Regra do Semáforo:
+  /// - Se for endereço indesejado -> PURPLE (Roxo)
+  /// - Se $/Km OU $/Hora estiverem abaixo do mínimo -> BAD (Vermelho)
+  /// - Se ambos forem Bom -> GOOD (Verde)
+  /// - Caso contrário -> REGULAR (Amarelo)
   String get overallStatus {
-    if (kmStatus == 'BAD' || hourStatus == 'BAD' || ratingStatus == 'BAD') {
-      return 'BAD';
-    }
-    if (kmStatus == 'GOOD' && hourStatus == 'GOOD') {
-      return 'GOOD';
-    }
+    if (isBlacklisted) return 'PURPLE';
+    if (kmStatus == 'BAD' || hourStatus == 'BAD') return 'BAD';
+    if (kmStatus == 'GOOD' && hourStatus == 'GOOD') return 'GOOD';
     return 'REGULAR';
+  }
+
+  String? get badReason {
+    if (isBlacklisted) {
+      return matchedBlacklist != null
+          ? 'Local Indesejado ($matchedBlacklist)'
+          : 'Local Indesejado';
+    }
+    final kmBad = kmStatus == 'BAD';
+    final hourBad = hourStatus == 'BAD';
+    if (kmBad && hourBad) return 'R\$/Hora e R\$/Km';
+    if (hourBad) return 'R\$/Hora';
+    if (kmBad) return 'R\$/Km';
+    return null;
   }
 
   @override
   Widget build(BuildContext context) {
     final bgColor = Neon.tarjaBg(overallStatus);
+    final isYellow = overallStatus == 'REGULAR';
+    final fgColor = isYellow ? const Color(0xFF111827) : Colors.white;
 
     return InkWell(
       onTap: onTap,
@@ -70,7 +92,10 @@ class SemaforoTarjaWidget extends StatelessWidget {
         decoration: BoxDecoration(
           color: bgColor,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.25), width: 1),
+          border: Border.all(
+            color: isYellow ? Colors.black.withValues(alpha: 0.25) : Colors.white.withValues(alpha: 0.25),
+            width: 1,
+          ),
           boxShadow: [
             BoxShadow(
               color: Colors.black.withValues(alpha: 0.5),
@@ -92,26 +117,47 @@ class SemaforoTarjaWidget extends StatelessWidget {
                   child: Text(
                     '${totalKm.toStringAsFixed(1)}km - ${totalMin}min',
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: fgColor,
                       fontSize: 16,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 0.2,
                     ),
                   ),
                 ),
+                if (overallStatus == 'PURPLE') ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    margin: const EdgeInsets.only(right: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF4C1D95),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.5)),
+                    ),
+                    child: Text(
+                      matchedBlacklist != null ? '🚫 ${matchedBlacklist!.toUpperCase()}' : '🚫 INDESEJADO',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                ],
                 if (rating != null) ...[
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                     decoration: BoxDecoration(
-                      color: _ratingBg(ratingStatus),
+                      color: isYellow ? const Color(0xFF111827) : _ratingBg(ratingStatus),
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.35)),
+                      border: Border.all(
+                        color: isYellow ? const Color(0xFFFFCC00) : Colors.white.withValues(alpha: 0.35),
+                      ),
                     ),
                     child: Text(
                       '★ ${rating!.toStringAsFixed(1)}',
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: isYellow ? const Color(0xFFFFCC00) : Colors.white,
                         fontSize: 13,
                         fontWeight: FontWeight.w800,
                       ),
@@ -130,6 +176,7 @@ class SemaforoTarjaWidget extends StatelessWidget {
                     label: '\$/Km',
                     value: perKm.toStringAsFixed(2),
                     statusColor: Neon.forSemaforo(kmStatus),
+                    isYellow: isYellow,
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -138,6 +185,7 @@ class SemaforoTarjaWidget extends StatelessWidget {
                     label: '\$/Hora',
                     value: perHour.toStringAsFixed(2),
                     statusColor: Neon.forSemaforo(hourStatus),
+                    isYellow: isYellow,
                   ),
                 ),
               ],
@@ -226,13 +274,18 @@ class SemaforoTarjaWidget extends StatelessWidget {
     required String label,
     required String value,
     required Color statusColor,
+    required bool isYellow,
   }) {
+    final fgColor = isYellow ? const Color(0xFF111827) : Colors.white;
+    final strokeColor = isYellow ? const Color(0xFF111827) : Colors.white;
+    final boxBg = isYellow ? Colors.black.withValues(alpha: 0.08) : Colors.white.withValues(alpha: 0.12);
+
     return Column(
       children: [
         Text(
           label,
-          style: const TextStyle(
-            color: Colors.white,
+          style: TextStyle(
+            color: fgColor,
             fontSize: 13,
             fontWeight: FontWeight.bold,
           ),
@@ -242,15 +295,15 @@ class SemaforoTarjaWidget extends StatelessWidget {
           width: double.infinity,
           padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
           decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.12),
+            color: boxBg,
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: Colors.white, width: 1.8),
+            border: Border.all(color: strokeColor, width: 1.8),
           ),
           alignment: Alignment.center,
           child: Text(
             value,
-            style: const TextStyle(
-              color: Colors.white,
+            style: TextStyle(
+              color: fgColor,
               fontSize: 22,
               fontWeight: FontWeight.w900,
               letterSpacing: 0.5,

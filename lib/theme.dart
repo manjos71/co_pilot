@@ -37,6 +37,8 @@ class Neon {
 
   static Color forSemaforo(String status) {
     switch (status.toUpperCase()) {
+      case 'PURPLE':
+        return const Color(0xFF9333EA); // Roxo (Local Indesejado)
       case 'GOOD':
         return const Color(0xFF22C55E); // Verde
       case 'REGULAR':
@@ -49,10 +51,12 @@ class Neon {
 
   static Color tarjaBg(String status) {
     switch (status.toUpperCase()) {
+      case 'PURPLE':
+        return const Color(0xFF7C3AED); // Roxo vibrante da tarja
       case 'GOOD':
         return const Color(0xFF15803D);
       case 'REGULAR':
-        return const Color(0xFFB45309);
+        return const Color(0xFFFFCC00);
       case 'BAD':
       default:
         return const Color(0xFF991B1B);
@@ -61,6 +65,8 @@ class Neon {
 
   static String labelForSemaforo(String status) {
     switch (status.toUpperCase()) {
+      case 'PURPLE':
+        return 'LOCAL INDESEJADO';
       case 'GOOD':
         return 'BOM';
       case 'REGULAR':

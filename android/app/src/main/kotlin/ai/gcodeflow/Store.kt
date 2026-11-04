@@ -52,6 +52,12 @@ data class SemaforoThresholds(
 
 data class Settings(
     val overlayEnabled: Boolean = true,
+    val overlayDurationSeconds: Int = 5,
+    val hourDelta: Double = 0.0,
+    val saveScreenshots: Boolean = true,
+    val saveVideos: Boolean = true,
+    val customStorageDirUri: String? = null,
+    val customStorageDirPath: String? = null,
     val global: SemaforoThresholds = SemaforoThresholds(),
     val uber: SemaforoThresholds? = null,
     val app99: SemaforoThresholds? = null,
@@ -59,18 +65,31 @@ data class Settings(
     val uberEnabled: Boolean = true,
     val app99Enabled: Boolean = true,
     val inDriveEnabled: Boolean = true,
+    val blacklistedAddresses: List<String> = emptyList(),
+    val zoneMapsJson: String? = null,
 ) {
     fun getThresholdsFor(source: String): SemaforoThresholds {
-        return when (source.lowercase().trim()) {
+        val base = when (source.lowercase().trim()) {
             "uber" -> if (uberEnabled) (uber ?: global) else global
             "99" -> if (app99Enabled) (app99 ?: global) else global
             "indrive" -> if (inDriveEnabled) (inDrive ?: global) else global
             else -> global
         }
+        if (hourDelta == 0.0) return base
+        return base.copy(
+            horaRuim = (base.horaRuim + hourDelta).coerceAtLeast(5.0),
+            horaBom = (base.horaBom + hourDelta).coerceAtLeast(10.0),
+        )
     }
 
     fun toMap(): Map<String, Any?> = mapOf(
         "overlayEnabled" to overlayEnabled,
+        "overlayDurationSeconds" to overlayDurationSeconds,
+        "hourDelta" to hourDelta,
+        "saveScreenshots" to saveScreenshots,
+        "saveVideos" to saveVideos,
+        "customStorageDirUri" to customStorageDirUri,
+        "customStorageDirPath" to customStorageDirPath,
         "global" to global.toMap(),
         "uber" to uber?.toMap(),
         "app99" to app99?.toMap(),
@@ -78,6 +97,8 @@ data class Settings(
         "uberEnabled" to uberEnabled,
         "app99Enabled" to app99Enabled,
         "inDriveEnabled" to inDriveEnabled,
+        "blacklistedAddresses" to blacklistedAddresses,
+        "zoneMapsJson" to zoneMapsJson,
         // Retrocompatibilidade
         "minPerKm" to global.kmBom,
         "minPerHour" to global.horaBom,
@@ -85,8 +106,17 @@ data class Settings(
     )
 
     fun toJson(): String {
+        val blacklistedArr = JSONArray()
+        for (addr in blacklistedAddresses) blacklistedArr.put(addr)
+
         val o = JSONObject()
             .put("overlayEnabled", overlayEnabled)
+            .put("overlayDurationSeconds", overlayDurationSeconds)
+            .put("hourDelta", hourDelta)
+            .put("saveScreenshots", saveScreenshots)
+            .put("saveVideos", saveVideos)
+            .put("customStorageDirUri", customStorageDirUri ?: JSONObject.NULL)
+            .put("customStorageDirPath", customStorageDirPath ?: JSONObject.NULL)
             .put("global", global.toJson())
             .put("uber", uber?.toJson() ?: JSONObject.NULL)
             .put("app99", app99?.toJson() ?: JSONObject.NULL)
@@ -94,6 +124,8 @@ data class Settings(
             .put("uberEnabled", uberEnabled)
             .put("app99Enabled", app99Enabled)
             .put("inDriveEnabled", inDriveEnabled)
+            .put("blacklistedAddresses", blacklistedArr)
+            .put("zoneMapsJson", zoneMapsJson ?: JSONObject.NULL)
         return o.toString()
     }
 
@@ -102,6 +134,12 @@ data class Settings(
             if (m == null) return Settings()
             return Settings(
                 overlayEnabled = (m["overlayEnabled"] as? Boolean) ?: true,
+                overlayDurationSeconds = ((m["overlayDurationSeconds"] as? Number)?.toInt() ?: 5).coerceIn(2, 8),
+                hourDelta = ((m["hourDelta"] as? Number)?.toDouble() ?: 0.0).coerceIn(-15.0, 15.0),
+                saveScreenshots = (m["saveScreenshots"] as? Boolean) ?: true,
+                saveVideos = (m["saveVideos"] as? Boolean) ?: true,
+                customStorageDirUri = m["customStorageDirUri"] as? String,
+                customStorageDirPath = m["customStorageDirPath"] as? String,
                 global = SemaforoThresholds.fromMap(m["global"] as? Map<*, *>),
                 uber = (m["uber"] as? Map<*, *>)?.let { SemaforoThresholds.fromMap(it) },
                 app99 = (m["app99"] as? Map<*, *>)?.let { SemaforoThresholds.fromMap(it) },
@@ -109,6 +147,8 @@ data class Settings(
                 uberEnabled = (m["uberEnabled"] as? Boolean) ?: true,
                 app99Enabled = (m["app99Enabled"] as? Boolean) ?: true,
                 inDriveEnabled = (m["inDriveEnabled"] as? Boolean) ?: true,
+                blacklistedAddresses = (m["blacklistedAddresses"] as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList(),
+                zoneMapsJson = m["zoneMapsJson"] as? String,
             )
         }
 
@@ -116,8 +156,18 @@ data class Settings(
             if (jsonStr.isNullOrEmpty()) return Settings()
             return try {
                 val o = JSONObject(jsonStr)
+                val blacklistedList = o.optJSONArray("blacklistedAddresses")?.let { arr ->
+                    (0 until arr.length()).mapNotNull { i -> arr.optString(i) }
+                } ?: emptyList()
+
                 Settings(
                     overlayEnabled = o.optBoolean("overlayEnabled", true),
+                    overlayDurationSeconds = o.optInt("overlayDurationSeconds", 5).coerceIn(2, 8),
+                    hourDelta = o.optDouble("hourDelta", 0.0).coerceIn(-15.0, 15.0),
+                    saveScreenshots = o.optBoolean("saveScreenshots", true),
+                    saveVideos = o.optBoolean("saveVideos", true),
+                    customStorageDirUri = if (o.isNull("customStorageDirUri")) null else o.optString("customStorageDirUri"),
+                    customStorageDirPath = if (o.isNull("customStorageDirPath")) null else o.optString("customStorageDirPath"),
                     global = SemaforoThresholds.fromJson(o.optJSONObject("global")),
                     uber = if (o.isNull("uber")) null else SemaforoThresholds.fromJson(o.optJSONObject("uber")),
                     app99 = if (o.isNull("app99")) null else SemaforoThresholds.fromJson(o.optJSONObject("app99")),
@@ -125,6 +175,8 @@ data class Settings(
                     uberEnabled = o.optBoolean("uberEnabled", true),
                     app99Enabled = o.optBoolean("app99Enabled", true),
                     inDriveEnabled = o.optBoolean("inDriveEnabled", true),
+                    blacklistedAddresses = blacklistedList,
+                    zoneMapsJson = if (o.isNull("zoneMapsJson")) null else o.optString("zoneMapsJson"),
                 )
             } catch (_: Exception) {
                 Settings()
@@ -136,11 +188,16 @@ data class Settings(
 /** Armazenamento local (SharedPreferences). Nada sai do aparelho. */
 class Store(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("copilot", Context.MODE_PRIVATE)
+    @Volatile
+    private var cachedSettings: Settings? = null
 
     fun settings(): Settings {
+        cachedSettings?.let { return it }
         val json = prefs.getString("settings_v2", null)
         if (json != null) {
-            return Settings.fromJson(json)
+            val s = Settings.fromJson(json)
+            cachedSettings = s
+            return s
         }
         // Migração suave das configurações antigas, se houverem
         val legacyKm = prefs.getFloat("minPerKm", -1f)
@@ -157,10 +214,13 @@ class Store(context: Context) {
             save(s)
             return s
         }
-        return Settings()
+        val s = Settings()
+        cachedSettings = s
+        return s
     }
 
     fun save(s: Settings) {
+        cachedSettings = s
         prefs.edit()
             .putString("settings_v2", s.toJson())
             // Mantém chaves antigas sincronizadas por segurança
@@ -210,6 +270,8 @@ class Store(context: Context) {
             .put("kmStatus", e.kmStatus.name)
             .put("hourStatus", e.hourStatus.name)
             .put("ratingStatus", e.ratingStatus.name)
+            .put("badReason", e.badReason ?: JSONObject.NULL)
+            .put("matchedBlacklist", e.matchedBlacklist ?: JSONObject.NULL)
 
         // Mais recente primeiro, limitado a 200 itens.
         val out = JSONArray().put(item)
@@ -241,6 +303,8 @@ class Store(context: Context) {
                 "kmStatus" to o.optString("kmStatus", "REGULAR"),
                 "hourStatus" to o.optString("hourStatus", "REGULAR"),
                 "ratingStatus" to o.optString("ratingStatus", "REGULAR"),
+                "badReason" to if (o.isNull("badReason")) null else o.optString("badReason"),
+                "matchedBlacklist" to if (o.isNull("matchedBlacklist")) null else o.optString("matchedBlacklist"),
             )
         }
     }

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../bridge.dart';
 import '../theme.dart';
-import '../widgets/semaforo_tarja.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -16,12 +15,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _loaded = false;
   String _selectedApp = 'Geral'; // 'Geral', 'Uber', '99', 'inDrive'
   bool _isSaving = false;
-
-  // Parâmetros de teste simulados para o preview
-  double _testPrice = 17.0;
-  double _testKm = 10.2;
-  int _testMin = 23;
-  double _testRating = 5.0;
+  String _versionDisplay = '';
 
   @override
   void initState() {
@@ -32,7 +26,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _load() async {
     try {
       final s = await Native.getSettings();
-      if (mounted) setState(() => _s = s);
+      final ver = await Native.getAppVersion();
+      if (mounted) {
+        setState(() {
+          _s = s;
+          _versionDisplay = (ver['versionDisplay'] ?? '') as String;
+        });
+      }
     } catch (_) {}
     if (mounted) setState(() => _loaded = true);
   }
@@ -62,118 +62,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   SemaforoConfig _currentConfig() {
-    switch (_selectedApp) {
-      case 'Uber':
-        return _s.uber ?? _s.global;
-      case '99':
-        return _s.app99 ?? _s.global;
-      case 'inDrive':
-        return _s.inDrive ?? _s.global;
-      default:
-        return _s.global;
+    if (_selectedApp == 'Geral') {
+      return _s.global;
     }
-  }
-
-  void _updateCurrentConfig(SemaforoConfig newCfg) {
-    setState(() {
-      switch (_selectedApp) {
-        case 'Uber':
-          _s = _s.copyWith(uber: newCfg);
-          break;
-        case '99':
-          _s = _s.copyWith(app99: newCfg);
-          break;
-        case 'inDrive':
-          _s = _s.copyWith(inDrive: newCfg);
-          break;
-        default:
-          _s = _s.copyWith(global: newCfg);
-          break;
-      }
-    });
-  }
-
-  Future<void> _testTarjaNative() async {
-    try {
-      final res = await Native.testOverlay(
-        source: _selectedApp == 'Geral' ? 'inDrive' : _selectedApp,
-        price: _testPrice,
-        totalKm: _testKm,
-        totalMin: _testMin,
-        rating: _testRating,
-      );
-      final shown = res['shown'] as bool? ?? false;
-      final msg = res['message'] as String? ?? 'Tarja disparada!';
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(msg),
-            backgroundColor: shown ? const Color(0xFF15803D) : Neon.amber,
-            action: !shown
-                ? const SnackBarAction(
-                    label: 'ATIVAR',
-                    textColor: Colors.white,
-                    onPressed: Native.openAccessibilitySettings,
-                  )
-                : null,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Erro ao disparar overlay: $e'), backgroundColor: Neon.red),
-        );
-      }
-    }
-  }
-
-  Future<void> _analyzeScreenshot() async {
-    try {
-      final res = await Native.analyzeScreenshot();
-      if (!mounted) return;
-      if (res['success'] == true) {
-        final src = res['source'] ?? '';
-        final p = (res['price'] as num?)?.toDouble() ?? 0.0;
-        final km = (res['totalKm'] as num?)?.toDouble() ?? 0.0;
-        final min = (res['totalMin'] as num?)?.toInt() ?? 0;
-        final r = (res['rating'] as num?)?.toDouble() ?? -1.0;
-
-        setState(() {
-          _testPrice = p;
-          _testKm = km;
-          _testMin = min;
-          _testRating = r > 0 ? r : 5.0;
-          if (src == 'Uber' || src == '99' || src == 'inDrive') {
-            _selectedApp = src;
-          }
-        });
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Print lido com sucesso! ($src: R\$ ${p.toStringAsFixed(2)}, ${km.toStringAsFixed(1)}km)'),
-            backgroundColor: const Color(0xFF15803D),
-            duration: const Duration(seconds: 3),
-          ),
-        );
-      } else {
-        final msg = res['message'] as String? ?? 'Não foi possível ler o print.';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(msg),
-            backgroundColor: Neon.amber,
-            duration: const Duration(seconds: 4),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Erro ao analisar print: $e'), backgroundColor: Neon.red),
-        );
-      }
-    }
+    return _s.getForApp(_selectedApp);
   }
 
   @override
@@ -278,7 +170,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   if (_selectedApp != 'Geral') ...[
                     Text(
-                      _isAppEnabled(_selectedApp) ? 'Ativo' : 'Padrão Geral',
+                      _isAppEnabled(_selectedApp) ? 'Ativo' : 'Desativado',
                       style: TextStyle(
                         color: _isAppEnabled(_selectedApp) ? Neon.lime : Neon.textDim,
                         fontSize: 12,
@@ -287,189 +179,688 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     Switch(
                       value: _isAppEnabled(_selectedApp),
+                      activeTrackColor: Neon.lime,
                       onChanged: (on) {
                         setState(() {
                           _setAppEnabled(_selectedApp, on);
                         });
+                        _saveCurrent();
                       },
                     ),
                   ],
                 ],
               ),
-              const Divider(color: Colors.white12, height: 24),
+              const Divider(color: Colors.white12, height: 20),
 
-              // 1. Ganhos por Km
-              _ParameterSection(
-                title: 'Ganhos por Km (R\$/Km)',
-                icon: Icons.alt_route,
-                ruimValue: currentCfg.kmRuim,
-                bomValue: currentCfg.kmBom,
-                prefix: 'R\$ ',
-                step: 0.05,
-                min: 0.50,
-                max: 10.00,
-                decimals: 2,
-                onRuimChanged: (v) => _updateCurrentConfig(currentCfg.copyWith(kmRuim: v)),
-                onBomChanged: (v) => _updateCurrentConfig(currentCfg.copyWith(kmBom: v)),
-              ),
-              const SizedBox(height: 20),
-
-              // 2. Ganhos por Hora
-              _ParameterSection(
-                title: 'Ganhos por Hora (R\$/Hora)',
-                icon: Icons.timer,
-                ruimValue: currentCfg.horaRuim,
-                bomValue: currentCfg.horaBom,
-                prefix: 'R\$ ',
-                step: 1.0,
-                min: 10.0,
-                max: 150.0,
-                decimals: 2,
-                onRuimChanged: (v) => _updateCurrentConfig(currentCfg.copyWith(horaRuim: v)),
-                onBomChanged: (v) => _updateCurrentConfig(currentCfg.copyWith(horaBom: v)),
-              ),
-              const SizedBox(height: 20),
-
-              // 3. Nota do Passageiro
-              _ParameterSection(
-                title: 'Nota do passageiro',
-                icon: Icons.star_rate,
-                ruimValue: currentCfg.notaRuim,
-                bomValue: currentCfg.notaBom,
-                prefix: '★ ',
-                step: 0.05,
-                min: 3.0,
-                max: 5.0,
-                decimals: 2,
-                onRuimChanged: (v) => _updateCurrentConfig(currentCfg.copyWith(notaRuim: v)),
-                onBomChanged: (v) => _updateCurrentConfig(currentCfg.copyWith(notaBom: v)),
-              ),
-              const SizedBox(height: 24),
-
-              // Botão SALVAR
-              SizedBox(
-                width: double.infinity,
-                height: 48,
-                child: ElevatedButton.icon(
-                  onPressed: _saveCurrent,
-                  icon: const Icon(Icons.check, color: Colors.black),
-                  label: const Text(
-                    'SALVAR CONFIGURAÇÃO',
-                    style: TextStyle(
-                      color: Colors.black,
-                      fontWeight: FontWeight.w900,
-                      fontSize: 14,
-                      letterSpacing: 1.5,
-                    ),
+              if (_selectedApp == 'Geral') ...[
+                // Seletor Deslizante Geral de R$/Hora com divisão de 1 em vez de 5
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.04),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Neon.cyan.withValues(alpha: 0.35)),
                   ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Neon.cyan,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Expanded(
+                            child: Row(
+                              children: [
+                                Icon(Icons.tune, color: Neon.cyan, size: 20),
+                                SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    'Ajuste Geral de \$/Hora',
+                                    style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w800),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: _s.hourDelta == 0
+                                  ? Colors.white12
+                                  : (_s.hourDelta > 0 ? const Color(0xFF15803D) : const Color(0xFF991B1B)),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              _s.hourDelta == 0
+                                  ? 'Padrão (0)'
+                                  : (_s.hourDelta > 0 ? '+R\$ ${_s.hourDelta.toStringAsFixed(0)}' : '-R\$ ${_s.hourDelta.abs().toStringAsFixed(0)}'),
+                              style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w900),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Aumenta ou diminui os valores hora de todas as plataformas simultaneamente em escala de R\$ 1,00.',
+                        style: TextStyle(color: Neon.textDim, fontSize: 12),
+                      ),
+                      const SizedBox(height: 12),
+                      SliderTheme(
+                        data: SliderTheme.of(context).copyWith(
+                          activeTrackColor: Neon.cyan,
+                          inactiveTrackColor: Colors.white12,
+                          thumbColor: Neon.cyan,
+                          overlayColor: Neon.cyan.withValues(alpha: 0.2),
+                          valueIndicatorColor: Neon.cyan,
+                          valueIndicatorTextStyle: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+                        ),
+                        child: Slider(
+                          value: _s.hourDelta.clamp(-15.0, 15.0),
+                          min: -15.0,
+                          max: 15.0,
+                          divisions: 30, // Divisão de 1 em vez de 5!
+                          label: _s.hourDelta == 0 ? '0' : (_s.hourDelta > 0 ? '+${_s.hourDelta.round()}' : '${_s.hourDelta.round()}'),
+                          onChanged: (val) {
+                            final delta = val.roundToDouble();
+                            final updated = _s.copyWith(hourDelta: delta);
+                            setState(() => _s = updated);
+                            Native.saveSettings(updated);
+                          },
+                        ),
+                      ),
+                      const Row(
+                        children: [
+                          Text('-R\$ 15', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
+                          Spacer(),
+                          Text('Padrão (0)', style: TextStyle(color: Colors.white70, fontSize: 9.5, fontWeight: FontWeight.bold)),
+                          Spacer(),
+                          Text('+R\$ 15', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
-              ),
+                const SizedBox(height: 14),
+
+                // Seletor Único de Tempo de Tarja (Centralizado na aba Geral para todas plataformas)
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.04),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.white12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Expanded(
+                            child: Row(
+                              children: [
+                                Icon(Icons.timer_outlined, color: Neon.lime, size: 20),
+                                SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    'Tempo da Tarja Flutuante',
+                                    style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w800),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: Neon.lime.withValues(alpha: 0.15),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: Neon.lime.withValues(alpha: 0.6)),
+                            ),
+                            child: Text(
+                              '${_s.overlayDurationSeconds}s',
+                              style: const TextStyle(color: Neon.lime, fontSize: 13, fontWeight: FontWeight.w900),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Tempo único de exibição da tarja sobre as ofertas da Uber, 99 e inDrive (toque fecha imediatamente).',
+                        style: TextStyle(color: Neon.textDim, fontSize: 12),
+                      ),
+                      const SizedBox(height: 10),
+                      SliderTheme(
+                        data: SliderTheme.of(context).copyWith(
+                          activeTrackColor: Neon.lime,
+                          inactiveTrackColor: Colors.white12,
+                          thumbColor: Neon.lime,
+                          overlayColor: Neon.lime.withValues(alpha: 0.2),
+                        ),
+                        child: Slider(
+                          value: _s.overlayDurationSeconds.toDouble().clamp(2.0, 15.0),
+                          min: 2.0,
+                          max: 15.0,
+                          divisions: 13,
+                          label: '${_s.overlayDurationSeconds}s',
+                          onChanged: (val) {
+                            final updated = _s.copyWith(overlayDurationSeconds: val.round());
+                            setState(() => _s = updated);
+                            Native.saveSettings(updated);
+                          },
+                        ),
+                      ),
+                      const Row(
+                        children: [
+                          Text('2s', style: TextStyle(color: Neon.textDim, fontSize: 10, fontWeight: FontWeight.bold)),
+                          Spacer(),
+                          Text('5s (Padrão)', style: TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.bold)),
+                          Spacer(),
+                          Text('15s', style: TextStyle(color: Neon.textDim, fontSize: 10, fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                // Resumo Comparativo das Plataformas
+                _buildPlatformComparison(),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: () async {
+                      await _saveCurrent();
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Configurações Gerais salvas com sucesso!'),
+                          backgroundColor: Color(0xFF15803D),
+                          duration: Duration(seconds: 2),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.check_circle_outline, color: Colors.black, size: 20),
+                    label: const Text(
+                      'SALVAR CONFIGURAÇÃO GERAL',
+                      style: TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 13),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Neon.cyan,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                ),
+              ] else ...[
+                // Aba da Plataforma específica: Parâmetros base individualizados
+                Container(
+                  margin: const EdgeInsets.only(bottom: 14),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.04),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.white12),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.link, color: Neon.lime, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Ajuste Geral Atual: ${_s.hourDelta == 0 ? "0 (Sem alteração)" : (_s.hourDelta > 0 ? "+R\$ ${_s.hourDelta.round()}" : "-R\$ ${_s.hourDelta.abs().round()}")}',
+                          style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: Neon.lime.withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: Neon.lime.withValues(alpha: 0.4)),
+                        ),
+                        child: const Text(
+                          'Sincronizado',
+                          style: TextStyle(color: Neon.lime, fontSize: 10.5, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // 1. Ganhos / Km
+                _buildParameterCard(
+                  title: 'Ganhos / Km ($_selectedApp)',
+                  icon: Icons.speed,
+                  prefix: 'R\$ ',
+                  ruimValue: currentCfg.kmRuim,
+                  bomValue: currentCfg.kmBom,
+                  step: 0.05,
+                  min: 0.50,
+                  max: 5.00,
+                  decimals: 2,
+                  onRuimChanged: (v) => _updateCurrentPlatformConfig(currentCfg.copyWith(kmRuim: v)),
+                  onBomChanged: (v) => _updateCurrentPlatformConfig(currentCfg.copyWith(kmBom: v)),
+                ),
+
+                // 2. Ganhos / Hora Efetivos (reflete o Ajuste Geral do seletor em tempo real)
+                _buildParameterCard(
+                  title: _s.hourDelta == 0
+                      ? 'Ganhos / Hora ($_selectedApp)'
+                      : 'Ganhos / Hora ($_selectedApp) [Ajuste: ${_s.hourDelta > 0 ? "+R\$ ${_s.hourDelta.round()}" : "-R\$ ${_s.hourDelta.abs().round()}"}]',
+                  icon: Icons.hourglass_top,
+                  prefix: 'R\$ ',
+                  ruimValue: currentCfg.horaRuim,
+                  bomValue: currentCfg.horaBom,
+                  step: 1.0,
+                  min: 15.0,
+                  max: 150.0,
+                  decimals: 0,
+                  onRuimChanged: (v) => _updateCurrentPlatformConfig(currentCfg.copyWith(horaRuim: v)),
+                  onBomChanged: (v) => _updateCurrentPlatformConfig(currentCfg.copyWith(horaBom: v)),
+                ),
+
+                // 3. Nota Mínima
+                _buildParameterCard(
+                  title: 'Nota Mínima do Passageiro ($_selectedApp)',
+                  icon: Icons.star,
+                  prefix: '★ ',
+                  ruimValue: currentCfg.notaRuim,
+                  bomValue: currentCfg.notaBom,
+                  step: 0.01,
+                  min: 4.00,
+                  max: 5.00,
+                  decimals: 2,
+                  onRuimChanged: (v) => _updateCurrentPlatformConfig(currentCfg.copyWith(notaRuim: v)),
+                  onBomChanged: (v) => _updateCurrentPlatformConfig(currentCfg.copyWith(notaBom: v)),
+                ),
+
+                const SizedBox(height: 10),
+                _buildActiveThresholdsCard(currentCfg),
+
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: () async {
+                      await _saveCurrent();
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Configurações de $_selectedApp salvas com sucesso!'),
+                          backgroundColor: const Color(0xFF15803D),
+                          duration: const Duration(seconds: 2),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.check_circle_outline, color: Colors.black, size: 20),
+                    label: Text(
+                      'SALVAR CONFIGURAÇÃO ($_selectedApp)',
+                      style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 13),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Neon.lime,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
         const SizedBox(height: 24),
 
-        // --- Preview da Tarja (Exatamente como aparece na Imagem 3) ---
-        const Text(
-          'PREVIEW DA TARJA (COMO APARECE NA TELA)',
-          style: TextStyle(
-            color: Neon.textDim,
-            fontSize: 12,
-            letterSpacing: 2,
-            fontWeight: FontWeight.w800,
+        if (_versionDisplay.isNotEmpty) ...[
+          const SizedBox(height: 24),
+          Center(
+            child: Text(
+              'Co-Pilot • $_versionDisplay',
+              style: const TextStyle(
+                color: Neon.textDim,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.8,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+      ],
+    );
+  }
+
+  void _updateCurrentPlatformConfig(SemaforoConfig updatedEffective) {
+    // Como os seletores exibem os valores efetivos (já somados com hourDelta),
+    // convertemos de volta para a base da plataforma: base = efetivo - hourDelta
+    final baseRuim = (updatedEffective.horaRuim - _s.hourDelta).clamp(5.0, 300.0);
+    final baseBom = (updatedEffective.horaBom - _s.hourDelta).clamp(10.0, 350.0);
+
+    final newBase = updatedEffective.copyWith(
+      horaRuim: baseRuim,
+      horaBom: baseBom,
+    );
+
+    setState(() {
+      switch (_selectedApp) {
+        case 'Uber':
+          _s = _s.copyWith(uber: newBase);
+          break;
+        case '99':
+          _s = _s.copyWith(app99: newBase);
+          break;
+        case 'inDrive':
+          _s = _s.copyWith(inDrive: newBase);
+          break;
+        default:
+          _s = _s.copyWith(global: newBase);
+          break;
+      }
+    });
+    _saveCurrent();
+  }
+
+  Widget _buildPlatformComparison() {
+    final uberBase = _s.uber ?? _s.global;
+    final app99Base = _s.app99 ?? _s.global;
+    final indriveBase = _s.inDrive ?? _s.global;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Neon.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.white12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Comparativo das Plataformas (com Ajuste Geral):',
+            style: TextStyle(color: Neon.textDim, fontSize: 11.5, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          _platformRow('Uber', Colors.white, uberBase),
+          const Divider(color: Colors.white10, height: 12),
+          _platformRow('99', const Color(0xFFFFC800), app99Base),
+          const Divider(color: Colors.white10, height: 12),
+          _platformRow('inDrive', const Color(0xFF76BC21), indriveBase),
+        ],
+      ),
+    );
+  }
+
+  Widget _platformRow(String name, Color color, SemaforoConfig base) {
+    final effRuim = (base.horaRuim + _s.hourDelta).clamp(5.0, 300.0).round();
+    final effBom = (base.horaBom + _s.hourDelta).clamp(10.0, 350.0).round();
+    return Row(
+      children: [
+        SizedBox(
+          width: 48,
+          child: Text(
+            name,
+            style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w800),
           ),
         ),
-        const SizedBox(height: 10),
-        SemaforoTarjaWidget(
-          source: _selectedApp == 'Geral' ? 'inDrive' : _selectedApp,
-          totalKm: _testKm,
-          totalMin: _testMin,
-          price: _testPrice,
-          rating: _testRating,
-          config: currentCfg,
+        Expanded(
+          child: Text(
+            'Km: ${base.kmRuim.toStringAsFixed(1)}-${base.kmBom.toStringAsFixed(1)}',
+            style: const TextStyle(color: Colors.white70, fontSize: 10.5),
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
-        const SizedBox(height: 14),
-
-        // Controles de Simulação para Teste do Preview
+        const SizedBox(width: 4),
         Container(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.05),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            'Hora: $effRuim-$effBom',
+            style: const TextStyle(color: Neon.cyan, fontSize: 10.5, fontWeight: FontWeight.w800),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildParameterCard({
+    required String title,
+    required IconData icon,
+    required String prefix,
+    required double ruimValue,
+    required double bomValue,
+    required double step,
+    required double min,
+    required double max,
+    required int decimals,
+    required ValueChanged<double> onRuimChanged,
+    required ValueChanged<double> onBomChanged,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 16, color: Neon.cyan),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13.5),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _buildStepperBox(
+                  label: 'Ruim (Abaixo)',
+                  labelColor: const Color(0xFFEF4444),
+                  value: ruimValue,
+                  prefix: prefix,
+                  step: step,
+                  min: min,
+                  max: bomValue,
+                  decimals: decimals,
+                  onChanged: onRuimChanged,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _buildStepperBox(
+                  label: 'Bom (Acima)',
+                  labelColor: const Color(0xFF22C55E),
+                  value: bomValue,
+                  prefix: prefix,
+                  step: step,
+                  min: ruimValue,
+                  max: max,
+                  decimals: decimals,
+                  onChanged: onBomChanged,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStepperBox({
+    required String label,
+    required Color labelColor,
+    required double value,
+    required String prefix,
+    required double step,
+    required double min,
+    required double max,
+    required int decimals,
+    required ValueChanged<double> onChanged,
+  }) {
+    final formatted = value.toStringAsFixed(decimals);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            label,
+            style: TextStyle(color: labelColor, fontSize: 11, fontWeight: FontWeight.bold),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Container(
+          height: 40,
           decoration: BoxDecoration(
             color: Neon.surfaceHi,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.white24),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
             children: [
-              const Text(
-                'Simulador de Corrida:',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+              InkWell(
+                onTap: () {
+                  final next = (value - step).clamp(min, max);
+                  onChanged(double.parse(next.toStringAsFixed(decimals)));
+                },
+                child: const SizedBox(
+                  width: 32,
+                  height: 40,
+                  child: Icon(Icons.remove, size: 16, color: Colors.white70),
+                ),
               ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: _simButton('Corrida Imagem 3 (R\$17, 10.2km)', () {
-                      setState(() {
-                        _testPrice = 17.0;
-                        _testKm = 10.2;
-                        _testMin = 23;
-                        _testRating = 5.0;
-                      });
-                    }),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _simButton('Corrida Boa (R\$35, 12km, 25m)', () {
-                      setState(() {
-                        _testPrice = 35.0;
-                        _testKm = 12.0;
-                        _testMin = 25;
-                        _testRating = 4.95;
-                      });
-                    }),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: _testTarjaNative,
-                  icon: const Icon(Icons.picture_in_picture_alt, color: Neon.lime),
-                  label: const Text(
-                    'DISPARAR TARJA FLUTUANTE NO CELULAR',
-                    style: TextStyle(color: Neon.lime, fontWeight: FontWeight.w800),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    side: const BorderSide(color: Neon.lime, width: 1.5),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    '$prefix$formatted',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 ),
               ),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: _analyzeScreenshot,
-                  icon: const Icon(Icons.add_photo_alternate, color: Neon.cyan),
-                  label: const Text(
-                    'ANALISAR PRINT DE CORRIDA (GALERIA)',
-                    style: TextStyle(color: Neon.cyan, fontWeight: FontWeight.w800),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    side: const BorderSide(color: Neon.cyan, width: 1.5),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
+              InkWell(
+                onTap: () {
+                  final next = (value + step).clamp(min, max);
+                  onChanged(double.parse(next.toStringAsFixed(decimals)));
+                },
+                child: const SizedBox(
+                  width: 32,
+                  height: 40,
+                  child: Icon(Icons.add, size: 16, color: Colors.white70),
                 ),
               ),
             ],
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildActiveThresholdsCard(SemaforoConfig cfg) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Neon.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.white12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Parâmetros Ativos em Execução:',
+            style: TextStyle(color: Neon.textDim, fontSize: 11.5, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: _miniThresholdPill(
+                  title: 'Ganhos / Km',
+                  ruim: '< R\$ ${cfg.kmRuim.toStringAsFixed(2)}',
+                  bom: '>= R\$ ${cfg.kmBom.toStringAsFixed(2)}',
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _miniThresholdPill(
+                  title: 'Ganhos / Hora',
+                  ruim: '< R\$ ${(cfg.horaRuim + _s.hourDelta).toStringAsFixed(0)}',
+                  bom: '>= R\$ ${(cfg.horaBom + _s.hourDelta).toStringAsFixed(0)}',
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _miniThresholdPill(
+                  title: 'Nota Mínima',
+                  ruim: '< ★ ${cfg.notaRuim.toStringAsFixed(2)}',
+                  bom: '>= ★ ${cfg.notaBom.toStringAsFixed(2)}',
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _miniThresholdPill({
+    required String title,
+    required String ruim,
+    required String bom,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.03),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: Column(
+        children: [
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              title,
+              style: const TextStyle(color: Neon.textDim, fontSize: 10, fontWeight: FontWeight.bold),
+            ),
+          ),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(ruim, style: const TextStyle(color: Color(0xFFEF4444), fontSize: 11, fontWeight: FontWeight.w800)),
+                const Text(' / ', style: TextStyle(color: Colors.white24, fontSize: 11)),
+                Text(bom, style: const TextStyle(color: Color(0xFF22C55E), fontSize: 11, fontWeight: FontWeight.w800)),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -516,29 +907,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         break;
     }
   }
-
-  Widget _simButton(String label, VoidCallback onTap) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
-        decoration: BoxDecoration(
-          color: Neon.surface,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: Colors.white24),
-        ),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(
-            label,
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.white70, fontSize: 11.5, fontWeight: FontWeight.w600),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _StatusLegend extends StatelessWidget {
@@ -561,184 +929,6 @@ class _StatusLegend extends StatelessWidget {
         Text(
           label,
           style: TextStyle(color: color, fontSize: 10.5, fontWeight: FontWeight.bold),
-        ),
-      ],
-    );
-  }
-}
-
-/// Seção com os seletores Ruim e Bom (como na imagem 2 do Zeca)
-class _ParameterSection extends StatelessWidget {
-  const _ParameterSection({
-    required this.title,
-    required this.icon,
-    required this.ruimValue,
-    required this.bomValue,
-    required this.prefix,
-    required this.step,
-    required this.min,
-    required this.max,
-    required this.decimals,
-    required this.onRuimChanged,
-    required this.onBomChanged,
-  });
-
-  final String title;
-  final IconData icon;
-  final double ruimValue;
-  final double bomValue;
-  final String prefix;
-  final double step;
-  final double min;
-  final double max;
-  final int decimals;
-  final ValueChanged<double> onRuimChanged;
-  final ValueChanged<double> onBomChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(icon, size: 16, color: Neon.cyan),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                title,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            // Bloco "Ruim"
-            Expanded(
-              child: _StepperBox(
-                label: 'Ruim (Abaixo)',
-                labelColor: const Color(0xFFEF4444),
-                value: ruimValue,
-                prefix: prefix,
-                step: step,
-                min: min,
-                max: bomValue, // Não pode ultrapassar o bom
-                decimals: decimals,
-                onChanged: onRuimChanged,
-              ),
-            ),
-            const SizedBox(width: 12),
-            // Bloco "Bom"
-            Expanded(
-              child: _StepperBox(
-                label: 'Bom (Acima)',
-                labelColor: const Color(0xFF22C55E),
-                value: bomValue,
-                prefix: prefix,
-                step: step,
-                min: ruimValue, // Não pode ser menor que o ruim
-                max: max,
-                decimals: decimals,
-                onChanged: onBomChanged,
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-/// Caixa com botões [-] e [+] para ajuste de valores (exatamente como na imagem 2)
-class _StepperBox extends StatelessWidget {
-  const _StepperBox({
-    required this.label,
-    required this.labelColor,
-    required this.value,
-    required this.prefix,
-    required this.step,
-    required this.min,
-    required this.max,
-    required this.decimals,
-    required this.onChanged,
-  });
-
-  final String label;
-  final Color labelColor;
-  final double value;
-  final String prefix;
-  final double step;
-  final double min;
-  final double max;
-  final int decimals;
-  final ValueChanged<double> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final formatted = value.toStringAsFixed(decimals);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(
-            label,
-            style: TextStyle(color: labelColor, fontSize: 12, fontWeight: FontWeight.bold),
-          ),
-        ),
-        const SizedBox(height: 4),
-        Container(
-          height: 44,
-          decoration: BoxDecoration(
-            color: Neon.surfaceHi,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: Colors.white24),
-          ),
-          child: Row(
-            children: [
-              // Botão [-]
-              IconButton(
-                icon: const Icon(Icons.remove, size: 18, color: Colors.white70),
-                onPressed: () {
-                  final next = (value - step).clamp(min, max);
-                  onChanged(double.parse(next.toStringAsFixed(decimals)));
-                },
-                splashRadius: 18,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 40),
-              ),
-              // Valor
-              Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    '$prefix$formatted',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-              ),
-              // Botão [+]
-              IconButton(
-                icon: const Icon(Icons.add, size: 18, color: Colors.white70),
-                onPressed: () {
-                  final next = (value + step).clamp(min, max);
-                  onChanged(double.parse(next.toStringAsFixed(decimals)));
-                },
-                splashRadius: 18,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 40),
-              ),
-            ],
-          ),
         ),
       ],
     );

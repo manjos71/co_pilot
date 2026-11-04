@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gcodeflow/bridge.dart';
+import 'package:gcodeflow/screens/maps_screen.dart';
 import 'package:gcodeflow/widgets/semaforo_tarja.dart';
 
 void main() {
@@ -29,8 +30,9 @@ void main() {
       expect(widget.kmStatus, equals('BAD'));
       expect(widget.hourStatus, equals('REGULAR')); // 44.35 is between 43.0 and 48.0
       expect(widget.ratingStatus, equals('GOOD'));
-      // Como $/Km foi RUIM, o Semáforo Geral da Tarja fica VERMELHO (BAD)
+      // Regra atualizada: Se $/Km está abaixo do mínimo, o background se torna VERMELHO (BAD)!
       expect(widget.overallStatus, equals('BAD'));
+      expect(widget.badReason, equals('R\$/Km'));
     });
 
     test('Calculates GOOD status when all metrics exceed Bom thresholds', () {
@@ -160,8 +162,136 @@ void main() {
       // Nota 4.76 < 4.80 -> RUIM / BAD
       expect(widget.ratingStatus, equals('BAD'));
 
-      // Como $/Km foi RUIM e Nota foi RUIM, o Semáforo Geral da Tarja fica BAD
+      // Se $/Km é BAD, a tarja é BAD (Vermelha)
       expect(widget.overallStatus, equals('BAD'));
+      expect(widget.badReason, equals('R\$/Km'));
+    });
+
+    test('Calculates 99 card from screenshot: R\$ 7,90, 353m (3 min), 1,5 km (4 min), Nota 4.94', () {
+      const cfg = SemaforoConfig(
+        kmRuim: 1.90,
+        kmBom: 2.00,
+        horaRuim: 40.0,
+        horaBom: 48.0,
+        notaRuim: 4.80,
+        notaBom: 4.90,
+      );
+
+      // 353m = 0.353 km. Total: 0.353 + 1.5 = 1.853 km. Minutos: 3 + 4 = 7 min.
+      const widget = SemaforoTarjaWidget(
+        source: '99',
+        totalKm: 1.853,
+        totalMin: 7,
+        price: 7.90,
+        rating: 4.94,
+        config: cfg,
+      );
+
+      // 7.90 / 1.853 = ~4.26 R$/Km -> GOOD (>= 2.00)
+      expect(widget.perKm, closeTo(4.26, 0.02));
+      expect(widget.kmStatus, equals('GOOD'));
+
+      // 7.90 / (7 / 60) = 67.71 R$/h -> GOOD (>= 48.0)
+      expect(widget.perHour, closeTo(67.71, 0.05));
+      expect(widget.hourStatus, equals('GOOD'));
+
+      // Nota 4.94 >= 4.90 -> GOOD
+      expect(widget.ratingStatus, equals('GOOD'));
+
+      // Ambos bons -> GOOD (Verde)
+      expect(widget.overallStatus, equals('GOOD'));
+      expect(widget.badReason, isNull);
+    });
+
+    test('Identifies Blacklisted Address with PURPLE status', () {
+      const cfg = SemaforoConfig();
+
+      const widget = SemaforoTarjaWidget(
+        source: '99',
+        totalKm: 1.853,
+        totalMin: 7,
+        price: 7.90,
+        rating: 4.94,
+        config: cfg,
+        isBlacklisted: true,
+        matchedBlacklist: 'Picanço',
+      );
+
+      expect(widget.overallStatus, equals('PURPLE'));
+      expect(widget.badReason, equals('Local Indesejado (Picanço)'));
+    });
+
+    test('Reports accurate badReason when hour is BAD, km is BAD, or both', () {
+      const cfg = SemaforoConfig(
+        kmRuim: 2.00,
+        kmBom: 2.50,
+        horaRuim: 40.0,
+        horaBom: 50.0,
+      );
+
+      // Caso 1: Apenas Hora ruim (R$ 15, 5km, 30min -> 3.00 $/km [GOOD], 30.0 $/h [BAD])
+      const hourBadWidget = SemaforoTarjaWidget(
+        source: 'Uber',
+        totalKm: 5.0,
+        totalMin: 30,
+        price: 15.0,
+        config: cfg,
+      );
+      expect(hourBadWidget.overallStatus, equals('BAD'));
+      expect(hourBadWidget.badReason, equals('R\$/Hora'));
+
+      // Caso 2: Apenas Km ruim (R$ 15, 10km, 15min -> 1.50 $/km [BAD], 60.0 $/h [GOOD])
+      const kmBadWidget = SemaforoTarjaWidget(
+        source: 'Uber',
+        totalKm: 10.0,
+        totalMin: 15,
+        price: 15.0,
+        config: cfg,
+      );
+      expect(kmBadWidget.overallStatus, equals('BAD'));
+      expect(kmBadWidget.badReason, equals('R\$/Km'));
+
+      // Caso 3: Ambos ruins (R$ 15, 10km, 30min -> 1.50 $/km [BAD], 30.0 $/h [BAD])
+      const bothBadWidget = SemaforoTarjaWidget(
+        source: 'Uber',
+        totalKm: 10.0,
+        totalMin: 30,
+        price: 15.0,
+        config: cfg,
+      );
+      expect(bothBadWidget.overallStatus, equals('BAD'));
+      expect(bothBadWidget.badReason, equals('R\$/Hora e R\$/Km'));
+    });
+
+    test('Properly parses trip with 1h 44 min (104 min) avoiding distorted R\$/hora', () {
+      const cfg = SemaforoConfig(
+        kmRuim: 1.90,
+        kmBom: 2.00,
+        horaRuim: 40.0,
+        horaBom: 50.0,
+      );
+
+      // Corrida longa da Uber: 1h e 44 min (104 minutos totais), 85.0 km, R$ 120,00
+      const widget = SemaforoTarjaWidget(
+        source: 'Uber',
+        totalKm: 85.0,
+        totalMin: 104, // 1h (60m) + 44m = 104 min
+        price: 120.0,
+        config: cfg,
+      );
+
+      // 120.0 / 85.0 = 1.41 R$/km (RUIM / BAD pois < 1.90)
+      expect(widget.perKm, closeTo(1.41, 0.01));
+      expect(widget.kmStatus, equals('BAD'));
+
+      // 120.0 / (104 / 60) = 69.23 R$/h (BOM / GOOD pois >= 50.0)
+      // Se tivesse lido apenas 44 min seria 120 / (44/60) = 163.64 R$/h (absurdo distorcido!)
+      expect(widget.perHour, closeTo(69.23, 0.05));
+      expect(widget.hourStatus, equals('GOOD'));
+
+      // Como $/Km é BAD, status geral é BAD e o motivo deve ser apenas $/Km
+      expect(widget.overallStatus, equals('BAD'));
+      expect(widget.badReason, equals('R\$/Km'));
     });
 
     test('Per-app settings override global config properly', () {
@@ -176,6 +306,78 @@ void main() {
 
       expect(appSettings.getForApp('Uber').kmRuim, equals(2.20));
       expect(appSettings.getForApp('99').kmRuim, equals(1.80)); // Fallback para global
+    });
+
+    test('AddressRule correctly handles logradouro, & municipio and < > conditions', () {
+      // 1. Regra para toda a rua com & Município
+      final rulePaloma = AddressRule.parse('Rua Paloma & Guarulhos');
+      expect(rulePaloma.street, equals('Rua Paloma'));
+      expect(rulePaloma.city, equals('Guarulhos'));
+      expect(rulePaloma.operator, isNull);
+      expect(rulePaloma.number, isNull);
+      // Bate se tiver rua e município
+      expect(rulePaloma.matches('Rua Paloma, 45 - Guarulhos'), isTrue);
+      // Não bate se for outro município
+      expect(rulePaloma.matches('Rua Paloma, 45 - Campinas'), isFalse);
+
+      // 2. Regra com condição de número < 500
+      final ruleFlor = AddressRule.parse('Rua Flor de Oliveira & Guarulhos [< 500]');
+      expect(ruleFlor.street, equals('Rua Flor de Oliveira'));
+      expect(ruleFlor.city, equals('Guarulhos'));
+      expect(ruleFlor.operator, equals('<'));
+      expect(ruleFlor.number, equals(500));
+      expect(ruleFlor.toStorageString(), equals('Rua Flor de Oliveira & Guarulhos [< 500]'));
+
+      // Número 150 < 500 -> bloqueado (true)
+      expect(ruleFlor.matches('Rua Flor de Oliveira, 150 - Picanço, Guarulhos'), isTrue);
+      // Número 650 NÃO é < 500 -> liberado (false)
+      expect(ruleFlor.matches('Rua Flor de Oliveira, 650 - Picanço, Guarulhos'), isFalse);
+
+      // 3. Regra com condição de número > 1000
+      final ruleTimoteo = AddressRule.parse('Avenida Dr. Timóteo Penteado & Guarulhos [> 1000]');
+      expect(ruleTimoteo.street, equals('Avenida Dr. Timóteo Penteado'));
+      expect(ruleTimoteo.city, equals('Guarulhos'));
+      expect(ruleTimoteo.operator, equals('>'));
+      expect(ruleTimoteo.number, equals(1000));
+
+      // Número 2392 > 1000 -> bloqueado (true)
+      expect(ruleTimoteo.matches('Avenida Dr. Timóteo Penteado, 2392 - Picanço, Guarulhos'), isTrue);
+      // Número 250 NÃO é > 1000 -> liberado (false)
+      expect(ruleTimoteo.matches('Avenida Dr. Timóteo Penteado, 250 - Centro, Guarulhos'), isFalse);
+    });
+
+    test('Evaluates 99 card from screenshot: R\$ 7,90, 1,85 km, 7 min, Rating 4.94', () {
+      const cfg = SemaforoConfig(
+        kmRuim: 1.90,
+        kmBom: 2.00,
+        horaRuim: 40.0,
+        horaBom: 48.0,
+        notaRuim: 4.80,
+        notaBom: 4.90,
+      );
+
+      // Total Km = 0.353 + 1.5 = 1.853 km
+      // Total Min = 3 + 4 = 7 min
+      const widget = SemaforoTarjaWidget(
+        source: '99',
+        totalKm: 1.853,
+        totalMin: 7,
+        price: 7.90,
+        rating: 4.94,
+        config: cfg,
+      );
+
+      // 7.90 / 1.853 = 4.26 R$/km (BOM >= 2.00)
+      expect(widget.perKm, closeTo(4.26, 0.02));
+      expect(widget.kmStatus, equals('GOOD'));
+
+      // 7.90 / (7 / 60) = 67.71 R$/h (BOM >= 48.0)
+      expect(widget.perHour, closeTo(67.71, 0.05));
+      expect(widget.hourStatus, equals('GOOD'));
+
+      // Nota 4.94 >= 4.90 (BOM)
+      expect(widget.ratingStatus, equals('GOOD'));
+      expect(widget.overallStatus, equals('GOOD'));
     });
   });
 }

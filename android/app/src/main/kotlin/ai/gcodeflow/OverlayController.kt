@@ -3,57 +3,164 @@ package ai.gcodeflow
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Overlay flutuante ("Tarja / Semáforo") exibido no topo da tela sobre os apps de corrida.
- * Usa TYPE_ACCESSIBILITY_OVERLAY (contexto do AccessibilityService).
- * Baseado no layout da tarja do Zeca com suporte ao Semáforo (Vermelho, Amarelo, Verde).
+ * Suporta TELA DIVIDIDA (Multi-Window / Split Screen):
+ * Cada tarja é dimensionada e posicionada exatamente dentro do espaço da respectiva plataforma.
  */
 class OverlayController(private val context: Context) {
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val handler = Handler(Looper.getMainLooper())
-    private var view: View? = null
-    private val hideRunnable = Runnable { hide() }
-    private var dismissCallback: (() -> Unit)? = null
 
-    fun isShowing(): Boolean = view != null
+    // Armazena as visualizações ativas indexadas pela plataforma (ex: "uber", "99", "indrive")
+    private val activeViews = ConcurrentHashMap<String, View>()
+    private val hideRunnables = ConcurrentHashMap<String, Runnable>()
+    private val dismissCallbacks = ConcurrentHashMap<String, () -> Unit>()
 
-    fun show(offer: Offer, e: Evaluation, onDismiss: (() -> Unit)? = null) {
-        handler.post {
-            dismissCallback = onDismiss
-            hideNow()
+    fun isShowing(source: String? = null): Boolean {
+        return if (source != null) {
+            activeViews.containsKey(source.lowercase().trim())
+        } else {
+            activeViews.isNotEmpty()
+        }
+    }
 
-            // Cor de fundo dinâmica do Semáforo (Vermelho / Amarelo / Verde)
-            val bgColor = when (e.overallStatus) {
-                SemaforoStatus.BAD -> Color.parseColor("#991B1B")     // Vermelho intenso e sóbrio (como na imagem 3)
-                SemaforoStatus.REGULAR -> Color.parseColor("#B45309") // Amarelo/Laranja queimado (atenção)
-                SemaforoStatus.GOOD -> Color.parseColor("#15803D")    // Verde floresta (bom)
+    fun show(
+        source: String,
+        offer: Offer,
+        e: Evaluation,
+        windowBounds: Rect? = null,
+        durationSeconds: Int = 5,
+        onDismiss: (() -> Unit)? = null,
+    ) {
+        val platformKey = source.lowercase().trim()
+
+        val task = Runnable {
+            // Remove a tarja anterior ANTES de registrar o novo callback
+            // (hideNow limpa o callback antigo da plataforma para não haver sobreposição)
+            hideNow(platformKey)
+            if (onDismiss != null) {
+                dismissCallbacks[platformKey] = onDismiss
             }
 
-            val card = LinearLayout(context).apply {
+            // Dimensões da tela e cálculo para tela dividida (split screen)
+            val displayMetrics = context.resources.displayMetrics
+            val screenWidth = displayMetrics.widthPixels
+            val screenHeight = displayMetrics.heightPixels
+
+            val isValidBounds = windowBounds != null &&
+                !windowBounds.isEmpty &&
+                windowBounds.width() >= dp(180) &&
+                windowBounds.height() >= dp(180)
+
+            val isSplitScreen = isValidBounds &&
+                (windowBounds!!.width() < screenWidth * 0.90 || windowBounds.height() < screenHeight * 0.90)
+
+            val isCompact = isSplitScreen && windowBounds!!.width() < dp(360)
+
+            val bannerWidth: Int
+            val posX: Int
+            val posY: Int
+
+            if (isSplitScreen && windowBounds != null) {
+                // Tarja perfeitamente contida no espaço da janela da plataforma ofertada
+                val marginH = dp(8)
+                bannerWidth = (windowBounds.width() - marginH * 2).coerceAtLeast(dp(200))
+                posX = windowBounds.left + marginH
+                posY = (windowBounds.top + dp(68)).coerceAtLeast(dp(28))
+            } else {
+                // Modo tela cheia padrão: centralizado no topo, abaixo da status bar e cabeçalho
+                bannerWidth = (screenWidth - dp(24)).coerceAtLeast(dp(280))
+                posX = (screenWidth - bannerWidth) / 2
+                posY = dp(56)
+            }
+
+            // Cor de fundo dinâmica do Semáforo (Roxo / Vermelho / Amarelo / Verde)
+            val isPurple = e.overallStatus == SemaforoStatus.PURPLE
+            val isYellow = e.overallStatus == SemaforoStatus.REGULAR
+            val bgColor = when (e.overallStatus) {
+                SemaforoStatus.PURPLE -> Color.parseColor("#7C3AED")  // Roxo vibrante (Endereço Indesejado)
+                SemaforoStatus.BAD -> Color.parseColor("#991B1B")     // Vermelho intenso e sóbrio
+                SemaforoStatus.REGULAR -> Color.parseColor("#FFCC00") // Amarelo (#FFCC00) conforme solicitado
+                SemaforoStatus.GOOD -> Color.parseColor("#15803D")    // Verde floresta (bom)
+            }
+            val fgColor = if (isYellow) Color.parseColor("#111827") else Color.WHITE
+            val strokeColor = if (isYellow) Color.parseColor("#111827") else Color.WHITE
+            val boxBgColor = if (isYellow) Color.parseColor("#14000000") else Color.parseColor("#1FFFFFFF")
+            val cardStroke = if (isYellow) Color.parseColor("#33000000") else Color.parseColor("#44FFFFFF")
+
+            val card = object : LinearLayout(context) {
+                override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
+                    if (ev?.action == MotionEvent.ACTION_DOWN) {
+                        android.util.Log.i("CoPilot", "Tarja tocada (dispatchTouchEvent). Destruindo imediatamente!")
+                        dismissCallbacks[platformKey]?.invoke()
+                        hideNow(platformKey)
+                        return true
+                    }
+                    return super.dispatchTouchEvent(ev)
+                }
+
+                override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean {
+                    if (ev?.action == MotionEvent.ACTION_DOWN) {
+                        android.util.Log.i("CoPilot", "Tarja tocada (onInterceptTouchEvent). Destruindo imediatamente!")
+                        dismissCallbacks[platformKey]?.invoke()
+                        hideNow(platformKey)
+                        return true
+                    }
+                    return super.onInterceptTouchEvent(ev)
+                }
+
+                override fun onTouchEvent(ev: MotionEvent?): Boolean {
+                    if (ev?.action == MotionEvent.ACTION_DOWN) {
+                        android.util.Log.i("CoPilot", "Tarja tocada (onTouchEvent). Destruindo imediatamente!")
+                        dismissCallbacks[platformKey]?.invoke()
+                        hideNow(platformKey)
+                        return true
+                    }
+                    return super.onTouchEvent(ev)
+                }
+            }.apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(14), dp(10), dp(14), dp(10))
+                val padH = if (isCompact) dp(10) else dp(14)
+                val padV = if (isCompact) dp(8) else dp(10)
+                setPadding(padH, padV, padH, padV)
                 background = GradientDrawable().apply {
                     setColor(bgColor)
                     cornerRadius = dp(14).toFloat()
-                    setStroke(dp(1), Color.parseColor("#44FFFFFF"))
+                    setStroke(dp(1), cardStroke)
                 }
                 elevation = dp(10).toFloat()
-                // Garante que o leitor de acessibilidade NUNCA inspecione a própria tarja (evita loop infinito / tarja biruta)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                // Ao tocar na tarja, fecha imediatamente e notifica callback
+                isClickable = true
+                isFocusable = false
+
+                // Ao tocar em qualquer lugar da tarja, destrói imediatamente (0ms)
+                setOnTouchListener { _, motionEvent ->
+                    if (motionEvent.action == MotionEvent.ACTION_DOWN) {
+                        android.util.Log.i("CoPilot", "Tarja tocada (setOnTouchListener). Destruindo imediatamente!")
+                        dismissCallbacks[platformKey]?.invoke()
+                        hideNow(platformKey)
+                        true
+                    } else {
+                        false
+                    }
+                }
                 setOnClickListener {
-                    dismissCallback?.invoke()
-                    hideNow()
+                    dismissCallbacks[platformKey]?.invoke()
+                    hideNow(platformKey)
                 }
             }
 
@@ -65,7 +172,7 @@ class OverlayController(private val context: Context) {
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                 ).apply {
-                    bottomMargin = dp(8)
+                    bottomMargin = dp(if (isCompact) 6 else 8)
                 }
             }
 
@@ -73,19 +180,47 @@ class OverlayController(private val context: Context) {
             val appBadge = createAppBadge(offer.source)
             headerRow.addView(appBadge)
 
+            // Badge de Local Indesejado (se aplicável)
+            if (isPurple) {
+                val warnBadge = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(6), dp(2), dp(6), dp(2))
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#4C1D95")) // Roxo escuro
+                        cornerRadius = dp(8).toFloat()
+                        setStroke(dp(1), Color.WHITE)
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        marginStart = dp(if (isCompact) 4 else 6)
+                    }
+                }
+                val warnLabel = e.matchedBlacklist?.let { "🚫 ${it.uppercase()}" } ?: "🚫 LOCAL INDESEJADO"
+                val warnTv = TextView(context).apply {
+                    text = warnLabel
+                    setTextColor(Color.WHITE)
+                    textSize = if (isCompact) 11f else 12f
+                    typeface = Typeface.DEFAULT_BOLD
+                }
+                warnBadge.addView(warnTv)
+                headerRow.addView(warnBadge)
+            }
+
             // Distância Total e Tempo Estimado: "10.2km - 23min"
             val infoText = TextView(context).apply {
-                val kmStr = if (e.totalKm >= 10) "%.1f".format(e.totalKm) else "%.1f".format(e.totalKm)
-                text = "${kmStr}km - ${e.totalMin}min"
-                setTextColor(Color.WHITE)
-                textSize = 16f
+                text = "${"%.1f".format(e.totalKm)}km - ${e.totalMin}min"
+                setTextColor(fgColor)
+                textSize = if (isCompact) 14.5f else 16f
                 typeface = Typeface.DEFAULT_BOLD
                 layoutParams = LinearLayout.LayoutParams(
                     0,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     1f,
                 ).apply {
-                    marginStart = dp(8)
+                    marginStart = dp(if (isCompact) 6 else 8)
                 }
             }
             headerRow.addView(infoText)
@@ -95,22 +230,33 @@ class OverlayController(private val context: Context) {
                 val ratingBadge = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(8), dp(3), dp(8), dp(3))
+                    setPadding(dp(6), dp(2), dp(6), dp(2))
                     background = GradientDrawable().apply {
-                        val ratingColor = when (e.ratingStatus) {
-                            SemaforoStatus.BAD -> Color.parseColor("#7F1D1D")
-                            SemaforoStatus.REGULAR -> Color.parseColor("#78350F")
-                            SemaforoStatus.GOOD -> Color.parseColor("#14532D")
+                        val ratingColor = if (isYellow) {
+                            Color.parseColor("#111827")
+                        } else {
+                            when (e.ratingStatus) {
+                                SemaforoStatus.BAD -> Color.parseColor("#7F1D1D")
+                                SemaforoStatus.REGULAR -> Color.parseColor("#78350F")
+                                SemaforoStatus.GOOD -> Color.parseColor("#14532D")
+                                SemaforoStatus.PURPLE -> Color.parseColor("#581C87")
+                            }
                         }
+                        val stroke = if (isYellow) Color.parseColor("#FFCC00") else Color.parseColor("#55FFFFFF")
                         setColor(ratingColor)
                         cornerRadius = dp(8).toFloat()
-                        setStroke(dp(1), Color.parseColor("#55FFFFFF"))
+                        setStroke(dp(1), stroke)
                     }
                 }
+                val ratingFormatted = if (offer.rating % 1.0 == 0.0) {
+                    "%.1f".format(offer.rating)
+                } else {
+                    "%.2f".format(offer.rating)
+                }
                 val ratingText = TextView(context).apply {
-                    text = "★ ${"%.1f".format(offer.rating)}"
-                    setTextColor(Color.WHITE)
-                    textSize = 13f
+                    text = "★ $ratingFormatted"
+                    setTextColor(if (isYellow) Color.parseColor("#FFCC00") else Color.WHITE)
+                    textSize = if (isCompact) 11.5f else 13f
                     typeface = Typeface.DEFAULT_BOLD
                 }
                 ratingBadge.addView(ratingText)
@@ -119,7 +265,7 @@ class OverlayController(private val context: Context) {
 
             card.addView(headerRow)
 
-            // --- 2. Linha Inferior: Caixas de Métricas lado a lado ($/Km e $/Hora) ---
+            // --- 2. Linha Inferior: Caixas de Métricas ($/Km e $/Hora) ---
             val metricsRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(
@@ -128,88 +274,136 @@ class OverlayController(private val context: Context) {
                 )
             }
 
-            // Coluna 1: $/Km
             val kmBox = createMetricBox(
                 label = "$/Km",
                 value = "%.2f".format(e.perKm).replace(',', '.'),
                 weight = 1f,
-                marginEndDp = 6,
+                marginEndDp = if (isCompact) 4 else 6,
+                isCompact = isCompact,
+                fgColor = fgColor,
+                strokeColor = strokeColor,
+                boxBgColor = boxBgColor,
             )
             metricsRow.addView(kmBox)
 
-            // Coluna 2: $/Hora
             val hourBox = createMetricBox(
                 label = "$/Hora",
                 value = "%.2f".format(e.perHour).replace(',', '.'),
                 weight = 1f,
-                marginStartDp = 6,
+                marginStartDp = if (isCompact) 4 else 6,
+                isCompact = isCompact,
+                fgColor = fgColor,
+                strokeColor = strokeColor,
+                boxBgColor = boxBgColor,
             )
             metricsRow.addView(hourBox)
 
             card.addView(metricsRow)
 
-            // Configuração da janela do Overlay
-            val displayMetrics = context.resources.displayMetrics
-            val screenWidth = displayMetrics.widthPixels
-            val bannerWidth = (screenWidth - dp(24)).coerceAtLeast(dp(280))
-
+            // Layout Params para posicionar a janela no WindowManager com aceleração de hardware e 0ms de animação
             val params = WindowManager.LayoutParams(
                 bannerWidth,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT,
             ).apply {
-                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                y = dp(28) // Posicionamento limpo no topo
+                gravity = Gravity.TOP or Gravity.START
+                x = posX
+                y = posY
+                windowAnimations = 0
             }
+
+            val displayMs = (durationSeconds.coerceIn(3, 10)) * 1000L
 
             try {
                 wm.addView(card, params)
-                view = card
-                handler.postDelayed(hideRunnable, DISPLAY_MS)
-                android.util.Log.i("CoPilot", "Tarja flutuante exibida com sucesso via TYPE_ACCESSIBILITY_OVERLAY!")
+                activeViews[platformKey] = card
+                val hideTask = Runnable {
+                    android.util.Log.i("CoPilot", "Duração da tarja de $source expirou (${durationSeconds}s). Fechando automaticamente.")
+                    hide(platformKey)
+                }
+                hideRunnables[platformKey] = hideTask
+                card.post {
+                    handler.postDelayed(hideTask, displayMs)
+                }
+                android.util.Log.i("CoPilot", "Tarja de $source exibida no espaço da janela: bounds=$windowBounds, pos=($posX,$posY), w=$bannerWidth, tempo=${durationSeconds}s")
             } catch (e1: Exception) {
                 android.util.Log.w("CoPilot", "Falha com TYPE_ACCESSIBILITY_OVERLAY: ${e1.message}, tentando TYPE_APPLICATION_OVERLAY...")
                 try {
                     params.type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                     wm.addView(card, params)
-                    view = card
-                    handler.postDelayed(hideRunnable, DISPLAY_MS)
-                    android.util.Log.i("CoPilot", "Tarja flutuante exibida com sucesso via TYPE_APPLICATION_OVERLAY!")
+                    activeViews[platformKey] = card
+                    val hideTask = Runnable { hide(platformKey) }
+                    hideRunnables[platformKey] = hideTask
+                    handler.postDelayed(hideTask, displayMs)
                 } catch (e2: Exception) {
                     android.util.Log.e("CoPilot", "Falha fatal ao exibir tarja: ${e2.message}", e2)
-                    view = null
+                }
+            }
+        }
+
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            task.run()
+        } else {
+            handler.post(task)
+        }
+    }
+
+    fun hide(source: String? = null) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            if (source != null) {
+                hideNow(source.lowercase().trim())
+            } else {
+                hideAll()
+            }
+        } else {
+            handler.post {
+                if (source != null) {
+                    hideNow(source.lowercase().trim())
+                } else {
+                    hideAll()
                 }
             }
         }
     }
 
-    fun hide() {
-        handler.post { hideNow() }
-    }
-
-    private fun hideNow() {
-        handler.removeCallbacks(hideRunnable)
-        view?.let {
-            try {
-                wm.removeView(it)
-            } catch (_: Exception) {
-            }
+    private fun hideNow(platformKey: String) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post { hideNow(platformKey) }
+            return
         }
-        view = null
+        hideRunnables.remove(platformKey)?.let { handler.removeCallbacks(it) }
+        dismissCallbacks.remove(platformKey)
+        activeViews.remove(platformKey)?.let { v ->
+            try {
+                if (v.isAttachedToWindow) {
+                    wm.removeView(v)
+                } else {
+                    wm.removeViewImmediate(v)
+                }
+            } catch (_: Exception) {}
+        }
     }
 
-    /**
-     * Cria a caixa com contorno branco e valor em destaque (como na imagem 3).
-     */
+    fun hideAll() {
+        for (key in activeViews.keys.toList()) {
+            hideNow(key)
+        }
+    }
+
     private fun createMetricBox(
         label: String,
         value: String,
         weight: Float,
         marginStartDp: Int = 0,
         marginEndDp: Int = 0,
+        isCompact: Boolean = false,
+        fgColor: Int = Color.WHITE,
+        strokeColor: Int = Color.WHITE,
+        boxBgColor: Int = Color.parseColor("#1FFFFFFF"),
     ): LinearLayout {
         val col = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -220,31 +414,31 @@ class OverlayController(private val context: Context) {
             }
         }
 
-        // Rótulo: "$/Km" ou "$/Hora"
         val labelTv = TextView(context).apply {
             text = label
-            setTextColor(Color.WHITE)
-            textSize = 13f
+            setTextColor(fgColor)
+            textSize = if (isCompact) 11.5f else 13f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                bottomMargin = dp(3)
+                bottomMargin = dp(if (isCompact) 2 else 3)
             }
         }
         col.addView(labelTv)
 
-        // Caixa retangular arredondada com borda branca
         val box = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            val padH = if (isCompact) dp(6) else dp(8)
+            val padV = if (isCompact) dp(4) else dp(6)
+            setPadding(padH, padV, padH, padV)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#1FFFFFFF"))
+                setColor(boxBgColor)
                 cornerRadius = dp(8).toFloat()
-                setStroke(dp(1.8f), Color.WHITE)
+                setStroke(dp(1.8f), strokeColor)
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -252,11 +446,10 @@ class OverlayController(private val context: Context) {
             )
         }
 
-        // Valor numérico grande em negrito: "1.67" ou "44.35"
         val valueTv = TextView(context).apply {
             text = value
-            setTextColor(Color.WHITE)
-            textSize = 22f
+            setTextColor(fgColor)
+            textSize = if (isCompact) 18f else 22f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         }
@@ -266,15 +459,12 @@ class OverlayController(private val context: Context) {
         return col
     }
 
-    /**
-     * Cria o ícone/badge do app (inDrive, 99 ou Uber).
-     */
     private fun createAppBadge(source: String): View {
         return TextView(context).apply {
             gravity = Gravity.CENTER
             typeface = Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
-            when (source.lowercase()) {
+            when (source.lowercase().trim()) {
                 "indrive" -> {
                     text = "D"
                     textSize = 15f
