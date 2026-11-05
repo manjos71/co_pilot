@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'screens/assistant_screen.dart';
 import 'screens/history_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/maps_screen.dart';
@@ -49,6 +50,7 @@ class _ShellState extends State<Shell> {
       HistoryScreen(active: _index == 1),
       const SettingsScreen(),
       MapsScreen(active: _index == 3),
+      AssistantScreen(active: _index == 4),
     ];
     return Scaffold(
       body: SafeArea(child: IndexedStack(index: _index, children: pages)),
@@ -63,6 +65,11 @@ class _ShellState extends State<Shell> {
             icon: Icon(Icons.map_outlined),
             selectedIcon: Icon(Icons.map),
             label: 'Mapas',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.auto_awesome_outlined),
+            selectedIcon: Icon(Icons.auto_awesome),
+            label: 'Assistente',
           ),
         ],
       ),

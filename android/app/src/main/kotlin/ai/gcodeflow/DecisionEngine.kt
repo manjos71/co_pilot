@@ -24,6 +24,8 @@ data class Evaluation(
     val overallStatus: SemaforoStatus,
     val badReason: String? = null,
     val matchedBlacklist: String? = null,
+    val inDriveMinOffer: Double? = null,
+    val inDriveIdealOffer: Double? = null,
 )
 
 object DecisionEngine {
@@ -116,6 +118,11 @@ object DecisionEngine {
         val sHour = (perHour / cfg.horaBom * 60.0).coerceIn(0.0, 100.0)
         val score = (0.5 * sKm + 0.5 * sHour).toInt().coerceIn(0, 100)
 
+        val isInDrive = offer.source.equals("inDrive", ignoreCase = true)
+        val totalHours = totalMin / 60.0
+        val inDriveMinOffer = if (isInDrive) (cfg.horaRuim * totalHours) else null
+        val inDriveIdealOffer = if (isInDrive) (cfg.horaBom * totalHours) else null
+
         return Evaluation(
             perKm = perKm,
             perHour = perHour,
@@ -129,6 +136,8 @@ object DecisionEngine {
             overallStatus = overallStatus,
             badReason = badReason,
             matchedBlacklist = matchedBlacklist,
+            inDriveMinOffer = inDriveMinOffer,
+            inDriveIdealOffer = inDriveIdealOffer,
         )
     }
 }

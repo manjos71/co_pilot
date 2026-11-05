@@ -411,5 +411,68 @@ class Native {
   }
 
   static Future<void> clearHistory() => _channel.invokeMethod('clearHistory');
+
+  static Future<List<String>> getSavedPrompts() async {
+    try {
+      final res = await _channel.invokeMethod<List<dynamic>>('getSavedPrompts');
+      return res?.map((e) => e.toString()).toList() ?? const [];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static Future<bool> savePrompt(String prompt) async {
+    try {
+      final res = await _channel.invokeMethod<bool>('savePrompt', {'prompt': prompt});
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> deleteSavedPrompt(String prompt) async {
+    try {
+      final res = await _channel.invokeMethod<bool>('deleteSavedPrompt', {'prompt': prompt});
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<Map<String, dynamic>> exportBackup() async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('exportBackup');
+      if (res != null) {
+        return res.map((k, v) => MapEntry(k.toString(), v));
+      }
+    } catch (e) {
+      return {'success': false, 'message': 'Erro ao exportar: $e'};
+    }
+    return {'success': false, 'message': 'Falha na exportação.'};
+  }
+
+  static Future<Map<String, dynamic>> pickBackupFile() async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('pickBackupFile');
+      if (res != null) {
+        return res.map((k, v) => MapEntry(k.toString(), v));
+      }
+    } catch (e) {
+      return {'success': false, 'message': 'Erro ao selecionar: $e'};
+    }
+    return {'success': false, 'message': 'Operação cancelada.'};
+  }
+
+  static Future<Map<String, dynamic>> restoreBackup(String json) async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('restoreBackup', {'json': json});
+      if (res != null) {
+        return res.map((k, v) => MapEntry(k.toString(), v));
+      }
+    } catch (e) {
+      return {'success': false, 'message': 'Erro ao restaurar: $e'};
+    }
+    return {'success': false, 'message': 'Falha na restauração.'};
+  }
 }
 /// github

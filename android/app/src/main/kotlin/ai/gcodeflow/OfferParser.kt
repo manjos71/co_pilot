@@ -32,9 +32,17 @@ object OfferParser {
         RegexOption.IGNORE_CASE,
     )
 
-    // Preço específico no inDrive quando a corrida é selecionada (botão "Aceitar por R$ 28")
+    // Preço específico no inDrive quando a corrida é selecionada (botão "Aceitar por R$ 28" ou "R$ 60 Preço justo")
     private val inDriveSelectedPriceRe = Regex(
-        """aceitar\s+por\s*[-–•·|/\\,\s]*\s*R\$\s*(\d{1,3}(?:\.\d{3})*|\d+)(?:[.,](\d{1,2}))?""",
+        """aceitar\s+por\s*[-–•·|/\\,\s]*(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*|\d+)(?:[.,](\d{1,2}))?""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val inDrivePrecoJustoRe = Regex(
+        """R\$\s*(\d{1,3}(?:\.\d{3})*|\d+)(?:[.,](\d{1,2}))?\s*[-–•·|/\\,\s]*\s*preço\s+justo""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val inDrivePrecoJustoInvertidoRe = Regex(
+        """preço\s+justo\s*[-–•·|/\\,\s]*\s*R\$\s*(\d{1,3}(?:\.\d{3})*|\d+)(?:[.,](\d{1,2}))?""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -209,9 +217,21 @@ object OfferParser {
     )
 
     private fun parsePrice(texts: List<String>, joined: String, source: String): Double? {
-        // Se for inDrive, exige o preço do botão de aceitação da corrida selecionada ("Aceitar por R$ 28")
+        // Se for inDrive, prioriza o preço do botão de aceitação ("Aceitar por R$ 28") ou "R$ 60 Preço justo"
         if (source.equals("inDrive", ignoreCase = true)) {
             inDriveSelectedPriceRe.find(joined)?.let { m ->
+                val intPart = m.groupValues[1].replace(".", "")
+                val cents = m.groupValues[2].padEnd(2, '0').ifEmpty { "00" }
+                val p = "$intPart.$cents".toDoubleOrNull()
+                if (p != null && p >= 4.0) return p
+            }
+            inDrivePrecoJustoRe.find(joined)?.let { m ->
+                val intPart = m.groupValues[1].replace(".", "")
+                val cents = m.groupValues[2].padEnd(2, '0').ifEmpty { "00" }
+                val p = "$intPart.$cents".toDoubleOrNull()
+                if (p != null && p >= 4.0) return p
+            }
+            inDrivePrecoJustoInvertidoRe.find(joined)?.let { m ->
                 val intPart = m.groupValues[1].replace(".", "")
                 val cents = m.groupValues[2].padEnd(2, '0').ifEmpty { "00" }
                 val p = "$intPart.$cents".toDoubleOrNull()
@@ -370,16 +390,17 @@ object OfferParser {
 
     private fun parseDistanceAndTime(text: String, source: String, price: Double): DistanceTimeResult? {
         val ocrFixed = sanitizeOcrText(text)
+        val normalizedNewlines = ocrFixed.replace(Regex("""\r?\n"""), " | ")
         // Mascara o timer de espera do passageiro EXCLUSIVAMENTE no inDrive (ex: "★ 4.76 (42) | 2 min.")
         // para não poluir o tempo de viagem, preservando tempos legítimos de embarque da Uber e 99
         val sanitizedText = if (source.equals("inDrive", ignoreCase = true)) {
-            passengerWaitTimerRe.replace(ocrFixed) { m ->
+            passengerWaitTimerRe.replace(normalizedNewlines) { m ->
                 val full = m.value
                 val timerPart = m.groupValues[1]
                 full.replace("$timerPart min", "passenger_wait")
             }
         } else {
-            ocrFixed
+            normalizedNewlines
         }
 
         val legs = ArrayList<Pair<Double, Int>>()

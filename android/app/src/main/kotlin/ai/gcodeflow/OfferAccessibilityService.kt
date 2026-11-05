@@ -218,7 +218,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 val clickTime = System.currentTimeMillis()
                 lastSignatures[platformKey]?.let {
                     dismissedSignatures[platformKey] = it
-                    dismissedUntil[platformKey] = clickTime + 10000L
+                    dismissedUntil[platformKey] = clickTime + 4000L
                 }
                 if (::overlay.isInitialized && overlay.isShowing(source)) {
                     overlay.hide(source)
@@ -414,12 +414,12 @@ class OfferAccessibilityService : AccessibilityService() {
                 windowBounds = windowBounds,
                 durationSeconds = settings.overlayDurationSeconds,
             ) {
-                // Motorista tocou na tarja para fechar: bloqueia reabertura desta oferta por 10s!
+                // Motorista tocou na tarja para fechar: bloqueia reabertura desta oferta por 4s!
                 val dismissTime = System.currentTimeMillis()
                 dismissedSignatures[platformKey] = sig
                 dismissedPrices[platformKey] = offer.price
-                dismissedUntil[platformKey] = dismissTime + 10000L
-                android.util.Log.i("CoPilot", "Tarja de $source destruída ao toque do motorista. Bloqueando reabertura por 10s.")
+                dismissedUntil[platformKey] = dismissTime + 4000L
+                android.util.Log.i("CoPilot", "Tarja de $source destruída ao toque do motorista. Bloqueando reabertura por 4s.")
             }
         }
 

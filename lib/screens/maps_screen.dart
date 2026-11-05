@@ -255,6 +255,28 @@ const List<_RegionalStreet> _kRegionalStreetsDatabase = [
   _RegionalStreet('Avenida Paulo Faccini', -23.4670, -46.5290),
   _RegionalStreet('Avenida Monteiro Lobato', -23.4640, -46.5180),
   _RegionalStreet('Rodovia Presidente Dutra', -23.4750, -46.5200),
+
+  // Região Parque Continental IV / Parque Flamengo / Morros (Mapa 2)
+  _RegionalStreet('Rua Angatuba', -23.4190, -46.5255),
+  _RegionalStreet('Rua Conceição do Rio Verde', -23.4200, -46.5250),
+  _RegionalStreet('Rua Lancelote do Rio Verde', -23.4195, -46.5235),
+  _RegionalStreet('Rua Campos dos Goytacazes', -23.4165, -46.5230),
+  _RegionalStreet('Rua Campos dos Lírios', -23.4170, -46.5225),
+  _RegionalStreet('Rua Manoel Isidro Nogueira', -23.4210, -46.5265),
+  _RegionalStreet('Rua Professor Eldemar Alves de Oliveira', -23.4215, -46.5250),
+  _RegionalStreet('Rua Nain Hassan Rachid', -23.4225, -46.5260),
+  _RegionalStreet('Rua Benedicto Caetano da Cruz', -23.4230, -46.5255),
+  _RegionalStreet('Rua Barbosa', -23.4160, -46.5240),
+  _RegionalStreet('Rua Alberto Zacarias', -23.4180, -46.5260),
+  _RegionalStreet('Rua Roberto Correa Vianna', -23.4205, -46.5215),
+  _RegionalStreet('Rua Vilas Boas', -23.4195, -46.5205),
+  _RegionalStreet('Rua Boa Vista', -23.4205, -46.5260),
+  _RegionalStreet('Rua Castro', -23.4185, -46.5220),
+  _RegionalStreet('Rua Cacilda Abreu', -23.4175, -46.5235),
+  _RegionalStreet('Rua Orlando Segala', -23.4215, -46.5210),
+  _RegionalStreet('Rua Caetano Piccardi', -23.4200, -46.5220),
+  _RegionalStreet('Rua Doutor Ricardo Ferreira dos Santos', -23.4216, -46.5258),
+  _RegionalStreet('Rua Geremias Joaquim Pereira', -23.4175, -46.5250),
 ];
 
 /// Tela de Mapas e Zonas Indesejadas (Tab "Mapas" na barra inferior)
@@ -450,19 +472,12 @@ class _MapsScreenState extends State<MapsScreen> {
   }
 
   void _populateAddressesForPoints(ZoneMap map) {
-    if (map.polygonPoints.isEmpty) return;
+    if (map.polygonPoints.length < 3) return;
 
-    final centroid = _calculateCentroid(map.polygonPoints);
-    final distToJdCelia = (centroid.latitude - _defaultCenter.latitude).abs() +
-        (centroid.longitude - _defaultCenter.longitude).abs();
-
-    // Apenas usa o banco estático de Jardim Célia se o mapa estiver de fato próximo a Jardim Célia (<1.5km)
-    if (distToJdCelia < 0.015 && map.polygonPoints.length >= 3) {
-      for (final s in _kRegionalStreetsDatabase) {
-        if (_isPointInPolygon(LatLng(s.lat, s.lng), map.polygonPoints)) {
-          if (!map.rules.any((r) => r.street.toLowerCase() == s.name.toLowerCase())) {
-            map.rules.add(AddressRule(street: s.name, city: 'Guarulhos'));
-          }
+    for (final s in _kRegionalStreetsDatabase) {
+      if (_isPointInPolygon(LatLng(s.lat, s.lng), map.polygonPoints)) {
+        if (!map.rules.any((r) => r.street.toLowerCase() == s.name.toLowerCase())) {
+          map.rules.add(AddressRule(street: s.name, city: 'Guarulhos'));
         }
       }
     }
@@ -568,87 +583,74 @@ class _MapsScreenState extends State<MapsScreen> {
   }
 
   Future<List<AddressRule>> _fetchStreetsForPolygon(List<LatLng> points) async {
-    if (points.isEmpty) return [];
-
-    final centroid = _calculateCentroid(points);
-    final samplePoints = <LatLng>[centroid];
-
-    if (points.length <= 4) {
-      samplePoints.addAll(points);
-    } else {
-      samplePoints.add(points[0]);
-      samplePoints.add(points[points.length ~/ 3]);
-      samplePoints.add(points[(points.length * 2) ~/ 3]);
-      samplePoints.add(points.last);
-    }
-
-    double minLat = points.first.latitude;
-    double maxLat = points.first.latitude;
-    double minLng = points.first.longitude;
-    double maxLng = points.first.longitude;
-    for (final p in points) {
-      if (p.latitude < minLat) minLat = p.latitude;
-      if (p.latitude > maxLat) maxLat = p.latitude;
-      if (p.longitude < minLng) minLng = p.longitude;
-      if (p.longitude > maxLng) maxLng = p.longitude;
-    }
-    final bMinLat = minLat - 0.0008;
-    final bMaxLat = maxLat + 0.0008;
-    final bMinLng = minLng - 0.0008;
-    final bMaxLng = maxLng + 0.0008;
+    if (points.length < 3) return [];
 
     final discovered = <String, String>{}; // street -> city
-    const prefixes = [
-      'rua', 'avenida', 'av.', 'av ', 'travessa', 'trav.', 'alameda', 'al.',
-      'viela', 'estrada', 'estr.', 'rodovia', 'rod.', 'praça', 'praca',
-      'parque', 'jardim', 'jd.', 'ponte', 'viaduto', 'passarela'
-    ];
 
-    for (final sp in samplePoints) {
+    // 1. Tenta consulta exata via Overpass API (OpenStreetMap) usando o polígono do motorista
+    try {
+      final polyStr = points.map((p) => '${p.latitude.toStringAsFixed(6)} ${p.longitude.toStringAsFixed(6)}').join(' ');
+      final query = '[out:json][timeout:10];(way["highway"]["name"](poly:"$polyStr"););out tags;';
+      final endpoints = [
+        'https://overpass-api.de/api/interpreter',
+        'https://overpass.kumi.systems/api/interpreter',
+      ];
+      for (final ep in endpoints) {
+        try {
+          final resp = await http.post(
+            Uri.parse(ep),
+            body: {'data': query},
+            headers: {'User-Agent': 'CoPilotApp/1.0'},
+          ).timeout(const Duration(seconds: 8));
+
+          if (resp.statusCode == 200) {
+            final data = jsonDecode(resp.body) as Map<String, dynamic>;
+            final elements = data['elements'] as List<dynamic>? ?? [];
+            for (final el in elements) {
+              if (el is Map) {
+                final tags = el['tags'] as Map<String, dynamic>? ?? {};
+                final name = (tags['name'] as String?)?.trim();
+                if (name != null && name.length >= 3) {
+                  discovered[name] = 'Guarulhos';
+                }
+              }
+            }
+            if (discovered.isNotEmpty) break;
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
+
+    // 2. Se a consulta poligonal falhou ou retornou vazia, tenta bounding box no Overpass
+    if (discovered.isEmpty) {
       try {
-        final url = Uri.parse(
-          'https://photon.komoot.io/reverse?lat=${sp.latitude}&lon=${sp.longitude}&limit=40',
-        );
-        final resp = await http
-            .get(url, headers: {'User-Agent': 'CoPilotApp/1.0'})
-            .timeout(const Duration(seconds: 4));
+        double minLat = points.first.latitude;
+        double maxLat = points.first.latitude;
+        double minLng = points.first.longitude;
+        double maxLng = points.first.longitude;
+        for (final p in points) {
+          if (p.latitude < minLat) minLat = p.latitude;
+          if (p.latitude > maxLat) maxLat = p.latitude;
+          if (p.longitude < minLng) minLng = p.longitude;
+          if (p.longitude > maxLng) maxLng = p.longitude;
+        }
+
+        final bboxQuery = '[out:json][timeout:8];(way["highway"]["name"]($minLat,$minLng,$maxLat,$maxLng););out tags;';
+        final resp = await http.post(
+          Uri.parse('https://overpass-api.de/api/interpreter'),
+          body: {'data': bboxQuery},
+          headers: {'User-Agent': 'CoPilotApp/1.0'},
+        ).timeout(const Duration(seconds: 7));
+
         if (resp.statusCode == 200) {
           final data = jsonDecode(resp.body) as Map<String, dynamic>;
-          final features = data['features'] as List<dynamic>? ?? [];
-          for (final f in features) {
-            if (f is! Map) continue;
-            final geom = f['geometry'] as Map<String, dynamic>?;
-            final coords = geom?['coordinates'] as List<dynamic>?;
-            if (coords == null || coords.length < 2) continue;
-            final ptLng = (coords[0] as num).toDouble();
-            final ptLat = (coords[1] as num).toDouble();
-
-            final inPoly = _isPointInPolygon(LatLng(ptLat, ptLng), points);
-            final inBbox = (ptLat >= bMinLat && ptLat <= bMaxLat && ptLng >= bMinLng && ptLng <= bMaxLng);
-            if (!inPoly && !inBbox) continue;
-
-            final props = f['properties'] as Map<String, dynamic>? ?? {};
-            final name = (props['name'] as String?)?.trim() ?? '';
-            final street = (props['street'] as String?)?.trim() ?? '';
-            final city = (props['city'] as String?)?.trim() ??
-                (props['county'] as String?)?.trim() ??
-                (props['district'] as String?)?.trim() ??
-                'Guarulhos';
-            final osmKey = props['osm_key'] as String?;
-
-            String cand = street.isNotEmpty && !prefixes.any((p) => name.toLowerCase().startsWith(p))
-                ? street
-                : name;
-            if (cand.isEmpty) cand = street;
-            if (cand.isEmpty) continue;
-
-            cand = cand.replaceAll(RegExp(r',\s*\d+.*$'), '').trim();
-            if (RegExp(r'^\d{5}-?\d{3}$').hasMatch(cand)) continue;
-
-            final isRoad = prefixes.any((p) => cand.toLowerCase().startsWith(p)) || osmKey == 'highway';
-            if (isRoad && cand.length >= 3) {
-              if (!discovered.containsKey(cand)) {
-                discovered[cand] = city;
+          final elements = data['elements'] as List<dynamic>? ?? [];
+          for (final el in elements) {
+            if (el is Map) {
+              final tags = el['tags'] as Map<String, dynamic>? ?? {};
+              final name = (tags['name'] as String?)?.trim();
+              if (name != null && name.length >= 3) {
+                discovered[name] = 'Guarulhos';
               }
             }
           }
@@ -656,15 +658,11 @@ class _MapsScreenState extends State<MapsScreen> {
       } catch (_) {}
     }
 
-    // Se offline ou não retornou dados online, usa base local se estiver em Jardim Célia
+    // 3. Fallback inteligente com a base regional calibrada para os pontos reais do polígono
     if (discovered.isEmpty) {
-      final distToJdCelia = (centroid.latitude - _defaultCenter.latitude).abs() +
-          (centroid.longitude - _defaultCenter.longitude).abs();
-      if (distToJdCelia < 0.015 && points.length >= 3) {
-        for (final s in _kRegionalStreetsDatabase) {
-          if (_isPointInPolygon(LatLng(s.lat, s.lng), points)) {
-            discovered[s.name] = 'Guarulhos';
-          }
+      for (final s in _kRegionalStreetsDatabase) {
+        if (_isPointInPolygon(LatLng(s.lat, s.lng), points)) {
+          discovered[s.name] = 'Guarulhos';
         }
       }
     }

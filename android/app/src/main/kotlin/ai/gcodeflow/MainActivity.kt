@@ -15,6 +15,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var pendingResult: MethodChannel.Result? = null
     private var pendingFolderResult: MethodChannel.Result? = null
+    private var pendingBackupPickResult: MethodChannel.Result? = null
     private lateinit var store: Store
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -71,6 +72,29 @@ class MainActivity : FlutterActivity() {
                 ))
             } finally {
                 pendingFolderResult = null
+            }
+        } else if (requestCode == REQUEST_CODE_PICK_BACKUP) {
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                pendingBackupPickResult?.success(mapOf("success" to false, "message" to "Nenhum arquivo selecionado."))
+                pendingBackupPickResult = null
+                return
+            }
+            try {
+                val inputStream = contentResolver.openInputStream(uri)
+                val content = inputStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                if (content.isEmpty()) {
+                    pendingBackupPickResult?.success(mapOf("success" to false, "message" to "O arquivo selecionado está vazio."))
+                } else {
+                    pendingBackupPickResult?.success(mapOf(
+                        "success" to true,
+                        "content" to content,
+                    ))
+                }
+            } catch (e: Exception) {
+                pendingBackupPickResult?.success(mapOf("success" to false, "message" to "Erro ao ler arquivo: ${e.message}"))
+            } finally {
+                pendingBackupPickResult = null
             }
         }
     }
@@ -189,6 +213,70 @@ class MainActivity : FlutterActivity() {
                     result.success(newStatus)
                 }
 
+                "getSavedPrompts" -> result.success(store.getSavedPrompts())
+
+                "savePrompt" -> {
+                    val prompt = call.argument<String>("prompt") ?: ""
+                    result.success(store.savePrompt(prompt))
+                }
+
+                "deleteSavedPrompt" -> {
+                    val prompt = call.argument<String>("prompt") ?: ""
+                    result.success(store.deleteSavedPrompt(prompt))
+                }
+
+                "exportBackup" -> {
+                    try {
+                        val backupJson = store.exportBackupJson()
+                        val sdf = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+                        val filename = "copilot_backup_${sdf.format(java.util.Date())}.json"
+
+                        val cacheFile = java.io.File(cacheDir, filename)
+                        cacheFile.writeText(backupJson, Charsets.UTF_8)
+
+                        val uri = androidx.core.content.FileProvider.getUriForFile(
+                            this,
+                            "$packageName.fileprovider",
+                            cacheFile
+                        )
+
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/json"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_SUBJECT, "Backup CoPilot - ${java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault()).format(java.util.Date())}")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+
+                        val chooser = Intent.createChooser(sendIntent, "Salvar Backup (Local ou Nuvem)")
+                        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(chooser)
+
+                        result.success(mapOf("success" to true, "filename" to filename))
+                    } catch (e: Exception) {
+                        result.success(mapOf("success" to false, "message" to "Erro ao exportar backup: ${e.message}"))
+                    }
+                }
+
+                "pickBackupFile" -> {
+                    pendingBackupPickResult = result
+                    try {
+                        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                            type = "*/*"
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                        }
+                        startActivityForResult(intent, REQUEST_CODE_PICK_BACKUP)
+                    } catch (e: Exception) {
+                        pendingBackupPickResult = null
+                        result.success(mapOf("success" to false, "message" to "Não foi possível abrir seletor: ${e.message}"))
+                    }
+                }
+
+                "restoreBackup" -> {
+                    val jsonStr = call.argument<String>("json") ?: ""
+                    val res = store.restoreBackupJson(jsonStr)
+                    result.success(res)
+                }
+
                 "getAppVersion" -> {
                     try {
                         val pInfo = packageManager.getPackageInfo(packageName, 0)
@@ -256,7 +344,12 @@ class MainActivity : FlutterActivity() {
                         joined.contains("indrive", ignoreCase = true) ||
                         joined.contains("sinet", ignoreCase = true) ||
                         joined.contains("aceitar por", ignoreCase = true) ||
-                        joined.contains("passageiro oferece", ignoreCase = true) -> "inDrive"
+                        joined.contains("passageiro oferece", ignoreCase = true) ||
+                        joined.contains("pedido de viagem", ignoreCase = true) ||
+                        joined.contains("preço justo", ignoreCase = true) ||
+                        joined.contains("preco justo", ignoreCase = true) ||
+                        joined.contains("ofereça sua tarifa", ignoreCase = true) ||
+                        joined.contains("ofereca sua tarifa", ignoreCase = true) -> "inDrive"
 
                         // 3. 99: categorias da 99 ou identificador do app
                         joined.contains("99pop", ignoreCase = true) ||
@@ -365,5 +458,6 @@ class MainActivity : FlutterActivity() {
         const val CHANNEL = "ai.gcodeflow/native"
         const val REQUEST_CODE_PICK_IMAGE = 1001
         const val REQUEST_CODE_PICK_FOLDER = 1002
+        const val REQUEST_CODE_PICK_BACKUP = 1003
     }
 }

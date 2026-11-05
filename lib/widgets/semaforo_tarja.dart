@@ -32,6 +32,25 @@ class SemaforoTarjaWidget extends StatelessWidget {
   double get perKm => price / (totalKm <= 0 ? 0.1 : totalKm);
   double get perHour => price / ((totalMin <= 0 ? 1 : totalMin) / 60.0);
 
+  double get minOfferPrice {
+    final totalHours = (totalMin <= 0 ? 1 : totalMin) / 60.0;
+    return config.horaRuim * totalHours;
+  }
+
+  double get idealOfferPrice {
+    final totalHours = (totalMin <= 0 ? 1 : totalMin) / 60.0;
+    return config.horaBom * totalHours;
+  }
+
+  String get formattedDuration {
+    if (totalMin >= 60) {
+      final h = totalMin ~/ 60;
+      final m = totalMin % 60;
+      return '${h}h${m.toString().padLeft(2, '0')}m';
+    }
+    return '${totalMin}min';
+  }
+
   String get kmStatus {
     if (perKm < config.kmRuim) return 'BAD';
     if (perKm >= config.kmBom) return 'GOOD';
@@ -115,7 +134,7 @@ class SemaforoTarjaWidget extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    '${totalKm.toStringAsFixed(1)}km - ${totalMin}min',
+                    '${totalKm.toStringAsFixed(1)}km - $formattedDuration',
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: fgColor,
@@ -168,28 +187,64 @@ class SemaforoTarjaWidget extends StatelessWidget {
             ),
             const SizedBox(height: 8),
 
-            // --- Linha Inferior: Caixas $/Km e $/Hora ---
-            Row(
-              children: [
-                Expanded(
-                  child: _buildMetricBox(
-                    label: '\$/Km',
-                    value: perKm.toStringAsFixed(2),
-                    statusColor: Neon.forSemaforo(kmStatus),
-                    isYellow: isYellow,
+            // --- Linha Inferior: Caixas $/Km e $/Hora (ou InDrive: $/Km, Oferta Mínima e Valor Ideal) ---
+            if (source.toLowerCase().trim() == 'indrive') ...[
+              Row(
+                children: [
+                  Expanded(
+                    flex: 10,
+                    child: _buildMetricBox(
+                      label: '\$/Km',
+                      value: perKm.toStringAsFixed(2),
+                      statusColor: Neon.forSemaforo(kmStatus),
+                      isYellow: isYellow,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _buildMetricBox(
-                    label: '\$/Hora',
-                    value: perHour.toStringAsFixed(2),
-                    statusColor: Neon.forSemaforo(hourStatus),
-                    isYellow: isYellow,
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 11,
+                    child: _buildMetricBox(
+                      label: 'Oferta Mín.',
+                      value: 'R\$ ${minOfferPrice.ceil()}',
+                      statusColor: isYellow ? const Color(0xFF111827) : const Color(0xFFF59E0B),
+                      isYellow: isYellow,
+                    ),
                   ),
-                ),
-              ],
-            ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 11,
+                    child: _buildMetricBox(
+                      label: 'Valor Ideal',
+                      value: 'R\$ ${idealOfferPrice.ceil()}',
+                      statusColor: isYellow ? const Color(0xFF111827) : const Color(0xFF22C55E),
+                      isYellow: isYellow,
+                    ),
+                  ),
+                ],
+              ),
+            ] else ...[
+              Row(
+                children: [
+                  Expanded(
+                    child: _buildMetricBox(
+                      label: '\$/Km',
+                      value: perKm.toStringAsFixed(2),
+                      statusColor: Neon.forSemaforo(kmStatus),
+                      isYellow: isYellow,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _buildMetricBox(
+                      label: '\$/Hora',
+                      value: perHour.toStringAsFixed(2),
+                      statusColor: Neon.forSemaforo(hourStatus),
+                      isYellow: isYellow,
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),

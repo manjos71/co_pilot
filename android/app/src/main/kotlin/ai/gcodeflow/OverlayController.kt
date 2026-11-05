@@ -6,6 +6,7 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -209,9 +210,14 @@ class OverlayController(private val context: Context) {
                 headerRow.addView(warnBadge)
             }
 
-            // Distância Total e Tempo Estimado: "10.2km - 23min"
+            // Distância Total e Tempo Estimado: "26.8km - 1h13m" ou "10.2km - 23min"
+            val timeDisplay = if (e.totalMin >= 60) {
+                "${e.totalMin / 60}h${(e.totalMin % 60).toString().padStart(2, '0')}m"
+            } else {
+                "${e.totalMin}min"
+            }
             val infoText = TextView(context).apply {
-                text = "${"%.1f".format(e.totalKm)}km - ${e.totalMin}min"
+                text = "${"%.1f".format(e.totalKm)}km - $timeDisplay"
                 setTextColor(fgColor)
                 textSize = if (isCompact) 14.5f else 16f
                 typeface = Typeface.DEFAULT_BOLD
@@ -263,9 +269,37 @@ class OverlayController(private val context: Context) {
                 headerRow.addView(ratingBadge)
             }
 
+            // Espaçador flexível para empurrar o botão de fechar para o canto direito
+            val headerSpacer = View(context).apply {
+                layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+            }
+            headerRow.addView(headerSpacer)
+
+            // Botão [✕] explícito para fechar a tarja imediatamente ao toque
+            val closeBtn = TextView(context).apply {
+                text = "✕"
+                setTextColor(if (isYellow) Color.parseColor("#111827") else Color.WHITE)
+                textSize = if (isCompact) 13f else 15f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(2), dp(8), dp(2))
+                background = GradientDrawable().apply {
+                    setColor(if (isYellow) Color.parseColor("#25000000") else Color.parseColor("#33FFFFFF"))
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), if (isYellow) Color.parseColor("#44000000") else Color.parseColor("#55FFFFFF"))
+                }
+                isClickable = true
+                setOnClickListener {
+                    android.util.Log.i("CoPilot", "Botão [✕] da tarja clicado. Destruindo imediatamente!")
+                    dismissCallbacks[platformKey]?.invoke()
+                    hideNow(platformKey)
+                }
+            }
+            headerRow.addView(closeBtn)
+
             card.addView(headerRow)
 
-            // --- 2. Linha Inferior: Caixas de Métricas ($/Km e $/Hora) ---
+            // --- 2. Linha Inferior: Caixas de Métricas ($/Km e $/Hora ou InDrive: $/Km, Oferta Mínima e Valor Ideal) ---
             val metricsRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(
@@ -274,37 +308,95 @@ class OverlayController(private val context: Context) {
                 )
             }
 
-            val kmBox = createMetricBox(
-                label = "$/Km",
-                value = "%.2f".format(e.perKm).replace(',', '.'),
-                weight = 1f,
-                marginEndDp = if (isCompact) 4 else 6,
-                isCompact = isCompact,
-                fgColor = fgColor,
-                strokeColor = strokeColor,
-                boxBgColor = boxBgColor,
-            )
-            metricsRow.addView(kmBox)
+            val isInDrive = source.equals("inDrive", ignoreCase = true)
+            if (isInDrive && e.inDriveMinOffer != null && e.inDriveIdealOffer != null) {
+                // Caixa 1: $/Km
+                val kmBox = createMetricBox(
+                    label = "$/Km",
+                    value = "%.2f".format(e.perKm).replace(',', '.'),
+                    weight = 1.0f,
+                    marginEndDp = if (isCompact) 2 else 3,
+                    isCompact = isCompact,
+                    fgColor = fgColor,
+                    strokeColor = strokeColor,
+                    boxBgColor = boxBgColor,
+                    labelTextSize = if (isCompact) 10f else 11.5f,
+                    valueTextSize = if (isCompact) 15f else 18f,
+                )
+                metricsRow.addView(kmBox)
 
-            val hourBox = createMetricBox(
-                label = "$/Hora",
-                value = "%.2f".format(e.perHour).replace(',', '.'),
-                weight = 1f,
-                marginStartDp = if (isCompact) 4 else 6,
-                isCompact = isCompact,
-                fgColor = fgColor,
-                strokeColor = strokeColor,
-                boxBgColor = boxBgColor,
-            )
-            metricsRow.addView(hourBox)
+                // Caixa 2: Oferta Mínima (para atingir o R$/hora mínimo configurado para inDrive)
+                val minPrice = kotlin.math.ceil(e.inDriveMinOffer).toInt()
+                val minBox = createMetricBox(
+                    label = "Oferta Mín.",
+                    value = "R$ $minPrice",
+                    weight = 1.15f,
+                    marginEndDp = if (isCompact) 2 else 3,
+                    marginStartDp = if (isCompact) 2 else 3,
+                    isCompact = isCompact,
+                    fgColor = fgColor,
+                    strokeColor = if (isYellow) strokeColor else Color.parseColor("#F59E0B"),
+                    boxBgColor = boxBgColor,
+                    labelTextSize = if (isCompact) 10f else 11.5f,
+                    valueTextSize = if (isCompact) 15f else 18f,
+                )
+                metricsRow.addView(minBox)
+
+                // Caixa 3: Valor Ideal (para atingir o R$/hora maior configurado para inDrive)
+                val idealPrice = kotlin.math.ceil(e.inDriveIdealOffer).toInt()
+                val idealBox = createMetricBox(
+                    label = "Valor Ideal",
+                    value = "R$ $idealPrice",
+                    weight = 1.15f,
+                    marginStartDp = if (isCompact) 2 else 3,
+                    isCompact = isCompact,
+                    fgColor = fgColor,
+                    strokeColor = if (isYellow) strokeColor else Color.parseColor("#22C55E"),
+                    boxBgColor = boxBgColor,
+                    labelTextSize = if (isCompact) 10f else 11.5f,
+                    valueTextSize = if (isCompact) 15f else 18f,
+                )
+                metricsRow.addView(idealBox)
+            } else {
+                val kmBox = createMetricBox(
+                    label = "$/Km",
+                    value = "%.2f".format(e.perKm).replace(',', '.'),
+                    weight = 1f,
+                    marginEndDp = if (isCompact) 4 else 6,
+                    isCompact = isCompact,
+                    fgColor = fgColor,
+                    strokeColor = strokeColor,
+                    boxBgColor = boxBgColor,
+                )
+                metricsRow.addView(kmBox)
+
+                val hourBox = createMetricBox(
+                    label = "$/Hora",
+                    value = "%.2f".format(e.perHour).replace(',', '.'),
+                    weight = 1f,
+                    marginStartDp = if (isCompact) 4 else 6,
+                    isCompact = isCompact,
+                    fgColor = fgColor,
+                    strokeColor = strokeColor,
+                    boxBgColor = boxBgColor,
+                )
+                metricsRow.addView(hourBox)
+            }
 
             card.addView(metricsRow)
+
+            // Prefere TYPE_APPLICATION_OVERLAY para suporte completo e irrestrito a toques no Android/Samsung
+            val preferredType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && android.provider.Settings.canDrawOverlays(context)) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+            }
 
             // Layout Params para posicionar a janela no WindowManager com aceleração de hardware e 0ms de animação
             val params = WindowManager.LayoutParams(
                 bannerWidth,
                 WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                preferredType,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                     WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
@@ -329,11 +421,16 @@ class OverlayController(private val context: Context) {
                 card.post {
                     handler.postDelayed(hideTask, displayMs)
                 }
-                android.util.Log.i("CoPilot", "Tarja de $source exibida no espaço da janela: bounds=$windowBounds, pos=($posX,$posY), w=$bannerWidth, tempo=${durationSeconds}s")
+                android.util.Log.i("CoPilot", "Tarja de $source exibida ($preferredType): bounds=$windowBounds, pos=($posX,$posY), w=$bannerWidth, tempo=${durationSeconds}s")
             } catch (e1: Exception) {
-                android.util.Log.w("CoPilot", "Falha com TYPE_ACCESSIBILITY_OVERLAY: ${e1.message}, tentando TYPE_APPLICATION_OVERLAY...")
+                val fallbackType = if (preferredType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY) {
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                } else {
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                }
+                android.util.Log.w("CoPilot", "Falha com $preferredType: ${e1.message}, tentando fallback $fallbackType...")
                 try {
-                    params.type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    params.type = fallbackType
                     wm.addView(card, params)
                     activeViews[platformKey] = card
                     val hideTask = Runnable { hide(platformKey) }
@@ -404,6 +501,8 @@ class OverlayController(private val context: Context) {
         fgColor: Int = Color.WHITE,
         strokeColor: Int = Color.WHITE,
         boxBgColor: Int = Color.parseColor("#1FFFFFFF"),
+        labelTextSize: Float? = null,
+        valueTextSize: Float? = null,
     ): LinearLayout {
         val col = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -417,7 +516,7 @@ class OverlayController(private val context: Context) {
         val labelTv = TextView(context).apply {
             text = label
             setTextColor(fgColor)
-            textSize = if (isCompact) 11.5f else 13f
+            textSize = labelTextSize ?: (if (isCompact) 11.5f else 13f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
@@ -449,7 +548,7 @@ class OverlayController(private val context: Context) {
         val valueTv = TextView(context).apply {
             text = value
             setTextColor(fgColor)
-            textSize = if (isCompact) 18f else 22f
+            textSize = valueTextSize ?: (if (isCompact) 18f else 22f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         }

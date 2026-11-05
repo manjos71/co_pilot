@@ -380,6 +380,115 @@ class Store(context: Context) {
         prefs.edit().remove("history").apply()
     }
 
+    @Synchronized
+    fun getSavedPrompts(): List<String> {
+        val arr = JSONArray(prefs.getString("saved_prompts", "[]"))
+        return (0 until arr.length()).map { arr.getString(it) }
+    }
+
+    @Synchronized
+    fun savePrompt(prompt: String): Boolean {
+        val trimmed = prompt.trim()
+        if (trimmed.isEmpty()) return false
+        val arr = JSONArray(prefs.getString("saved_prompts", "[]"))
+        for (i in 0 until arr.length()) {
+            if (arr.getString(i).equals(trimmed, ignoreCase = true)) return false
+        }
+        arr.put(trimmed)
+        prefs.edit().putString("saved_prompts", arr.toString()).apply()
+        return true
+    }
+
+    @Synchronized
+    fun deleteSavedPrompt(prompt: String): Boolean {
+        val trimmed = prompt.trim()
+        val arr = JSONArray(prefs.getString("saved_prompts", "[]"))
+        val newArr = JSONArray()
+        var removed = false
+        for (i in 0 until arr.length()) {
+            val p = arr.getString(i)
+            if (p.equals(trimmed, ignoreCase = true)) {
+                removed = true
+            } else {
+                newArr.put(p)
+            }
+        }
+        if (removed) {
+            prefs.edit().putString("saved_prompts", newArr.toString()).apply()
+        }
+        return removed
+    }
+
+    @Synchronized
+    fun exportBackupJson(): String {
+        val root = JSONObject()
+        root.put("app", "CoPilot")
+        root.put("version", 1)
+        root.put("timestamp", System.currentTimeMillis())
+
+        val settingsJson = prefs.getString("settings_v2", null)
+        if (settingsJson != null) {
+            root.put("settings", JSONObject(settingsJson))
+        } else {
+            root.put("settings", settings().toJson())
+        }
+
+        val historyJson = prefs.getString("history", "[]")
+        root.put("history", JSONArray(historyJson))
+
+        val promptsJson = prefs.getString("saved_prompts", "[]")
+        root.put("saved_prompts", JSONArray(promptsJson))
+
+        return root.toString(2)
+    }
+
+    @Synchronized
+    fun restoreBackupJson(jsonStr: String): Map<String, Any> {
+        return try {
+            val root = JSONObject(jsonStr)
+            if (!root.has("settings") && !root.has("history")) {
+                mapOf("success" to false, "message" to "Arquivo de backup inválido.")
+            } else {
+                var mapsCount = 0
+                var historyCount = 0
+                var promptsCount = 0
+
+                val editor = prefs.edit()
+                if (root.has("settings")) {
+                    val settingsObj = root.getJSONObject("settings")
+                    editor.putString("settings_v2", settingsObj.toString())
+                    if (settingsObj.has("zoneMapsJson")) {
+                        try {
+                            val z = JSONArray(settingsObj.getString("zoneMapsJson"))
+                            mapsCount = z.length()
+                        } catch (_: Exception) {}
+                    }
+                }
+                if (root.has("history")) {
+                    val histArr = root.getJSONArray("history")
+                    historyCount = histArr.length()
+                    editor.putString("history", histArr.toString())
+                }
+                if (root.has("saved_prompts")) {
+                    val promptsArr = root.getJSONArray("saved_prompts")
+                    promptsCount = promptsArr.length()
+                    editor.putString("saved_prompts", promptsArr.toString())
+                }
+                editor.apply()
+
+                mapOf(
+                    "success" to true,
+                    "mapsCount" to mapsCount,
+                    "historyCount" to historyCount,
+                    "promptsCount" to promptsCount,
+                    "message" to "Backup restaurado com sucesso!"
+                )
+            }
+        } catch (e: Exception) {
+            mapOf("success" to false, "message" to "Erro ao restaurar: ${e.message}")
+        }
+    }
+
     private companion object {
         const val MAX_HISTORY = 200
     }

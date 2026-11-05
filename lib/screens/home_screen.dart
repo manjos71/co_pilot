@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
@@ -81,6 +82,182 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final next = _settings.copyWith(saveVideos: on);
     setState(() => _settings = next);
     await Native.saveSettings(next);
+  }
+
+  Future<void> _exportBackup() async {
+    try {
+      final res = await Native.exportBackup();
+      if (!mounted) return;
+      if (res['success'] == true) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('✓ Backup gerado com sucesso! Escolha salvar no Google Drive, WhatsApp ou nos seus Arquivos.'),
+            backgroundColor: Color(0xFF15803D),
+            duration: Duration(seconds: 4),
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(res['message']?.toString() ?? 'Erro ao exportar backup.'),
+            backgroundColor: Neon.amber,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Erro ao exportar backup: $e'),
+            backgroundColor: const Color(0xFFEF4444),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _restoreBackup() async {
+    try {
+      final pickRes = await Native.pickBackupFile();
+      if (!mounted) return;
+      if (pickRes['success'] != true || pickRes['content'] == null) {
+        if (pickRes['message'] != null && pickRes['message'] != 'Nenhum arquivo selecionado.') {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(pickRes['message'].toString()),
+              backgroundColor: Neon.amber,
+            ),
+          );
+        }
+        return;
+      }
+
+      final content = pickRes['content'].toString();
+      Map<String, dynamic> parsed;
+      try {
+        parsed = jsonDecode(content) as Map<String, dynamic>;
+      } catch (_) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('O arquivo selecionado não é um JSON de backup válido do CoPilot.'),
+            backgroundColor: Color(0xFFEF4444),
+          ),
+        );
+        return;
+      }
+
+      final historyList = (parsed['history'] as List<dynamic>?) ?? [];
+      final promptsList = (parsed['saved_prompts'] as List<dynamic>?) ?? [];
+      int mapsCount = 0;
+      if (parsed['settings'] is Map) {
+        final st = parsed['settings'] as Map<dynamic, dynamic>;
+        if (st['zoneMapsJson'] is String) {
+          try {
+            mapsCount = (jsonDecode(st['zoneMapsJson'] as String) as List<dynamic>).length;
+          } catch (_) {}
+        }
+      }
+
+      final timeMillis = parsed['timestamp'] as num?;
+      String dateStr = 'Data desconhecida';
+      if (timeMillis != null) {
+        final dt = DateTime.fromMillisecondsSinceEpoch(timeMillis.toInt());
+        dateStr = '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}/${dt.year} ${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+      }
+
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: Neon.surfaceHi,
+          title: const Row(
+            children: [
+              Icon(Icons.cloud_download, color: Color(0xFFA855F7), size: 24),
+              SizedBox(width: 10),
+              Text('Restaurar Backup', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18)),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Deseja restaurar as configurações e dados deste backup?',
+                style: TextStyle(color: Colors.white70, fontSize: 13.5),
+              ),
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Neon.surface,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.white12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('• Data do Backup: $dateStr', style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 4),
+                    Text('• Mapas e Zonas Cadastradas: $mapsCount', style: const TextStyle(color: Neon.cyan, fontSize: 12)),
+                    const SizedBox(height: 4),
+                    Text('• Corridas no Histórico: ${historyList.length}', style: const TextStyle(color: Neon.lime, fontSize: 12)),
+                    const SizedBox(height: 4),
+                    Text('• Prompts da IA Salvos: ${promptsList.length}', style: const TextStyle(color: Color(0xFFA855F7), fontSize: 12)),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Atenção: Os dados atuais serão substituídos pelas informações do backup.',
+                style: TextStyle(color: Neon.amber, fontSize: 11.5),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('CANCELAR', style: TextStyle(color: Neon.textDim)),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFA855F7)),
+              child: const Text('RESTAURAR AGORA', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      );
+
+      if (confirm != true) return;
+
+      final res = await Native.restoreBackup(content);
+      await _refresh();
+      if (!mounted) return;
+
+      if (res['success'] == true) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('✓ Backup restaurado com sucesso! Configurações, mapas e histórico atualizados.'),
+            backgroundColor: Color(0xFF15803D),
+            duration: Duration(seconds: 4),
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(res['message']?.toString() ?? 'Erro ao restaurar backup.'),
+            backgroundColor: Neon.red,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Erro na restauração: $e'),
+            backgroundColor: const Color(0xFFEF4444),
+          ),
+        );
+      }
+    }
   }
 
   Future<void> _toggleAcceptedHome(OfferRecord offer) async {
@@ -335,7 +512,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           _OcrScanCard(onAnalyze: _analyzeScreenshot),
           const SizedBox(height: 14),
 
-          // Card de Salvar Prints e Escolha do Lugar
+          // Card de Armazenamento: Salvar Prints e Gravação de Vídeo do Interior
           NeonCard(
             color: Neon.lime,
             padding: const EdgeInsets.all(14),
@@ -370,10 +547,40 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ],
                 ),
 
-                if (_settings.saveScreenshots) ...[
+                const Divider(color: Colors.white12, height: 20),
+
+                // 2. Opção de Gravar Vídeo do Interior (Câmera Frontal)
+                Row(
+                  children: [
+                    const Icon(Icons.videocam_rounded, color: Color(0xFF38BDF8), size: 26),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Gravar Vídeo do Interior (Câmera Frontal)',
+                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                          ),
+                          Text(
+                            'Câmera frontal discreta para segurança e proteção do motorista (cabine)',
+                            style: TextStyle(color: Neon.textDim, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Switch(
+                      value: _settings.saveVideos,
+                      activeTrackColor: const Color(0xFF38BDF8),
+                      onChanged: _setSaveVideos,
+                    ),
+                  ],
+                ),
+
+                if (_settings.saveScreenshots || _settings.saveVideos) ...[
                   const Divider(color: Colors.white12, height: 20),
                   const Text(
-                    'Local de Armazenamento dos Prints:',
+                    'Local de Armazenamento (Prints e Vídeos):',
                     style: TextStyle(color: Neon.textDim, fontSize: 11.5, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 6),
@@ -463,12 +670,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '• Separação automática por plataforma:',
+                          '• Organização inteligente de arquivos:',
                           style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold),
                         ),
                         SizedBox(height: 4),
                         Text(
-                          'Ao gerar o 1º print de uma plataforma é criada a pasta com o nome da plataforma (Uber, 99, inDrive) e daí por diante todos os prints da respectiva plataforma são salvos na sua própria pasta.',
+                          '• Prints das corridas: separados automaticamente por app (Uber, 99, inDrive).\n• Vídeos de segurança: gravados pela câmera frontal na pasta Movies/CoPilot/CameraSeguranca/.',
                           style: TextStyle(color: Neon.textDim, fontSize: 11),
                         ),
                       ],
@@ -480,61 +687,69 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
           const SizedBox(height: 14),
 
-          // Card de Câmera de Segurança (Interior do Veículo)
+          // Card de Backup e Restauração (Local / Nuvem)
           NeonCard(
-            color: const Color(0xFF38BDF8),
+            color: const Color(0xFFA855F7),
             padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                const Row(
                   children: [
-                    const Icon(Icons.security, color: Color(0xFF38BDF8), size: 26),
-                    const SizedBox(width: 12),
-                    const Expanded(
+                    Icon(Icons.cloud_sync, color: Color(0xFFA855F7), size: 26),
+                    SizedBox(width: 12),
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Câmera de Segurança (Interior)',
+                            'Backup e Restauração de Dados',
                             style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                           ),
                           Text(
-                            'Câmera frontal discreta para proteção do motorista',
+                            'Salve ou restaure mapas, configurações, regras, histórico e prompts',
                             style: TextStyle(color: Neon.textDim, fontSize: 12),
                           ),
                         ],
                       ),
                     ),
-                    Switch(
-                      value: _settings.saveVideos,
-                      activeTrackColor: const Color(0xFF38BDF8),
-                      onChanged: _setSaveVideos,
-                    ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Neon.surface,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '• Dashcam discreta de cabine do veículo:',
-                        style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: _exportBackup,
+                        icon: const Icon(Icons.backup_rounded, size: 17, color: Colors.white),
+                        label: const Text(
+                          'CRIAR BACKUP (LOCAL/NUVEM)',
+                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11.5),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF7C3AED),
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
                       ),
-                      SizedBox(height: 4),
-                      Text(
-                        'Gravação com a câmera frontal voltada para o interior do carro para segurança jurídica e física do motorista. Os vídeos são gravados na pasta Movies/CoPilot/CameraSeguranca/, totalmente separados dos prints das ofertas.',
-                        style: TextStyle(color: Neon.textDim, fontSize: 11),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _restoreBackup,
+                        icon: const Icon(Icons.restore_page_rounded, size: 17, color: Color(0xFFA855F7)),
+                        label: const Text(
+                          'RESTAURAR BACKUP',
+                          style: TextStyle(color: Color(0xFFA855F7), fontWeight: FontWeight.bold, fontSize: 11.5),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: Color(0xFFA855F7)),
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ],
             ),

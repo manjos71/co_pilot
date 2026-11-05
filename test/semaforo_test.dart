@@ -379,5 +379,49 @@ void main() {
       expect(widget.ratingStatus, equals('GOOD'));
       expect(widget.overallStatus, equals('GOOD'));
     });
+
+    test('Evaluates inDrive ride from screenshot: R\$ 60,00, 26,8 km (6,6 + 20,2), 73 min (16 + 57 = 1h13m), Rating 4.79', () {
+      const cfg = SemaforoConfig(
+        kmRuim: 1.90,
+        kmBom: 2.00,
+        horaRuim: 43.0,
+        horaBom: 48.0,
+        notaRuim: 4.80,
+        notaBom: 4.90,
+      );
+
+      // Embarque (Azul): 16 min e 6,6 km
+      // Viagem (Verde Limão): 57 min e 20,2 km
+      const widget = SemaforoTarjaWidget(
+        source: 'inDrive',
+        totalKm: 26.8,
+        totalMin: 73,
+        price: 60.0,
+        rating: 4.79,
+        config: cfg,
+      );
+
+      // Formatação de duração: 73 min -> "1h13m"
+      expect(widget.formattedDuration, equals('1h13m'));
+
+      // $/Km: 60 / 26.8 = 2.2388 -> R$ 2.24/km (BOM >= 2.00)
+      expect(widget.perKm, closeTo(2.24, 0.01));
+      expect(widget.kmStatus, equals('GOOD'));
+
+      // $/Hora: 60 / (73 / 60) = 49.32 R$/h (BOM >= 48.0)
+      expect(widget.perHour, closeTo(49.32, 0.01));
+      expect(widget.hourStatus, equals('GOOD'));
+
+      // Oferta Mínima calculada para atingir horaRuim (R$ 43/h): 43 * 1.216667 = 52.32 -> ceil = R$ 53
+      expect(widget.minOfferPrice, closeTo(52.32, 0.05));
+      expect(widget.minOfferPrice.ceil(), equals(53));
+
+      // Valor Ideal calculado para atingir horaBom (R$ 48/h): 48 * 1.216667 = 58.40 -> ceil = R$ 59
+      expect(widget.idealOfferPrice, closeTo(58.40, 0.05));
+      expect(widget.idealOfferPrice.ceil(), equals(59));
+
+      // Nota 4.79 está entre 4.80 e 4.90 (ou abaixo de 4.80 -> BAD)
+      expect(widget.ratingStatus, equals('BAD'));
+    });
   });
 }
