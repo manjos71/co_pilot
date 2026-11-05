@@ -129,7 +129,13 @@ class _AssistantScreenState extends State<AssistantScreen> {
 
   void _showGeminiConfigDialog() {
     final keyController = TextEditingController(text: _settings.geminiApiKey ?? '');
-    String selectedModel = _settings.geminiModel;
+    final allowedModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash-latest', 'gemini-1.5-flash', 'gemini-1.5-pro'];
+    String selectedModel = allowedModels.contains(_settings.geminiModel)
+        ? _settings.geminiModel
+        : 'gemini-2.5-flash';
+    if (selectedModel == 'gemini-1.5-flash' || selectedModel == 'gemini-2.0-flash') {
+      selectedModel = 'gemini-2.5-flash';
+    }
 
     showDialog(
       context: context,
@@ -202,12 +208,20 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   ),
                   items: const [
                     DropdownMenuItem(
-                      value: 'gemini-2.0-flash',
-                      child: Text('Gemini 2.0 Flash (Recomendado / Mais Rápido)'),
+                      value: 'gemini-2.5-flash',
+                      child: Text('Gemini 2.5 Flash (Recomendado / Mais Recente)'),
                     ),
                     DropdownMenuItem(
                       value: 'gemini-1.5-flash-latest',
                       child: Text('Gemini 1.5 Flash (Estável)'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'gemini-2.0-flash',
+                      child: Text('Gemini 2.0 Flash'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'gemini-1.5-flash',
+                      child: Text('Gemini 1.5 Flash (Legado)'),
                     ),
                     DropdownMenuItem(
                       value: 'gemini-1.5-pro',

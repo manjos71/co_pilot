@@ -774,22 +774,7 @@ class OfferAccessibilityService : AccessibilityService() {
                         if (bitmap != null) {
                             ioExecutor.execute {
                                 try {
-                                    // Se estiver em split-screen, usa a janela completa da 99 (sem recortes parciais de subviews)
-                                    val croppedBitmap: Bitmap = if (bounds != null && !bounds.isEmpty && (bounds.width() < bitmap.width || bounds.height() < bitmap.height)) {
-                                        val left = bounds.left.coerceIn(0, bitmap.width)
-                                        val top = bounds.top.coerceIn(0, bitmap.height)
-                                        val width = bounds.width().coerceAtMost(bitmap.width - left)
-                                        val height = bounds.height().coerceAtMost(bitmap.height - top)
-                                        if (width > 100 && height > 100) {
-                                            Bitmap.createBitmap(bitmap, left, top, width, height)
-                                        } else bitmap
-                                    } else bitmap
-
-                                    val softwareBitmap = croppedBitmap.copy(Bitmap.Config.ARGB_8888, false)
-                                    if (croppedBitmap !== bitmap) {
-                                        croppedBitmap.recycle()
-                                    }
-
+                                    val softwareBitmap = bitmap.copy(Bitmap.Config.ARGB_8888, false)
                                     val image = InputImage.fromBitmap(softwareBitmap, 0)
                                     textRecognizer.process(image)
                                         .addOnSuccessListener { visionText ->

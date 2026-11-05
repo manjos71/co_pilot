@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import '../bridge.dart';
@@ -7,24 +8,24 @@ class GeminiAssistantService {
   static final GeminiAssistantService instance = GeminiAssistantService._();
 
   String? _currentApiKey;
-  String _currentModelName = 'gemini-2.0-flash';
+  String _currentModelName = 'gemini-2.5-flash';
   
-  // Lista de modelos suportados por ordem de prioridade caso algum falhe
+  // Lista de modelos suportados por ordem de prioridade
   static const List<String> candidateModels = [
-    'gemini-2.0-flash',
-    'gemini-1.5-flash-latest',
-    'gemini-1.5-flash',
     'gemini-2.5-flash',
+    'gemini-2.5-pro',
+    'gemini-1.5-flash-latest',
+    'gemini-1.5-pro-latest',
     'gemini-pro',
   ];
 
-  void init({required String apiKey, String modelName = 'gemini-2.0-flash'}) {
+  void init({required String apiKey, String modelName = 'gemini-2.5-flash'}) {
     if (apiKey.isEmpty) {
       _currentApiKey = null;
       return;
     }
     _currentApiKey = apiKey.trim();
-    _currentModelName = modelName.trim().isNotEmpty ? modelName.trim() : 'gemini-2.0-flash';
+    _currentModelName = modelName.trim().isNotEmpty ? modelName.trim() : 'gemini-2.5-flash';
   }
 
   bool get isConfigured => (_currentApiKey != null && _currentApiKey!.isNotEmpty);
@@ -120,9 +121,13 @@ class GeminiAssistantService {
         }
       } catch (e) {
         lastError = e;
-        // Se foi erro de modelo não encontrado (404/not found), continua para o próximo da lista
+        // Se foi erro de modelo descontinuado/não encontrado/não suportado, continua para o próximo modelo:
         final errStr = e.toString().toLowerCase();
-        if (errStr.contains('not found') || errStr.contains('404') || errStr.contains('not supported')) {
+        if (errStr.contains('not found') ||
+            errStr.contains('404') ||
+            errStr.contains('not supported') ||
+            errStr.contains('no longer available') ||
+            errStr.contains('update your code')) {
           continue;
         } else {
           // Se for erro de quota, chave inválida ou rede, lança imediatamente
@@ -135,5 +140,95 @@ class GeminiAssistantService {
       throw lastError;
     }
     return 'Não consegui obter uma resposta do Gemini no momento. Tente novamente.';
+  }
+
+  /// Extrai a lista de logradouros, ruas e avenidas contidos dentro de um contorno geográfico (polígono).
+  Future<List<Map<String, String>>> extractStreetsInPolygon({
+    required String zoneName,
+    required List<dynamic> polygonPoints, // List<LatLng> ou List<{lat, lng}>
+    String? cityHint,
+  }) async {
+    if (!isConfigured) {
+      throw StateError('Chave da API do Gemini não configurada.');
+    }
+
+    final pointsDesc = polygonPoints.map((p) {
+      if (p is Map) {
+        return '(${p['lat']}, ${p['lng']})';
+      }
+      return '(${p.latitude}, ${p.longitude})';
+    }).join(' -> ');
+
+    final prompt = '''
+Você é um especialista em cartografia, OpenStreetMap e geografia urbana no Brasil.
+O motorista de aplicativo desenhou uma área no mapa (Zona de Risco / Área de Exclusão) chamada "$zoneName"${cityHint != null ? " na região de $cityHint" : ""}.
+
+As coordenadas do polígono fechado traçado pelo motorista são:
+$pointsDesc
+
+SUA TAREFA:
+Identifique e liste TODOS os nomes reais de vias, ruas, avenidas, vielas, travessas e praças que estão localizadas ESTRITAMENTE DENTRO ou no perímetro deste polígono.
+
+FORMATO DE RESPOSTA OBRIGATÓRIO:
+Retorne EXCLUSIVAMENTE um array JSON válido contendo objetos com as chaves "street" (nome oficial da via com prefixo: Rua, Av, Travessa, Viela, etc.) e "city" (município correspondente, ex: "Guarulhos" ou "São Paulo").
+Não inclua nenhuma palavra antes ou depois do JSON. Não inclua markdown além do bloco json.
+
+Exemplo de formato esperado:
+[
+  {"street": "Rua Campos dos Lírios", "city": "Guarulhos"},
+  {"street": "Viela Lourdes", "city": "Guarulhos"}
+]
+''';
+
+    final modelsToTry = <String>[
+      _currentModelName,
+      ...candidateModels.where((m) => m != _currentModelName),
+    ];
+
+    Object? lastError;
+    for (final modelName in modelsToTry) {
+      try {
+        final model = _createModel(modelName);
+        final response = await model.generateContent([Content.text(prompt)]);
+        final reply = response.text?.trim() ?? '';
+        if (reply.isNotEmpty) {
+          // Extrai o bloco JSON
+          String cleanJson = reply;
+          if (cleanJson.contains('```json')) {
+            cleanJson = cleanJson.split('```json').last.split('```').first.trim();
+          } else if (cleanJson.contains('```')) {
+            cleanJson = cleanJson.split('```')[1].trim();
+          }
+          final decoded = jsonDecode(cleanJson);
+          if (decoded is List) {
+            final result = <Map<String, String>>[];
+            for (final item in decoded) {
+              if (item is Map) {
+                final street = item['street']?.toString().trim() ?? '';
+                final city = item['city']?.toString().trim() ?? (cityHint ?? 'Guarulhos');
+                if (street.isNotEmpty) {
+                  result.add({'street': street, 'city': city});
+                }
+              }
+            }
+            if (result.isNotEmpty) {
+              _currentModelName = modelName;
+              return result;
+            }
+          }
+        }
+      } catch (e) {
+        lastError = e;
+        final errStr = e.toString().toLowerCase();
+        if (errStr.contains('not found') || errStr.contains('404') || errStr.contains('not supported')) {
+          continue;
+        } else {
+          rethrow;
+        }
+      }
+    }
+
+    if (lastError != null) throw lastError;
+    return [];
   }
 }

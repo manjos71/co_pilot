@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
 import '../bridge.dart';
+import '../services/gemini_service.dart';
 import '../theme.dart';
 
 /// Regra de endereço indesejado baseada em:
@@ -687,7 +688,31 @@ class _MapsScreenState extends State<MapsScreen> {
     setState(() => _isAiScanning = true);
 
     try {
-      final fetchedRules = await _fetchStreetsForPolygon(currentMap.polygonPoints);
+      List<AddressRule> fetchedRules = [];
+
+      // 1. PRIORIDADE MÁXIMA: Usa o Google Gemini para extrair ruas reais do contorno!
+      if (GeminiAssistantService.instance.isConfigured) {
+        try {
+          final geminiResults = await GeminiAssistantService.instance.extractStreetsInPolygon(
+            zoneName: currentMap.name,
+            polygonPoints: currentMap.polygonPoints,
+            cityHint: 'Guarulhos',
+          );
+          if (geminiResults.isNotEmpty) {
+            fetchedRules = geminiResults.map((r) => AddressRule(
+              street: r['street'] ?? '',
+              city: r['city'] ?? 'Guarulhos',
+            )).where((r) => r.street.isNotEmpty).toList();
+          }
+        } catch (geminiError) {
+          debugPrint('Falha Gemini na extração de ruas, usando OpenStreetMap: $geminiError');
+        }
+      }
+
+      // 2. Se Gemini não configurado ou falhou, usa Overpass / OpenStreetMap:
+      if (fetchedRules.isEmpty) {
+        fetchedRules = await _fetchStreetsForPolygon(currentMap.polygonPoints);
+      }
 
       if (fetchedRules.isNotEmpty) {
         // Remove quaisquer ruas que pertençam a regiões externas e atualiza com as vias reais do contorno!
@@ -701,9 +726,12 @@ class _MapsScreenState extends State<MapsScreen> {
       await _saveMaps();
 
       if (mounted) {
+        final sourceName = (GeminiAssistantService.instance.isConfigured && fetchedRules.isNotEmpty)
+            ? 'Google Gemini'
+            : 'IA Geo';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('IA identificou ${currentMap.rules.length} ruas e locais dentro do contorno!'),
+            content: Text('✨ $sourceName identificou ${currentMap.rules.length} ruas e vias dentro do contorno!'),
             backgroundColor: const Color(0xFF15803D),
             duration: const Duration(seconds: 4),
           ),
