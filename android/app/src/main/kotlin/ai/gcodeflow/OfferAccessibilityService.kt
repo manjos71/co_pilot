@@ -57,6 +57,9 @@ class OfferAccessibilityService : AccessibilityService() {
     @Volatile
     private var isScanning99Ocr = false
     private var last99OcrScanAt = 0L
+    @Volatile
+    private var isScanningInDriveOcr = false
+    private var lastInDriveOcrScanAt = 0L
     private var lastCapturedSignature: String? = null
     private var lastDebugLogAt = 0L
 
@@ -421,6 +424,19 @@ class OfferAccessibilityService : AccessibilityService() {
                 }
             }
 
+            // Suporte visual ao inDrive:
+            // Como os retângulos de embarque e viagem do Google Maps são desenhados diretamente no Canvas
+            // e não expostos na árvore de acessibilidade, aciona OCR imediato da tela quando os 3s de zoom já passaram
+            // e uma corrida está ativamente selecionada:
+            if (source.equals("inDrive", ignoreCase = true) && currentInDriveRideKey != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val nowOcr = System.currentTimeMillis()
+                val ocrDismissedUntil = dismissedUntil["indrive"] ?: 0L
+                if (nowOcr >= ocrDismissedUntil && (nowOcr - inDriveRideSelectedAt >= 3000L) && !isScanningInDriveOcr && (nowOcr - lastInDriveOcrScanAt > 1500L)) {
+                    lastInDriveOcrScanAt = nowOcr
+                    scanInDriveViaOcr(detectedBounds ?: findPlatformWindowBounds("inDrive"))
+                }
+            }
+
             // Se a tela atual é a tela de corrida ativa / a caminho / embarque, marca a oferta anterior como aceita
             if (isTripActiveScreen(texts)) {
                 val lastPrice = lastPrices[platformKey]
@@ -493,7 +509,109 @@ class OfferAccessibilityService : AccessibilityService() {
             android.util.Log.i("CoPilot", "✅ Oferta inDrive lida após os 3s de zoom: R$ ${offer.price}, ${(offer.pickupKm + offer.tripKm)}km, ${(offer.pickupMin + offer.tripMin)}min")
             handleDetectedOffer("inDrive", offer, detectedBounds)
         } else {
-            android.util.Log.w("CoPilot", "Não foi possível extrair oferta inDrive completa após os 3s (aguardando enquadramento dos pinos)")
+            android.util.Log.i("CoPilot", "Pinos do inDrive desenhados no canvas do mapa. Acionando OCR na tela...")
+            scanInDriveViaOcr(detectedBounds ?: findPlatformWindowBounds("inDrive"))
+        }
+    }
+
+    private fun scanInDriveViaOcr(bounds: Rect?) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (isScanningInDriveOcr) return
+        isScanningInDriveOcr = true
+
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshotResult: ScreenshotResult) {
+                        val hwBuffer = screenshotResult.hardwareBuffer
+                        val colorSpace = screenshotResult.colorSpace
+                        val bitmap = Bitmap.wrapHardwareBuffer(hwBuffer, colorSpace)
+                        if (bitmap != null) {
+                            ioExecutor.execute {
+                                try {
+                                    val croppedBitmap: Bitmap = if (bounds != null && !bounds.isEmpty) {
+                                        val left = bounds.left.coerceIn(0, bitmap.width)
+                                        val top = bounds.top.coerceIn(0, bitmap.height)
+                                        val width = bounds.width().coerceAtMost(bitmap.width - left)
+                                        val height = bounds.height().coerceAtMost(bitmap.height - top)
+                                        if (width > 50 && height > 50) {
+                                            Bitmap.createBitmap(bitmap, left, top, width, height)
+                                        } else bitmap
+                                    } else bitmap
+
+                                    val softwareBitmap = croppedBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                    if (croppedBitmap !== bitmap) {
+                                        croppedBitmap.recycle()
+                                    }
+
+                                    val image = InputImage.fromBitmap(softwareBitmap, 0)
+                                    textRecognizer.process(image)
+                                        .addOnSuccessListener { visionText ->
+                                            val ocrTexts = ArrayList<String>()
+                                            for (block in visionText.textBlocks) {
+                                                for (line in block.lines) {
+                                                    val t = line.text.trim()
+                                                    if (t.isNotEmpty()) ocrTexts.add(t)
+                                                }
+                                            }
+                                            if (ocrTexts.isNotEmpty()) {
+                                                android.util.Log.i("CoPilot", "🔍 inDrive OCR (${ocrTexts.size} textos): ${ocrTexts.take(15)}")
+                                                val parsedOffer = OfferParser.parse(ocrTexts, "inDrive")
+                                                if (parsedOffer != null) {
+                                                    android.util.Log.i("CoPilot", "✅ Oferta inDrive lida via OCR com sucesso: R$ ${parsedOffer.price}, ${(parsedOffer.pickupKm + parsedOffer.tripKm)}km, ${(parsedOffer.pickupMin + parsedOffer.tripMin)}min")
+                                                    val settings = store.settings()
+                                                    if (settings.saveScreenshots) {
+                                                        try {
+                                                            val savedUri = ScreenshotHelper.saveBitmap(
+                                                                this@OfferAccessibilityService,
+                                                                softwareBitmap,
+                                                                "inDrive",
+                                                                parsedOffer
+                                                            )
+                                                            lastCapturedSignature = parsedOffer.signature()
+                                                            lastScreenshotTime = System.currentTimeMillis()
+                                                            android.util.Log.i("CoPilot", "Screenshot da oferta inDrive (OCR) salvo: $savedUri")
+                                                        } catch (e: Exception) {
+                                                            android.util.Log.w("CoPilot", "Erro ao salvar screenshot inDrive OCR: ${e.message}")
+                                                        }
+                                                    }
+                                                    mainHandler.post {
+                                                        handleDetectedOffer("inDrive", parsedOffer, bounds)
+                                                    }
+                                                } else {
+                                                    android.util.Log.w("CoPilot", "inDrive OCR: leitura parcial ou incompleta dos 2 pinos")
+                                                }
+                                            }
+                                            softwareBitmap.recycle()
+                                            isScanningInDriveOcr = false
+                                        }
+                                        .addOnFailureListener {
+                                            softwareBitmap.recycle()
+                                            isScanningInDriveOcr = false
+                                        }
+                                } catch (e: Exception) {
+                                    isScanningInDriveOcr = false
+                                } finally {
+                                    hwBuffer.close()
+                                }
+                            }
+                        } else {
+                            hwBuffer.close()
+                            isScanningInDriveOcr = false
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        isScanningInDriveOcr = false
+                        android.util.Log.w("CoPilot", "Falha no takeScreenshot do inDrive (código $errorCode)")
+                    }
+                }
+            )
+        } catch (e: Exception) {
+            isScanningInDriveOcr = false
+            android.util.Log.w("CoPilot", "Falha na chamada takeScreenshot para inDrive: ${e.message}")
         }
     }
 
