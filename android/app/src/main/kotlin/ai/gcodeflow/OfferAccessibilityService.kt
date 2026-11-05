@@ -60,6 +60,11 @@ class OfferAccessibilityService : AccessibilityService() {
     private var lastCapturedSignature: String? = null
     private var lastDebugLogAt = 0L
 
+    // Controle de espera para ajuste de zoom no inDrive (3 segundos a partir da seleção da corrida)
+    private var inDriveRideSelectedAt = 0L
+    private var currentInDriveRideKey: String? = null
+    private var inDrivePendingScanRunnable: Runnable? = null
+
     private val testReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == "ai.gcodeflow.TEST_OVERLAY" || intent?.action == "ai.gcodeflow.copilot.TEST_OVERLAY") {
@@ -224,6 +229,11 @@ class OfferAccessibilityService : AccessibilityService() {
                 if (isAccept) {
                     store.markLastOfferAccepted(source, lastPrices[platformKey])
                 }
+                if (source.equals("inDrive", ignoreCase = true)) {
+                    inDrivePendingScanRunnable?.let { mainHandler.removeCallbacks(it) }
+                    inDrivePendingScanRunnable = null
+                    currentInDriveRideKey = null
+                }
                 val clickTime = System.currentTimeMillis()
                 dismissedUntil[platformKey] = clickTime + 15000L
                 lastPrices[platformKey]?.let { dismissedPrices[platformKey] = it }
@@ -234,6 +244,21 @@ class OfferAccessibilityService : AccessibilityService() {
                 lastSignatures.remove(platformKey)
                 nullScansCount[platformKey] = 0
                 return
+            }
+
+            // Captura contra-oferta enviada pelo motorista no inDrive ("R$ 22", "R$ 24", etc):
+            if (source.equals("inDrive", ignoreCase = true)) {
+                val clickedTexts = event.text.joinToString(" ")
+                val resId = event.source?.viewIdResourceName?.lowercase() ?: ""
+                if (resId.contains("bid_btn_price") || clickedTexts.contains("R$")) {
+                    Regex("""R\$\s*(\d+(?:[.,]\d+)?)""").find(clickedTexts)?.let { m ->
+                        val bidVal = m.groupValues[1].replace(',', '.').toDoubleOrNull()
+                        if (bidVal != null && bidVal > 0.0) {
+                            lastPrices[platformKey] = bidVal
+                            android.util.Log.i("CoPilot", "Contra-oferta inDrive registrada pelo motorista: R$ $bidVal")
+                        }
+                    }
+                }
             }
         }
 
@@ -336,6 +361,44 @@ class OfferAccessibilityService : AccessibilityService() {
             }
         }
 
+        // 3. Controle Especial de Espera do inDrive (3 segundos para ajuste de zoom pelo motorista):
+        // Quando uma corrida é selecionada no inDrive, o mapa inicializa e o motorista usa o botão de zoom
+        // para enquadrar os dois retângulos (Embarque azul e Viagem verde). Aguardamos 3s para leitura estável.
+        if (source.equals("inDrive", ignoreCase = true)) {
+            val inDriveKey = extractInDriveRideKey(texts)
+            if (inDriveKey != null) {
+                if (inDriveKey != currentInDriveRideKey) {
+                    currentInDriveRideKey = inDriveKey
+                    inDriveRideSelectedAt = now
+                    android.util.Log.i("CoPilot", "Nova corrida inDrive selecionada ($inDriveKey). Aguardando 3s para ajuste do zoom...")
+
+                    inDrivePendingScanRunnable?.let { mainHandler.removeCallbacks(it) }
+                    val runnable = Runnable {
+                        android.util.Log.i("CoPilot", "3s decorridos após seleção da corrida no inDrive. Escaneando com pinos estabilizados...")
+                        inDrivePendingScanRunnable = null
+                        scanInDriveNow()
+                    }
+                    inDrivePendingScanRunnable = runnable
+                    mainHandler.postDelayed(runnable, 3000L)
+                }
+
+                // Se ainda estamos dentro da janela de 3s para o motorista ajustar o zoom:
+                if (now - inDriveRideSelectedAt < 3000L) {
+                    return
+                }
+            } else {
+                // Não está com corrida selecionada (voltou para a lista geral)
+                if (currentInDriveRideKey != null) {
+                    currentInDriveRideKey = null
+                    inDrivePendingScanRunnable?.let { mainHandler.removeCallbacks(it) }
+                    inDrivePendingScanRunnable = null
+                    if (isShowing) {
+                        overlay.hide("inDrive")
+                    }
+                }
+            }
+        }
+
         // Log de diagnóstico detalhado para monitoramento live via Logcat
         if (offer != null) {
             android.util.Log.i("CoPilot", "✅ Oferta detectada em $source: R$ ${offer.price}, ${(offer.tripKm + offer.pickupKm)}km, ${(offer.tripMin + offer.pickupMin)}min, rating=${offer.rating}")
@@ -382,6 +445,72 @@ class OfferAccessibilityService : AccessibilityService() {
         }
 
         handleDetectedOffer(source, offer, detectedBounds)
+    }
+
+    private fun scanInDriveNow() {
+        if (!store.settings().overlayEnabled || !store.settings().inDriveEnabled) return
+        val activeRoot = rootInActiveWindow ?: return
+        val rootPkg = activeRoot.packageName?.toString() ?: ""
+        if (!isSameApp(rootPkg, "inDrive")) return
+
+        val texts = ArrayList<String>(128)
+        collect(activeRoot, texts, 0)
+        if (texts.isEmpty()) return
+
+        var detectedBounds: Rect? = null
+        var offer = OfferParser.parse(texts, "inDrive")
+        if (offer != null) {
+            val r = Rect()
+            activeRoot.getBoundsInScreen(r)
+            if (r.width() >= dp(180) && r.height() >= dp(180)) {
+                detectedBounds = r
+            }
+        } else {
+            val collectedRoots = HashSet<Int>()
+            for (window in windows) {
+                val r = Rect()
+                window.getBoundsInScreen(r)
+                if (r.width() < dp(180) || r.height() < dp(180)) continue
+                val root = window.root ?: continue
+                val p = root.packageName?.toString() ?: ""
+                if (!isSameApp(p, "inDrive") || !collectedRoots.add(root.hashCode())) continue
+                val winTexts = ArrayList<String>(128)
+                collect(root, winTexts, 0)
+                if (winTexts.isNotEmpty()) {
+                    val parsed = OfferParser.parse(winTexts, "inDrive")
+                    if (parsed != null) {
+                        offer = parsed
+                        detectedBounds = r
+                        texts.clear()
+                        texts.addAll(winTexts)
+                        break
+                    }
+                }
+            }
+        }
+
+        if (offer != null) {
+            android.util.Log.i("CoPilot", "✅ Oferta inDrive lida após os 3s de zoom: R$ ${offer.price}, ${(offer.pickupKm + offer.tripKm)}km, ${(offer.pickupMin + offer.tripMin)}min")
+            handleDetectedOffer("inDrive", offer, detectedBounds)
+        } else {
+            android.util.Log.w("CoPilot", "Não foi possível extrair oferta inDrive completa após os 3s (aguardando enquadramento dos pinos)")
+        }
+    }
+
+    private fun extractInDriveRideKey(texts: List<String>): String? {
+        val joined = texts.joinToString(" ")
+        val hasSelectedIndicators = joined.contains("Aceitar por", ignoreCase = true) ||
+                joined.contains("ofereça sua tarifa", ignoreCase = true) ||
+                joined.contains("preço justo", ignoreCase = true) ||
+                texts.any { it.contains("PointA") || it.contains("PointB") }
+        if (!hasSelectedIndicators) return null
+
+        val name = texts.firstOrNull { it.matches(Regex("""^[A-ZÁÉÍÓÚÂÊÎÔÛÃÕÇ][a-záéíóúâêîôûãõç]{1,15}(?:\s+[A-ZÁÉÍÓÚÂÊÎÔÛÃÕÇ][a-záéíóúâêîôûãõç]{1,15})?$""")) } ?: ""
+        val price = Regex("""R\$\s*(\d+)""").find(joined)?.value ?: ""
+        val street = texts.firstOrNull { it.contains("Rua", ignoreCase = true) || it.contains("Av", ignoreCase = true) || it.contains("Avenida", ignoreCase = true) || it.contains("Praça", ignoreCase = true) } ?: ""
+
+        val key = "${name}_${price}_${street.take(20)}".trim('_')
+        return if (key.isNotEmpty()) key else "indrive_selected_ride"
     }
 
     private fun handleDetectedOffer(source: String, offer: Offer, detectedBounds: Rect?) {
@@ -649,6 +778,8 @@ class OfferAccessibilityService : AccessibilityService() {
             if (text != null && matchesAccept(text)) return true
             val desc = node.contentDescription?.toString()
             if (desc != null && matchesAccept(desc)) return true
+            val resId = node.viewIdResourceName?.lowercase() ?: ""
+            if (resId.contains("order_button_accept") || resId.contains("btn_accept") || resId.contains("button_accept")) return true
         } catch (_: Exception) {}
         return false
     }
@@ -668,12 +799,13 @@ class OfferAccessibilityService : AccessibilityService() {
     private fun isTripActiveScreen(texts: List<String>): Boolean {
         for (t in texts) {
             val s = t.lowercase().trim()
-            if (s.contains("a caminho do passageiro") ||
-                s.contains("a caminho de") ||
+            if (s.contains("a caminho") ||
                 s.contains("buscar passageir") ||
                 s.contains("ir ao local de embarque") ||
                 s.contains("dirija-se ao") ||
                 s.contains("dirija-se à") ||
+                s == "cheguei" ||
+                s.startsWith("cheguei") ||
                 s.contains("cheguei ao local") ||
                 s.contains("embarque de") ||
                 s.contains("embarcar passageiro") ||
