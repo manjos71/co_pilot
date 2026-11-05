@@ -230,7 +230,11 @@ class OfferAccessibilityService : AccessibilityService() {
                 val actionName = if (isDecline) "Recusar" else "Aceitar"
                 android.util.Log.i("CoPilot", "Toque em '$actionName' detectado em $source. Destruindo tarja imediatamente!")
                 if (isAccept) {
-                    store.markLastOfferAccepted(source, lastPrices[platformKey])
+                    if (isReservaEventOrWindow(event)) {
+                        android.util.Log.i("CoPilot", "Clique de aceite detectado em tela/evento com 'reserva'/'reserve'. Não registrando no histórico!")
+                    } else {
+                        store.markLastOfferAccepted(source, lastPrices[platformKey])
+                    }
                 }
                 if (source.equals("inDrive", ignoreCase = true)) {
                     inDrivePendingScanRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -362,6 +366,17 @@ class OfferAccessibilityService : AccessibilityService() {
             } catch (e: Exception) {
                 android.util.Log.w("CoPilot", "Erro no Nível 3 (windows): ${e.message}")
             }
+        }
+
+        // Regra de Exclusão: Telas de Reserva (Uber Reserve / Próxima reserva / Viagens reservadas)
+        // Telas de reservas não devem exibir overlay nem ser tratadas como corridas ativas/embarque!
+        if (isReservaScreen(texts)) {
+            android.util.Log.i("CoPilot", "Tela com palavra-chave 'reserva'/'reserve' detectada em $source. Ignorando completamente!")
+            if (::overlay.isInitialized && overlay.isShowing(source)) {
+                overlay.hide(source)
+                lastSignatures.remove(platformKey)
+            }
+            return
         }
 
         // 3. Controle Especial de Espera do inDrive (3 segundos para ajuste de zoom pelo motorista):
@@ -913,7 +928,50 @@ class OfferAccessibilityService : AccessibilityService() {
                s.contains("confirmar")
     }
 
+    private fun isReservaScreen(texts: List<String>): Boolean {
+        for (t in texts) {
+            val s = t.lowercase()
+            if (s.contains("reserva") || s.contains("reserve")) return true
+        }
+        return false
+    }
+
+    private fun isReservaEventOrWindow(event: AccessibilityEvent): Boolean {
+        for (t in event.text) {
+            val s = t.toString().lowercase()
+            if (s.contains("reserva") || s.contains("reserve")) return true
+        }
+        event.contentDescription?.let {
+            val s = it.toString().lowercase()
+            if (s.contains("reserva") || s.contains("reserve")) return true
+        }
+        try {
+            val node = event.source
+            if (node != null) {
+                var p: AccessibilityNodeInfo? = node
+                while (p?.parent != null) {
+                    p = p.parent
+                }
+                if (p != null) {
+                    val texts = ArrayList<String>(64)
+                    collect(p, texts, 0)
+                    if (isReservaScreen(texts)) return true
+                }
+            }
+        } catch (_: Exception) {}
+        try {
+            val root = rootInActiveWindow
+            if (root != null) {
+                val texts = ArrayList<String>(64)
+                collect(root, texts, 0)
+                if (isReservaScreen(texts)) return true
+            }
+        } catch (_: Exception) {}
+        return false
+    }
+
     private fun isTripActiveScreen(texts: List<String>): Boolean {
+        if (isReservaScreen(texts)) return false
         for (t in texts) {
             val s = t.lowercase().trim()
             if (s.contains("a caminho") ||

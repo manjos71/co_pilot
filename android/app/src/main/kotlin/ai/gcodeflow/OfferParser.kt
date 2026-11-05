@@ -108,6 +108,14 @@ object OfferParser {
         if (texts.isEmpty()) return null
         val joined = texts.joinToString(" | ")
 
+        // Regra de Exclusão: Reservas da Uber (Uber Reserve / Próxima reserva / Viagens reservadas)
+        // Reservas são agendadas para horários futuros ou dia seguinte. Não devem ser interpretadas como ofertas de corrida do dia!
+        val hasReservaKeyword = joined.contains("reserva", ignoreCase = true) || joined.contains("reserve", ignoreCase = true)
+        if (hasReservaKeyword) {
+            android.util.Log.i("CoPilot", "Ignorando oferta/tela com palavra-chave 'reserva'/'reserve' em $source")
+            return null
+        }
+
         // 1. REGRA ESPECÍFICA DO INDRIVE:
         // Na lista geral do inDrive aparecem dezenas de corridas juntas.
         // Só devemos analisar e exibir a tarja quando o motorista TOCAR / SELECIONAR uma corrida
