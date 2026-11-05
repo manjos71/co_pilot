@@ -514,17 +514,32 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     if (t.isNotEmpty()) ocrTexts.add(t)
                                                 }
                                             }
-                                            softwareBitmap.recycle()
-                                            isScanning99Ocr = false
-
                                             if (ocrTexts.isNotEmpty()) {
                                                 val parsedOffer = OfferParser.parse(ocrTexts, "99")
                                                 if (parsedOffer != null) {
+                                                    val settings = store.settings()
+                                                    if (settings.saveScreenshots) {
+                                                        try {
+                                                            val savedUri = ScreenshotHelper.saveBitmap(
+                                                                this@OfferAccessibilityService,
+                                                                softwareBitmap,
+                                                                "99",
+                                                                parsedOffer
+                                                            )
+                                                            lastCapturedSignature = parsedOffer.signature()
+                                                            lastScreenshotTime = System.currentTimeMillis()
+                                                            android.util.Log.i("CoPilot", "Screenshot da oferta 99 (OCR) salvo com sucesso: $savedUri")
+                                                        } catch (e: Exception) {
+                                                            android.util.Log.w("CoPilot", "Erro ao salvar screenshot 99 OCR: ${e.message}")
+                                                        }
+                                                    }
                                                     mainHandler.post {
                                                         handleDetectedOffer("99", parsedOffer, bounds)
                                                     }
                                                 }
                                             }
+                                            softwareBitmap.recycle()
+                                            isScanning99Ocr = false
                                         }
                                         .addOnFailureListener {
                                             softwareBitmap.recycle()
