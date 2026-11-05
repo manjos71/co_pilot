@@ -617,9 +617,8 @@ class OfferAccessibilityService : AccessibilityService() {
 
     private fun extractInDriveRideKey(texts: List<String>): String? {
         val joined = texts.joinToString(" ")
+        // Na lista geral de pedidos NÃO há botão "Aceitar por" nem marcadores PointA/PointB:
         val hasSelectedIndicators = joined.contains("Aceitar por", ignoreCase = true) ||
-                joined.contains("ofereça sua tarifa", ignoreCase = true) ||
-                joined.contains("preço justo", ignoreCase = true) ||
                 texts.any { it.contains("PointA") || it.contains("PointB") }
         if (!hasSelectedIndicators) return null
 
