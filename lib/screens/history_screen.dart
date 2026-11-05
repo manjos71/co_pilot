@@ -40,12 +40,47 @@ class _HistoryScreenState extends State<HistoryScreen> {
     await _load();
   }
 
+  Future<void> _toggleAccepted(OfferRecord item) async {
+    try {
+      final newStatus = await Native.toggleAccepted(item.time);
+      if (mounted) {
+        setState(() {
+          final idx = _items.indexWhere((o) => o.time == item.time);
+          if (idx != -1) {
+            _items[idx] = _items[idx].copyWith(accepted: newStatus);
+          }
+        });
+        ScaffoldMessenger.of(context).clearSnackBars();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 2),
+            backgroundColor: newStatus ? const Color(0xFF15803D) : const Color(0xFF374151),
+            content: Row(
+              children: [
+                Icon(
+                  newStatus ? Icons.check_circle_rounded : Icons.info_outline,
+                  color: Colors.white,
+                  size: 20,
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  newStatus ? '✓ Corrida marcada como ACEITA!' : 'Marcação de aceite removida.',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+    } catch (_) {}
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
+          padding: const EdgeInsets.fromLTRB(16, 16, 8, 4),
           child: Row(
             children: [
               const Expanded(
@@ -63,6 +98,31 @@ class _HistoryScreenState extends State<HistoryScreen> {
             ],
           ),
         ),
+        if (_items.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: Neon.surface,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.white10),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.touch_app_outlined, size: 14, color: Neon.cyan),
+                  SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Toque longo no card para marcar ou desmarcar como corrida aceita.',
+                      style: TextStyle(color: Neon.textDim, fontSize: 11.5),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
         Expanded(
           child: _items.isEmpty
               ? const Center(child: Text('Sem ofertas registradas.', style: TextStyle(color: Neon.textDim)))
@@ -70,7 +130,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
                   itemCount: _items.length,
                   separatorBuilder: (_, __) => const SizedBox(height: 10),
-                  itemBuilder: (_, i) => OfferTile(offer: _items[i]),
+                  itemBuilder: (_, i) => OfferTile(
+                    offer: _items[i],
+                    onLongPress: () => _toggleAccepted(_items[i]),
+                  ),
                 ),
         ),
       ],

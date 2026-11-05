@@ -83,6 +83,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await Native.saveSettings(next);
   }
 
+  Future<void> _toggleAcceptedHome(OfferRecord offer) async {
+    final newStatus = await Native.toggleAccepted(offer.time);
+    await _refresh();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 2),
+        backgroundColor: newStatus ? const Color(0xFF15803D) : const Color(0xFF374151),
+        content: Row(
+          children: [
+            Icon(newStatus ? Icons.check_circle_rounded : Icons.info_outline, color: Colors.white, size: 20),
+            const SizedBox(width: 10),
+            Text(
+              newStatus ? '✓ Corrida marcada como ACEITA!' : 'Marcação de aceite removida.',
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _analyzeScreenshot() async {
     try {
       final res = await Native.analyzeScreenshot();
@@ -312,14 +335,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           _OcrScanCard(onAnalyze: _analyzeScreenshot),
           const SizedBox(height: 14),
 
-          // Card de Salvar Prints, Gravar Vídeos e Escolha do Lugar
+          // Card de Salvar Prints e Escolha do Lugar
           NeonCard(
             color: Neon.lime,
             padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // 1. Opção de Salvar Prints
+                // 1. Opção de Salvar Prints das Ofertas
                 Row(
                   children: [
                     const Icon(Icons.photo_library, color: Neon.lime, size: 26),
@@ -333,7 +356,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                           ),
                           Text(
-                            'Captura a foto da tela ao receber oferta',
+                            'Captura a foto da oferta e organiza nas pastas Uber, 99 e inDrive',
                             style: TextStyle(color: Neon.textDim, fontSize: 12),
                           ),
                         ],
@@ -346,40 +369,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
 
-                // 2. Opção de Gravar Vídeo (abaixo de Salvar Prints)
-                Row(
-                  children: [
-                    const Icon(Icons.videocam, color: Neon.cyan, size: 26),
-                    const SizedBox(width: 12),
-                    const Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Gravar Vídeo das Ofertas',
-                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                          ),
-                          Text(
-                            'Grava clipe de vídeo da oferta para auditoria de trajeto e dados',
-                            style: TextStyle(color: Neon.textDim, fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Switch(
-                      value: _settings.saveVideos,
-                      activeTrackColor: Neon.cyan,
-                      onChanged: _setSaveVideos,
-                    ),
-                  ],
-                ),
-
-                if (_settings.saveScreenshots || _settings.saveVideos) ...[
+                if (_settings.saveScreenshots) ...[
                   const Divider(color: Colors.white12, height: 20),
                   const Text(
-                    'Local de Armazenamento dos Prints e Vídeos:',
+                    'Local de Armazenamento dos Prints:',
                     style: TextStyle(color: Neon.textDim, fontSize: 11.5, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 6),
@@ -413,7 +407,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 ),
                               ),
                               Text(
-                                _settings.customStorageDirPath ?? 'Pictures/CoPilot/ e Movies/CoPilot/ (Galeria)',
+                                _settings.customStorageDirPath ?? 'Pictures/CoPilot/ (Pastas: Uber, 99, inDrive)',
                                 style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
@@ -469,18 +463,79 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '• Além de prints, vídeos também são salvos e organizados automaticamente.',
+                          '• Separação automática por plataforma:',
                           style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold),
                         ),
                         SizedBox(height: 4),
                         Text(
-                          'Ao gerar o 1º print ou vídeo de uma plataforma é criada a pasta com o nome da plataforma (Uber, 99, inDrive) e daí por diante todos os arquivos são salvos na sua respectiva pasta.',
+                          'Ao gerar o 1º print de uma plataforma é criada a pasta com o nome da plataforma (Uber, 99, inDrive) e daí por diante todos os prints da respectiva plataforma são salvos na sua própria pasta.',
                           style: TextStyle(color: Neon.textDim, fontSize: 11),
                         ),
                       ],
                     ),
                   ),
                 ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // Card de Câmera de Segurança (Interior do Veículo)
+          NeonCard(
+            color: const Color(0xFF38BDF8),
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.security, color: Color(0xFF38BDF8), size: 26),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Câmera de Segurança (Interior)',
+                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                          ),
+                          Text(
+                            'Câmera frontal discreta para proteção do motorista',
+                            style: TextStyle(color: Neon.textDim, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Switch(
+                      value: _settings.saveVideos,
+                      activeTrackColor: const Color(0xFF38BDF8),
+                      onChanged: _setSaveVideos,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Neon.surface,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '• Dashcam discreta de cabine do veículo:',
+                        style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold),
+                      ),
+                      SizedBox(height: 4),
+                      Text(
+                        'Gravação com a câmera frontal voltada para o interior do carro para segurança jurídica e física do motorista. Os vídeos são gravados na pasta Movies/CoPilot/CameraSeguranca/, totalmente separados dos prints das ofertas.',
+                        style: TextStyle(color: Neon.textDim, fontSize: 11),
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
@@ -580,7 +635,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               matchedBlacklist: _history.first.matchedBlacklist,
             ),
             const SizedBox(height: 12),
-            OfferTile(offer: _history.first, big: false),
+            OfferTile(
+              offer: _history.first,
+              big: false,
+              onLongPress: () => _toggleAcceptedHome(_history.first),
+            ),
           ],
         ],
       ),
@@ -739,67 +798,149 @@ class _Stat extends StatelessWidget {
 
 /// Cartão detalhado de uma oferta no histórico
 class OfferTile extends StatelessWidget {
-  const OfferTile({super.key, required this.offer, this.big = false});
+  const OfferTile({
+    super.key,
+    required this.offer,
+    this.big = false,
+    this.onLongPress,
+  });
 
   final OfferRecord offer;
   final bool big;
+  final VoidCallback? onLongPress;
+
+  static String _formatTime(int epochMs) {
+    if (epochMs <= 0) return '';
+    final dt = DateTime.fromMillisecondsSinceEpoch(epochMs);
+    final h = dt.hour.toString().padLeft(2, '0');
+    final m = dt.minute.toString().padLeft(2, '0');
+    final now = DateTime.now();
+    final isToday = dt.year == now.year && dt.month == now.month && dt.day == now.day;
+    if (isToday) {
+      return '$h:$m';
+    } else {
+      final d = dt.day.toString().padLeft(2, '0');
+      final mo = dt.month.toString().padLeft(2, '0');
+      return '$d/$mo $h:$m';
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final statusColor = Neon.forSemaforo(offer.overallStatus);
     final statusLabel = Neon.labelForSemaforo(offer.overallStatus);
+    final timeStr = _formatTime(offer.time);
 
-    return NeonCard(
-      color: statusColor,
-      glowing: big,
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              'R\$ ${offer.price.toStringAsFixed(2).replaceAll('.', ',')}',
-                              style: TextStyle(fontSize: big ? 28 : 20, fontWeight: FontWeight.w900),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              '(${offer.source})',
-                              style: const TextStyle(color: Neon.textDim, fontSize: 12, fontWeight: FontWeight.bold),
-                            ),
-                          ],
+    return GestureDetector(
+      onLongPress: onLongPress,
+      behavior: HitTestBehavior.opaque,
+      child: NeonCard(
+        color: offer.accepted ? const Color(0xFF22C55E) : statusColor,
+        glowing: big || offer.accepted,
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'R\$ ${offer.price.toStringAsFixed(2).replaceAll('.', ',')}',
+                                style: TextStyle(fontSize: big ? 28 : 20, fontWeight: FontWeight.w900),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                '(${offer.source})',
+                                style: const TextStyle(color: Neon.textDim, fontSize: 12, fontWeight: FontWeight.bold),
+                              ),
+                              if (timeStr.isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.08),
+                                    borderRadius: BorderRadius.circular(5),
+                                    border: Border.all(color: Colors.white12),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(Icons.access_time_filled, size: 11, color: Neon.textDim),
+                                      const SizedBox(width: 3),
+                                      Text(
+                                        timeStr,
+                                        style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
                       ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (offer.accepted) ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF15803D).withValues(alpha: 0.3),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: const Color(0xFF22C55E), width: 1.5),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFF22C55E).withValues(alpha: 0.25),
+                          blurRadius: 6,
+                          spreadRadius: 1,
+                        ),
+                      ],
                     ),
-                  ],
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.check_circle_rounded, size: 13, color: Color(0xFF4ADE80)),
+                        SizedBox(width: 4),
+                        Text(
+                          'CORRIDA ACEITA',
+                          style: TextStyle(
+                            color: Color(0xFF4ADE80),
+                            fontWeight: FontWeight.w900,
+                            fontSize: 11,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: statusColor),
+                  ),
+                  child: Text(
+                    statusLabel,
+                    style: TextStyle(color: statusColor, fontWeight: FontWeight.w900, fontSize: 12),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: statusColor),
-                ),
-                child: Text(
-                  statusLabel,
-                  style: TextStyle(color: statusColor, fontWeight: FontWeight.w900, fontSize: 12),
-                ),
-              ),
-            ],
-          ),
+              ],
+            ),
           const SizedBox(height: 10),
           Wrap(
             spacing: 6,
@@ -869,6 +1010,7 @@ class OfferTile extends StatelessWidget {
           ],
         ],
       ),
+    ),
     );
   }
 

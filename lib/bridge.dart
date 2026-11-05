@@ -228,6 +228,7 @@ class OfferRecord {
     required this.ratingStatus,
     this.badReason,
     this.matchedBlacklist,
+    this.accepted = false,
   });
 
   final int time;
@@ -250,6 +251,55 @@ class OfferRecord {
   final String ratingStatus;
   final String? badReason;
   final String? matchedBlacklist;
+  final bool accepted;
+
+  OfferRecord copyWith({
+    int? time,
+    String? source,
+    double? price,
+    double? pickupKm,
+    int? pickupMin,
+    double? tripKm,
+    int? tripMin,
+    double? totalKm,
+    int? totalMin,
+    double? rating,
+    double? perKm,
+    double? perHour,
+    int? score,
+    String? verdict,
+    String? overallStatus,
+    String? kmStatus,
+    String? hourStatus,
+    String? ratingStatus,
+    String? badReason,
+    String? matchedBlacklist,
+    bool? accepted,
+  }) {
+    return OfferRecord(
+      time: time ?? this.time,
+      source: source ?? this.source,
+      price: price ?? this.price,
+      pickupKm: pickupKm ?? this.pickupKm,
+      pickupMin: pickupMin ?? this.pickupMin,
+      tripKm: tripKm ?? this.tripKm,
+      tripMin: tripMin ?? this.tripMin,
+      totalKm: totalKm ?? this.totalKm,
+      totalMin: totalMin ?? this.totalMin,
+      rating: rating ?? this.rating,
+      perKm: perKm ?? this.perKm,
+      perHour: perHour ?? this.perHour,
+      score: score ?? this.score,
+      verdict: verdict ?? this.verdict,
+      overallStatus: overallStatus ?? this.overallStatus,
+      kmStatus: kmStatus ?? this.kmStatus,
+      hourStatus: hourStatus ?? this.hourStatus,
+      ratingStatus: ratingStatus ?? this.ratingStatus,
+      badReason: badReason ?? this.badReason,
+      matchedBlacklist: matchedBlacklist ?? this.matchedBlacklist,
+      accepted: accepted ?? this.accepted,
+    );
+  }
 
   factory OfferRecord.fromMap(Map<dynamic, dynamic> m) => OfferRecord(
         time: (m['time'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch,
@@ -274,6 +324,7 @@ class OfferRecord {
         ratingStatus: (m['ratingStatus'] as String?) ?? 'REGULAR',
         badReason: m['badReason'] as String?,
         matchedBlacklist: m['matchedBlacklist'] as String?,
+        accepted: (m['accepted'] as bool?) ?? false,
       );
 }
 
@@ -285,6 +336,11 @@ class Native {
 
   static Future<void> openAccessibilitySettings() =>
       _channel.invokeMethod('openAccessibilitySettings');
+
+  static Future<bool> toggleAccepted(int time) async {
+    final res = await _channel.invokeMethod<bool>('toggleAccepted', {'time': time});
+    return res ?? false;
+  }
 
   static Future<AppSettings> getSettings() async {
     final m = await _channel.invokeMethod<Map<dynamic, dynamic>>('getSettings');

@@ -183,6 +183,12 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
 
+                "toggleAccepted" -> {
+                    val time = (call.argument<Number>("time"))?.toLong() ?: 0L
+                    val newStatus = store.toggleAccepted(time)
+                    result.success(newStatus)
+                }
+
                 "getAppVersion" -> {
                     try {
                         val pInfo = packageManager.getPackageInfo(packageName, 0)

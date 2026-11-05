@@ -232,27 +232,47 @@ class Store(context: Context) {
 
     @Synchronized
     fun addHistory(offer: Offer, e: Evaluation) {
-        if (offer.price < 4.0 || e.totalKm <= 0.1 || e.totalMin <= 0) return // Ignora ofertas com preço zero ou inválidas
-        val arr = JSONArray(prefs.getString("history", "[]"))
+        if (offer.price < 4.0 || e.totalKm <= 0.1 || e.totalMin <= 0) return
+        if (e.perHour > 300.0) return // Bloqueia gravações espúrias geradas por leituras parciais
 
-        // Evita gravar duplicatas da mesma oferta no histórico se ela reapareceu nos últimos 30 segundos
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        val now = System.currentTimeMillis()
+
+        // Deduplicação inteligente por plataforma e preço nos últimos 45 segundos:
         if (arr.length() > 0) {
             val last = arr.getJSONObject(0)
             val lastTime = last.optLong("time", 0L)
             val lastSource = last.optString("source", "")
             val lastPrice = last.optDouble("price", 0.0)
             val lastKm = last.optDouble("totalKm", 0.0)
-            if (System.currentTimeMillis() - lastTime < 30_000L &&
+            val lastAccepted = last.optBoolean("accepted", false)
+
+            if (now - lastTime < 45_000L &&
                 lastSource.equals(offer.source, ignoreCase = true) &&
-                kotlin.math.abs(lastPrice - offer.price) < 0.1 &&
-                kotlin.math.abs(lastKm - e.totalKm) < 0.1
+                kotlin.math.abs(lastPrice - offer.price) < 0.05
             ) {
+                // Mesma corrida sendo reanalisada:
+                // Se a nova leitura for mais completa (maior km), atualiza o registro mais recente em vez de duplicar
+                if (e.totalKm > lastKm + 0.1) {
+                    val updatedItem = buildHistoryItem(offer, e, lastTime, accepted = lastAccepted)
+                    arr.put(0, updatedItem)
+                    prefs.edit().putString("history", arr.toString()).apply()
+                }
                 return
             }
         }
 
-        val item = JSONObject()
-            .put("time", System.currentTimeMillis())
+        val item = buildHistoryItem(offer, e, now, accepted = false)
+
+        // Mais recente primeiro, limitado a 200 itens.
+        val out = JSONArray().put(item)
+        for (i in 0 until minOf(arr.length(), MAX_HISTORY - 1)) out.put(arr.get(i))
+        prefs.edit().putString("history", out.toString()).apply()
+    }
+
+    private fun buildHistoryItem(offer: Offer, e: Evaluation, timeMs: Long, accepted: Boolean = false): JSONObject {
+        return JSONObject()
+            .put("time", timeMs)
             .put("source", offer.source)
             .put("price", offer.price)
             .put("pickupKm", offer.pickupKm)
@@ -272,11 +292,57 @@ class Store(context: Context) {
             .put("ratingStatus", e.ratingStatus.name)
             .put("badReason", e.badReason ?: JSONObject.NULL)
             .put("matchedBlacklist", e.matchedBlacklist ?: JSONObject.NULL)
+            .put("accepted", accepted)
+    }
 
-        // Mais recente primeiro, limitado a 200 itens.
-        val out = JSONArray().put(item)
-        for (i in 0 until minOf(arr.length(), MAX_HISTORY - 1)) out.put(arr.get(i))
-        prefs.edit().putString("history", out.toString()).apply()
+    @Synchronized
+    fun toggleAccepted(time: Long): Boolean {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        var newStatus = false
+        var changed = false
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (o.optLong("time", 0L) == time) {
+                newStatus = !o.optBoolean("accepted", false)
+                o.put("accepted", newStatus)
+                changed = true
+                android.util.Log.i("CoPilot", "Toggle corrida aceita: time=$time, novoStatus=$newStatus")
+                break
+            }
+        }
+        if (changed) {
+            prefs.edit().putString("history", arr.toString()).apply()
+        }
+        return newStatus
+    }
+
+    @Synchronized
+    fun markLastOfferAccepted(source: String, price: Double? = null): Boolean {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        val now = System.currentTimeMillis()
+        var changed = false
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val oTime = o.optLong("time", 0L)
+            val oSource = o.optString("source", "")
+            val oPrice = o.optDouble("price", 0.0)
+
+            // Procura a oferta mais recente daquela plataforma nos últimos 75 segundos
+            if (now - oTime < 75_000L && oSource.equals(source, ignoreCase = true)) {
+                if (price == null || price <= 0.0 || kotlin.math.abs(oPrice - price) < 0.15) {
+                    if (!o.optBoolean("accepted", false)) {
+                        o.put("accepted", true)
+                        changed = true
+                        android.util.Log.i("CoPilot", "Corrida aceita automaticamente no histórico: $source R$ $oPrice")
+                    }
+                    break
+                }
+            }
+        }
+        if (changed) {
+            prefs.edit().putString("history", arr.toString()).apply()
+        }
+        return changed
     }
 
     @Synchronized
@@ -305,6 +371,7 @@ class Store(context: Context) {
                 "ratingStatus" to o.optString("ratingStatus", "REGULAR"),
                 "badReason" to if (o.isNull("badReason")) null else o.optString("badReason"),
                 "matchedBlacklist" to if (o.isNull("matchedBlacklist")) null else o.optString("matchedBlacklist"),
+                "accepted" to o.optBoolean("accepted", false),
             )
         }
     }

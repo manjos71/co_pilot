@@ -36,6 +36,9 @@ class OfferAccessibilityService : AccessibilityService() {
     private val dismissedPrices = ConcurrentHashMap<String, Double>()
     private val dismissedUntil = ConcurrentHashMap<String, Long>()
     private val nullScansCount = ConcurrentHashMap<String, Int>()
+    private val lastPrices = ConcurrentHashMap<String, Double>()
+    private val lastOffers = ConcurrentHashMap<String, Offer>()
+    private val lastOfferTimes = ConcurrentHashMap<String, Long>()
 
     private val windowBoundsCache = ConcurrentHashMap<String, Rect>()
     private val windowBoundsCacheTime = ConcurrentHashMap<String, Long>()
@@ -203,18 +206,23 @@ class OfferAccessibilityService : AccessibilityService() {
 
         // 1. DETECÇÃO IMEDIATA DE CLIQUE EM "RECUSAR" OU "ACEITAR" ("Tenho interesse", "X", etc):
         // Destrói a tarja no exato instante do toque (0ms) sem esperar o timer de scan!
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && ::overlay.isInitialized && overlay.isShowing(source)) {
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
             val isDecline = isDeclineClick(event)
             val isAccept = isAcceptClick(event)
             if (isDecline || isAccept) {
                 val actionName = if (isDecline) "Recusar" else "Aceitar"
                 android.util.Log.i("CoPilot", "Toque em '$actionName' detectado em $source. Destruindo tarja imediatamente!")
+                if (isAccept) {
+                    store.markLastOfferAccepted(source, lastPrices[platformKey])
+                }
                 val clickTime = System.currentTimeMillis()
                 lastSignatures[platformKey]?.let {
                     dismissedSignatures[platformKey] = it
                     dismissedUntil[platformKey] = clickTime + 10000L
                 }
-                overlay.hide(source)
+                if (::overlay.isInitialized && overlay.isShowing(source)) {
+                    overlay.hide(source)
+                }
                 lastSignatures.remove(platformKey)
                 nullScansCount[platformKey] = 0
                 return
@@ -330,6 +338,15 @@ class OfferAccessibilityService : AccessibilityService() {
 
         // Se após todos os níveis nenhuma oferta foi identificada:
         if (offer == null) {
+            // Se a tela atual é a tela de corrida ativa / a caminho / embarque, marca a oferta anterior como aceita
+            if (isTripActiveScreen(texts)) {
+                store.markLastOfferAccepted(source)
+                if (::overlay.isInitialized && overlay.isShowing(source)) {
+                    overlay.hide(source)
+                    lastSignatures.remove(platformKey)
+                }
+            }
+
             val count = (nullScansCount[platformKey] ?: 0) + 1
             nullScansCount[platformKey] = count
             // Quando a oferta sumir da tela por 5 scans consecutivos, liberamos lastSignatures
@@ -358,7 +375,25 @@ class OfferAccessibilityService : AccessibilityService() {
         // Se a corrida com esta assinatura já foi exibida, não reabre enquanto ela permanecer na tela!
         if (sig == lastSignatures[platformKey]) return
 
+        // Proteção contra leitura parcial/degradada (ex: card começou a fechar e perdeu o segundo trecho):
+        val prevPrice = lastPrices[platformKey]
+        val prevOffer = lastOffers[platformKey]
+        val prevTime = lastOfferTimes[platformKey] ?: 0L
+        if (prevPrice != null && prevOffer != null && (now - prevTime < 35_000L)) {
+            if (kotlin.math.abs(prevPrice - offer.price) < 0.05) {
+                val prevTotalKm = prevOffer.pickupKm + prevOffer.tripKm
+                val curTotalKm = offer.pickupKm + offer.tripKm
+                if (curTotalKm < prevTotalKm * 0.7) {
+                    android.util.Log.w("CoPilot", "Ignorando leitura parcial/degradada de $source: ${curTotalKm}km vs anterior ${prevTotalKm}km")
+                    return
+                }
+            }
+        }
+
         lastSignatures[platformKey] = sig
+        lastPrices[platformKey] = offer.price
+        lastOffers[platformKey] = offer
+        lastOfferTimes[platformKey] = now
         lastScanAt = now
 
         val evaluation = DecisionEngine.evaluate(offer, settings)
@@ -492,7 +527,30 @@ class OfferAccessibilityService : AccessibilityService() {
                s.startsWith("aceitar") ||
                s == "fazer viagem" ||
                s.startsWith("fazer viagem") ||
-               s.contains("tenho interesse")
+               s.contains("tenho interesse") ||
+               s.contains("pegar corrida") ||
+               s.contains("confirmar")
+    }
+
+    private fun isTripActiveScreen(texts: List<String>): Boolean {
+        for (t in texts) {
+            val s = t.lowercase().trim()
+            if (s.contains("a caminho do passageiro") ||
+                s.contains("a caminho de") ||
+                s.contains("buscar passageir") ||
+                s.contains("ir ao local de embarque") ||
+                s.contains("dirija-se ao") ||
+                s.contains("dirija-se à") ||
+                s.contains("cheguei ao local") ||
+                s.contains("embarque de") ||
+                s.contains("embarcar passageiro") ||
+                s.startsWith("iniciar viagem") ||
+                s.startsWith("iniciar corrida") ||
+                s.contains("para embarque")) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun findPlatformWindowBounds(source: String): Rect {

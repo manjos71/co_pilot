@@ -145,12 +145,26 @@ object OfferParser {
         val totalMin = dt.pickupMin + dt.tripMin
         if (totalKm <= 0.1 || totalMin <= 0) return null
 
-        // 5. Validação de Sanidade de Valor Hora (evita bugs de leitura absurdos como R$ 2000/h com 0 minutos)
-        if (totalMin > 0) {
-            val calcPerHour = price / (totalMin / 60.0)
-            if (calcPerHour > 1500.0) {
-                return null
-            }
+        // 5. Validação de Sanidade e Detecção de Leitura Parcial:
+        val calcPerHour = price / (totalMin / 60.0)
+        val calcPerKm = price / totalKm
+
+        // Valor hora absurdo gerado por leitura parcial de tempo (ex: R$ 36 lendo apenas 2 min de busca)
+        if (calcPerHour > 300.0) {
+            return null
+        }
+
+        // Tarifa por km absurda em corridas médias/longas (ex: R$ 36 lendo apenas 0.5 km de busca -> R$ 72/km)
+        if (price >= 12.0 && calcPerKm > 12.0) {
+            return null
+        }
+        if (price >= 20.0 && calcPerKm > 7.0) {
+            return null
+        }
+
+        // Corrida de R$ 15+ no Brasil nunca tem percurso total menor que 1.2km
+        if (price >= 15.0 && totalKm < 1.2) {
+            return null
         }
 
         return Offer(
