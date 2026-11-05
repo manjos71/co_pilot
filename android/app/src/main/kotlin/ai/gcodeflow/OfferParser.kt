@@ -46,22 +46,16 @@ object OfferParser {
         RegexOption.IGNORE_CASE,
     )
 
-    // Tarifa por km exibida no card do inDrive: "R$ 1,3/km" ou "R$ 2.8 por km"
-    private val inDriveRateRe = Regex(
-        """R\$\s*(\d+(?:[.,]\d+)?)\s*(?:/|por)\s*km""",
-        RegexOption.IGNORE_CASE,
-    )
-
-    // 2. Distância e Tempo Combinados (suporte nativo a Horas e Minutos):
-    // Formato A: Tempo primeiro, depois km (ex: "1h e 44 min | 85 km", "17 min | 4,9 km", "19 min | B | 17,4 km")
+    // 2. Distância e Tempo Combinados (suporte nativo a Horas e Minutos, km e metros):
+    // Formato A: Tempo primeiro, depois distância (ex: "1h e 44 min | 85 km", "17 min | 4,9 km", "16 min | 6,6 km", "3 min | 650 m")
     private val durationThenKmRe = Regex(
-        """\b(?:(\d+)\s*(?:h|horas?)(?:\s*(?:e\s*)?|\s*)(\d+)\s*(?:min|minutos?)\b|(\d+)\s*(?:h|horas?)\b|(\d+)\s*(?:min|minutos?)\b)[^\d\n]{1,30}~?\s*(\d+(?:\s*[.,]\s*\d+)?|[.,]\d+)\s*km\b""",
+        """\b(?:(\d+)\s*(?:h|horas?)(?:\s*(?:e\s*)?|\s*)(\d+)\s*(?:min|minutos?)\b|(\d+)\s*(?:h|horas?)\b|(\d+)\s*(?:min|minutos?)\b)[^\d\n]{1,30}~?\s*(\d+(?:\s*[.,]\s*\d+)?|[.,]\d+)\s*(km|m)\b""",
         RegexOption.IGNORE_CASE,
     )
 
-    // Formato B: Km primeiro, depois tempo (ex: "85 km • 1h 44 min", "2,1 km • 5 min", "17,4 km | B | 19 min")
+    // Formato B: Distância primeiro, depois tempo (ex: "85 km • 1h 44 min", "2,1 km • 5 min", "17,4 km | B | 19 min", "650 m | 3 min")
     private val kmThenDurationRe = Regex(
-        """~?\s*(\d+(?:\s*[.,]\s*\d+)?|[.,]\d+)\s*km\b[^\d\n]{1,30}\b(?:(\d+)\s*(?:h|horas?)(?:\s*(?:e\s*)?|\s*)(\d+)\s*(?:min|minutos?)\b|(\d+)\s*(?:h|horas?)\b|(\d+)\s*(?:min|minutos?)\b)""",
+        """~?\s*(\d+(?:\s*[.,]\s*\d+)?|[.,]\d+)\s*(km|m)\b[^\d\n]{1,30}\b(?:(\d+)\s*(?:h|horas?)(?:\s*(?:e\s*)?|\s*)(\d+)\s*(?:min|minutos?)\b|(\d+)\s*(?:h|horas?)\b|(\d+)\s*(?:min|minutos?)\b)""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -166,6 +160,17 @@ object OfferParser {
             val hasTrip = (dt.tripKm > 0.05 && dt.tripMin > 0)
             if (!hasPickup || !hasTrip) {
                 android.util.Log.w("CoPilot", "Descartando leitura parcial da Uber (requer Embarque + Viagem): pickup=${dt.pickupKm}km/${dt.pickupMin}min, trip=${dt.tripKm}km/${dt.tripMin}min")
+                return null
+            }
+        }
+
+        // Regra Estrita inDrive: OBRIGATORIAMENTE 2 leituras de tempo e 2 leituras de deslocamento (Embarque e Viagem)!
+        // Se faltar embarque ou viagem, ou se a leitura for parcial, descarta e não exibe a tarja para não gerar valor errado!
+        if (source.equals("inDrive", ignoreCase = true)) {
+            val hasPickup = (dt.pickupKm > 0.01 && dt.pickupMin > 0)
+            val hasTrip = (dt.tripKm > 0.05 && dt.tripMin > 0)
+            if (!hasPickup || !hasTrip) {
+                android.util.Log.w("CoPilot", "Descartando leitura parcial do inDrive (requer 2 leituras de tempo e 2 de deslocamento): pickup=${dt.pickupKm}km/${dt.pickupMin}min, trip=${dt.tripKm}km/${dt.tripMin}min")
                 return null
             }
         }
@@ -449,21 +454,25 @@ object OfferParser {
             return DistanceTimeResult(0.0, 0, distinctParenthesesLegs[0].first, distinctParenthesesLegs[0].second)
         }
 
-        // Passo 1: Busca trechos combinados com tempo seguido de "km" (inDrive pins, Uber, 99)
-        // ex: "1h e 44 min | 85 km", "17 min | 4,9 km", "19 min | B | 17,4 km", "31 min | 17,4 km"
+        // Passo 1: Busca trechos combinados com tempo seguido de "km" ou "m" (inDrive pins, Uber, 99)
+        // ex: "1h e 44 min | 85 km", "17 min | 4,9 km", "19 min | B | 17,4 km", "31 min | 17,4 km", "3 min | 650 m"
         for (m in durationThenKmRe.findAll(sanitizedText)) {
             val minVal = extractMinutes(m.groupValues[1], m.groupValues[2], m.groupValues[3], m.groupValues[4]) ?: continue
-            val kmVal = toDouble(m.groupValues[5]) ?: continue
+            val numVal = toDouble(m.groupValues[5]) ?: continue
+            val unit = m.groupValues[6].lowercase()
+            val kmVal = if (unit == "m") numVal / 1000.0 else numVal
             legs.add(Pair(kmVal, minVal))
         }
 
         // Passo 2: Se não encontrou formato tempo-km suficiente, busca formato km-tempo
-        // ex: "85 km • 1h 44 min", "2,1 km • 5 min", "17,4 km | B | 19 min"
+        // ex: "85 km • 1h 44 min", "2,1 km • 5 min", "17,4 km | B | 19 min", "650 m | 3 min"
         if (legs.size < 2) {
             val kmFirstLegs = ArrayList<Pair<Double, Int>>()
             for (m in kmThenDurationRe.findAll(sanitizedText)) {
-                val kmVal = toDouble(m.groupValues[1]) ?: continue
-                val minVal = extractMinutes(m.groupValues[2], m.groupValues[3], m.groupValues[4], m.groupValues[5]) ?: continue
+                val numVal = toDouble(m.groupValues[1]) ?: continue
+                val unit = m.groupValues[2].lowercase()
+                val kmVal = if (unit == "m") numVal / 1000.0 else numVal
+                val minVal = extractMinutes(m.groupValues[3], m.groupValues[4], m.groupValues[5], m.groupValues[6]) ?: continue
                 kmFirstLegs.add(Pair(kmVal, minVal))
             }
             if (kmFirstLegs.size > legs.size) {
@@ -513,72 +522,43 @@ object OfferParser {
             validMins.add(mins)
         }
 
-        // Quando há pelo menos 2 distâncias e 2 minutagens na tela:
-        if (validKms.size >= 2 && validMins.size >= 2) {
-            val distinctKms = ArrayList<Double>()
-            for (k in validKms) {
-                if (distinctKms.none { abs(it - k) < 0.05 }) {
-                    distinctKms.add(k)
-                }
+        // Deduplica distâncias e minutos redundantes da árvore de acessibilidade
+        val distinctKms = ArrayList<Double>()
+        for (k in validKms) {
+            if (distinctKms.none { abs(it - k) < 0.05 }) {
+                distinctKms.add(k)
             }
-            val distinctMins = ArrayList<Int>()
-            for (m in validMins) {
-                if (!distinctMins.contains(m)) {
-                    distinctMins.add(m)
-                }
+        }
+        val distinctMins = ArrayList<Int>()
+        for (m in validMins) {
+            if (!distinctMins.contains(m)) {
+                distinctMins.add(m)
             }
+        }
 
+        // Quando há pelo menos 2 distâncias e 2 minutagens na tela:
+        if (distinctKms.size >= 2 && distinctMins.size >= 2) {
             val pKm = distinctKms[0]
-            val tKm = if (distinctKms.size >= 2) distinctKms[1] else validKms[1]
-            val pMin = validMins[0]
-            val tMin = if (distinctMins.size >= 2 && validMins.size > 1 && validMins[1] == validMins[0]) {
-                distinctMins[1]
-            } else if (validMins.size >= 2) {
-                validMins[1]
-            } else {
-                validMins[0]
-            }
+            val tKm = distinctKms[1]
+            val pMin = distinctMins[0]
+            val tMin = distinctMins[1]
             return DistanceTimeResult(pKm, pMin, tKm, tMin)
         }
 
-        // Caso de 1 trecho único identificado em apps fora inDrive e Uber:
-        // No Uber, é terminantemente proibido aceitar 1 trecho único, pois uma oferta válida sempre tem Embarque e Viagem.
-        if (legs.size == 1 && !source.equals("inDrive", ignoreCase = true) && !source.equals("Uber", ignoreCase = true)) {
+        // Regra Estrita para inDrive e Uber:
+        // Exigem OBRIGATORIAMENTE 2 leituras de tempo e 2 de deslocamento (Embarque e Viagem).
+        // Se não obteve 2 trechos válidos até aqui, a leitura é parcial e NUNCA deve ser estimada nem aceita com 1 trecho só.
+        if (source.equals("inDrive", ignoreCase = true) || source.equals("Uber", ignoreCase = true)) {
+            return null
+        }
+
+        // Apenas para 99 (ou outras fontes onde a plataforma só exibe o trecho total na lista de ofertas):
+        if (legs.size == 1) {
             return DistanceTimeResult(0.0, 0, legs[0].first, legs[0].second)
         }
 
-        if (validKms.size == 1 && validMins.size == 1 && !source.equals("inDrive", ignoreCase = true) && !source.equals("Uber", ignoreCase = true)) {
+        if (validKms.size == 1 && validMins.size == 1) {
             return DistanceTimeResult(0.0, 0, validKms[0], validMins[0])
-        }
-
-        // Passo 4: Fallback exclusivo do inDrive quando os pinos do mapa NÃO são emitidos na árvore de acessibilidade
-        if (source.equals("inDrive", ignoreCase = true)) {
-            val rateMatch = inDriveRateRe.find(sanitizedText)
-            if (rateMatch != null && price >= 4.0) {
-                val rate = toDouble(rateMatch.groupValues[1]) ?: 0.0
-                if (rate > 0.0) {
-                    val rawTotalKm = price / rate
-                    val totalKm = ((rawTotalKm * 2.0).roundToInt() / 2.0).coerceAtLeast(0.5)
-                    val pickupKm = if (validKms.isNotEmpty()) validKms[0] else 0.0
-                    val tripKm = (totalKm - pickupKm).coerceAtLeast(0.1)
-
-                    // Se tempos reais foram lidos da tela, usa a soma real em vez de estimar:
-                    val totalMin: Int
-                    val pickupMin: Int
-                    val tripMin: Int
-                    if (validMins.isNotEmpty()) {
-                        totalMin = validMins.sum()
-                        pickupMin = if (validMins.size >= 2) validMins[0] else (totalMin / 2)
-                        tripMin = (totalMin - pickupMin).coerceAtLeast(1)
-                    } else {
-                        totalMin = (totalKm * 4.0).roundToInt().coerceAtLeast(1)
-                        pickupMin = if (pickupKm > 0) (pickupKm * 4.0).roundToInt().coerceAtLeast(1) else (totalMin / 2)
-                        tripMin = (totalMin - pickupMin).coerceAtLeast(1)
-                    }
-
-                    return DistanceTimeResult(pickupKm, pickupMin, tripKm, tripMin)
-                }
-            }
         }
 
         if (validKms.isNotEmpty() && validMins.isNotEmpty()) {
