@@ -56,7 +56,11 @@ class OfferAccessibilityService : AccessibilityService() {
     private val textRecognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
     @Volatile
     private var isScanning99Ocr = false
+    @Volatile
+    private var hasPending99Scan = false
     private var last99OcrScanAt = 0L
+    private var last99CapturedSignature = ""
+    private var last99CaptureTime = 0L
     @Volatile
     private var isScanningInDriveOcr = false
     private var lastInDriveOcrScanAt = 0L
@@ -242,7 +246,8 @@ class OfferAccessibilityService : AccessibilityService() {
                     currentInDriveRideKey = null
                 }
                 val clickTime = System.currentTimeMillis()
-                dismissedUntil[platformKey] = clickTime + 15000L
+                val dismissDuration = if (source.equals("99", ignoreCase = true)) 2500L else 15000L
+                dismissedUntil[platformKey] = clickTime + dismissDuration
                 lastPrices[platformKey]?.let { dismissedPrices[platformKey] = it }
                 lastSignatures[platformKey]?.let { dismissedSignatures[platformKey] = it }
                 if (::overlay.isInitialized && overlay.isShowing(source)) {
@@ -267,6 +272,24 @@ class OfferAccessibilityService : AccessibilityService() {
                     }
                 }
             }
+        }
+
+        // 2. ARQUITETURA PRINT-FIRST DEDICADA À 99 MOTORISTA:
+        // Como o app da 99 é construído em Flutter e não expõe nós de texto na árvore de acessibilidade nativa,
+        // o print da tela é a FONTE PRIMÁRIA E ABSOLUTA de todas as informações.
+        // Captura a tela, grava o print visual e extrai os dados via OCR para alimentar o overlay.
+        if (source.equals("99", ignoreCase = true) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val nowOcr = System.currentTimeMillis()
+            val ocrDismissedUntil = dismissedUntil["99"] ?: 0L
+            if (nowOcr >= ocrDismissedUntil) {
+                if (!isScanning99Ocr && (nowOcr - last99OcrScanAt > 350L)) {
+                    last99OcrScanAt = nowOcr
+                    scan99ViaOcr(findPlatformWindowBounds("99"))
+                } else if (isScanning99Ocr) {
+                    hasPending99Scan = true
+                }
+            }
+            return
         }
 
         val isShowing = ::overlay.isInitialized && overlay.isShowing(source)
@@ -427,18 +450,6 @@ class OfferAccessibilityService : AccessibilityService() {
 
         // Se após todos os níveis nenhuma oferta foi identificada:
         if (offer == null) {
-            // Suporte essencial à 99 Motorista (construída em Flutter):
-            // Como o motor do Flutter não expõe nós de texto padrão para acessibilidade sem TalkBack,
-            // aciona OCR imediato e contido via takeScreenshot quando eventos da 99 ocorrem:
-            if (source.equals("99", ignoreCase = true) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val nowOcr = System.currentTimeMillis()
-                val ocrDismissedUntil = dismissedUntil["99"] ?: 0L
-                if (nowOcr >= ocrDismissedUntil && !isScanning99Ocr && (nowOcr - last99OcrScanAt > 1000L)) {
-                    last99OcrScanAt = nowOcr
-                    scan99ViaOcr(detectedBounds ?: findPlatformWindowBounds("99"))
-                }
-            }
-
             // Suporte visual ao inDrive:
             // Como os retângulos de embarque e viagem do Google Maps são desenhados diretamente no Canvas
             // e não expostos na árvore de acessibilidade, aciona OCR imediato da tela quando os 3s de zoom já passaram
@@ -710,10 +721,11 @@ class OfferAccessibilityService : AccessibilityService() {
             ) {
                 // Motorista tocou na tarja para fechar: bloqueia reabertura desta oferta por 15s!
                 val dismissTime = System.currentTimeMillis()
+                val dismissDuration = if (source.equals("99", ignoreCase = true)) 2500L else 15000L
                 dismissedSignatures[platformKey] = sig
                 dismissedPrices[platformKey] = offer.price
-                dismissedUntil[platformKey] = dismissTime + 15000L
-                android.util.Log.i("CoPilot", "Tarja de $source destruída ao toque do motorista. Bloqueando reabertura por 15s.")
+                dismissedUntil[platformKey] = dismissTime + dismissDuration
+                android.util.Log.i("CoPilot", "Tarja de $source destruída ao toque do motorista. Bloqueando reabertura por ${dismissDuration}ms.")
             }
         }
 
@@ -722,8 +734,8 @@ class OfferAccessibilityService : AccessibilityService() {
             store.addHistory(offer, evaluation)
         }
 
-        // Salva captura de tela com delay de apenas 200ms para layout estar renderizado!
-        if (settings.saveScreenshots && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        // Salva captura de tela com delay de apenas 200ms para layout estar renderizado (exceto 99 cujo print já foi salvo diretamente pelo pipeline Print-First)!
+        if (!source.equals("99", ignoreCase = true) && settings.saveScreenshots && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val cropRect = if (windowBounds != null && !windowBounds.isEmpty) Rect(windowBounds) else null
             mainHandler.postDelayed({
                 captureScreenshot(source, offer, cropRect)
@@ -732,14 +744,23 @@ class OfferAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Fast-path OCR para o app da 99 Motorista:
-     * Utiliza takeScreenshot (API 30+) + Google ML Kit Text Recognition sob demanda
-     * para contornar o bloqueio de nós de acessibilidade do Flutter.
+     * Pipeline Print-First à prova de falhas para o app da 99 Motorista:
+     * O print da tela é a FONTE PRIMÁRIA de todas as informações:
+     * 1. Captura a janela inteira da 99 (sem recortes arriscados que cortem partes do card).
+     * 2. Lê todo o conteúdo textual via Google ML Kit Text Recognition.
+     * 3. Filtra a pílula de saldo no topo da tela para evitar contaminação do valor.
+     * 4. Identifica se a tela contém uma oferta válida da 99.
+     * 5. Garante a geração e salvamento do print visual em disco (Pictures/CoPilot/99/).
+     * 6. Alimenta imediatamente o overlay CoPilot a partir dos dados do print.
      */
     private fun scan99ViaOcr(bounds: Rect?) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        if (isScanning99Ocr) return
+        if (isScanning99Ocr) {
+            hasPending99Scan = true
+            return
+        }
         isScanning99Ocr = true
+        hasPending99Scan = false
 
         try {
             takeScreenshot(
@@ -753,12 +774,13 @@ class OfferAccessibilityService : AccessibilityService() {
                         if (bitmap != null) {
                             ioExecutor.execute {
                                 try {
-                                    val croppedBitmap: Bitmap = if (bounds != null && !bounds.isEmpty) {
+                                    // Se estiver em split-screen, usa a janela completa da 99 (sem recortes parciais de subviews)
+                                    val croppedBitmap: Bitmap = if (bounds != null && !bounds.isEmpty && (bounds.width() < bitmap.width || bounds.height() < bitmap.height)) {
                                         val left = bounds.left.coerceIn(0, bitmap.width)
                                         val top = bounds.top.coerceIn(0, bitmap.height)
                                         val width = bounds.width().coerceAtMost(bitmap.width - left)
                                         val height = bounds.height().coerceAtMost(bitmap.height - top)
-                                        if (width > 50 && height > 50) {
+                                        if (width > 100 && height > 100) {
                                             Bitmap.createBitmap(bitmap, left, top, width, height)
                                         } else bitmap
                                     } else bitmap
@@ -772,17 +794,35 @@ class OfferAccessibilityService : AccessibilityService() {
                                     textRecognizer.process(image)
                                         .addOnSuccessListener { visionText ->
                                             val ocrTexts = ArrayList<String>()
+                                            val bitmapHeight = softwareBitmap.height
                                             for (block in visionText.textBlocks) {
                                                 for (line in block.lines) {
                                                     val t = line.text.trim()
-                                                    if (t.isNotEmpty()) ocrTexts.add(t)
+                                                    if (t.isEmpty()) continue
+
+                                                    // Filtra pílula de saldo no topo da tela (ex: "R$ 25,96" na barra superior)
+                                                    // para não contaminar o valor da oferta de corrida:
+                                                    val lineBox = line.boundingBox
+                                                    val isTopBar = lineBox != null && lineBox.top < (bitmapHeight * 0.12)
+                                                    val isPriceOnly = t.startsWith("R$") || t.startsWith("R\$") || Regex("""^\d+([.,]\d{2})?$""").matches(t)
+                                                    if (isTopBar && isPriceOnly && !t.lowercase().contains("pop") && !t.lowercase().contains("plus") && !t.lowercase().contains("km")) {
+                                                        continue
+                                                    }
+
+                                                    ocrTexts.add(t)
                                                 }
                                             }
+
                                             if (ocrTexts.isNotEmpty()) {
                                                 val parsedOffer = OfferParser.parse(ocrTexts, "99")
                                                 if (parsedOffer != null) {
+                                                    val now = System.currentTimeMillis()
+                                                    val sig = parsedOffer.signature()
+
+                                                    // GARANTIA DE GERAÇÃO DO PRINT:
+                                                    // Todo print de corrida da 99 é gerado e salvo como fonte primária da verdade!
                                                     val settings = store.settings()
-                                                    if (settings.saveScreenshots) {
+                                                    if (settings.saveScreenshots && (sig != last99CapturedSignature || now - last99CaptureTime > 12000L)) {
                                                         try {
                                                             val savedUri = ScreenshotHelper.saveBitmap(
                                                                 this@OfferAccessibilityService,
@@ -790,27 +830,57 @@ class OfferAccessibilityService : AccessibilityService() {
                                                                 "99",
                                                                 parsedOffer
                                                             )
-                                                            lastCapturedSignature = parsedOffer.signature()
-                                                            lastScreenshotTime = System.currentTimeMillis()
-                                                            android.util.Log.i("CoPilot", "Screenshot da oferta 99 (OCR) salvo com sucesso: $savedUri")
+                                                            last99CapturedSignature = sig
+                                                            last99CaptureTime = now
+                                                            lastCapturedSignature = sig
+                                                            lastScreenshotTime = now
+                                                            android.util.Log.i("CoPilot", "📸 PRINT DA OFERTA 99 GARANTIDO E SALVO: $sig -> $savedUri")
                                                         } catch (e: Exception) {
-                                                            android.util.Log.w("CoPilot", "Erro ao salvar screenshot 99 OCR: ${e.message}")
+                                                            android.util.Log.w("CoPilot", "Erro ao salvar print 99: ${e.message}")
                                                         }
                                                     }
+
+                                                    // ALIMENTAÇÃO DIRETA DO OVERLAY A PARTIR DAS INFORMAÇÕES DO PRINT
                                                     mainHandler.post {
                                                         handleDetectedOffer("99", parsedOffer, bounds)
+                                                    }
+                                                } else {
+                                                    // Se não é oferta, verifica se é corrida ativa (a caminho / embarque)
+                                                    if (isTripActiveScreen(ocrTexts)) {
+                                                        val lastPrice = lastPrices["99"]
+                                                        if (lastPrice != null && lastPrice > 0.0) {
+                                                            store.markLastOfferAccepted("99", lastPrice)
+                                                        }
+                                                        if (::overlay.isInitialized && overlay.isShowing("99")) {
+                                                            overlay.hide("99")
+                                                            lastSignatures.remove("99")
+                                                        }
+                                                    } else {
+                                                        val count = (nullScansCount["99"] ?: 0) + 1
+                                                        nullScansCount["99"] = count
+                                                        if (count >= 3 && ::overlay.isInitialized && overlay.isShowing("99")) {
+                                                            mainHandler.post {
+                                                                if (overlay.isShowing("99")) {
+                                                                    overlay.hide("99")
+                                                                    lastSignatures.remove("99")
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
                                             softwareBitmap.recycle()
                                             isScanning99Ocr = false
+                                            checkPending99Scan()
                                         }
                                         .addOnFailureListener {
                                             softwareBitmap.recycle()
                                             isScanning99Ocr = false
+                                            checkPending99Scan()
                                         }
                                 } catch (e: Exception) {
                                     isScanning99Ocr = false
+                                    checkPending99Scan()
                                 } finally {
                                     hwBuffer.close()
                                 }
@@ -818,16 +888,30 @@ class OfferAccessibilityService : AccessibilityService() {
                         } else {
                             hwBuffer.close()
                             isScanning99Ocr = false
+                            checkPending99Scan()
                         }
                     }
 
                     override fun onFailure(errorCode: Int) {
                         isScanning99Ocr = false
+                        checkPending99Scan()
                     }
                 }
             )
         } catch (e: Exception) {
             isScanning99Ocr = false
+            checkPending99Scan()
+        }
+    }
+
+    private fun checkPending99Scan() {
+        if (hasPending99Scan) {
+            hasPending99Scan = false
+            mainHandler.postDelayed({
+                if (!isScanning99Ocr) {
+                    scan99ViaOcr(findPlatformWindowBounds("99"))
+                }
+            }, 300L)
         }
     }
 

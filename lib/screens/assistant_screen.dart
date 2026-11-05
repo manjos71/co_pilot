@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../bridge.dart';
+import '../services/gemini_service.dart';
 import '../theme.dart';
 
 class AssistantScreen extends StatefulWidget {
@@ -36,6 +37,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
 
   List<OfferRecord> _history = const [];
   List<String> _savedPrompts = const [];
+  AppSettings _settings = const AppSettings();
   final List<_ChatMessage> _messages = [];
   bool _loading = false;
 
@@ -121,6 +123,157 @@ class _AssistantScreenState extends State<AssistantScreen> {
             child: const Text('LIMPAR', style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         ],
+      ),
+    );
+  }
+
+  void _showGeminiConfigDialog() {
+    final keyController = TextEditingController(text: _settings.geminiApiKey ?? '');
+    String selectedModel = _settings.geminiModel;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlgState) => AlertDialog(
+          backgroundColor: Neon.surfaceHi,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: Color(0xFFA855F7)),
+          ),
+          title: const Row(
+            children: [
+              Icon(Icons.auto_awesome, color: Color(0xFFA855F7), size: 24),
+              SizedBox(width: 10),
+              Text(
+                'Motor IA (Google Gemini)',
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Insira sua Chave de API do Google Gemini (gratuita no Google AI Studio) para transformar este assistente em um cérebro generativo com visão multimodal:',
+                  style: TextStyle(color: Neon.textDim, fontSize: 13),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: keyController,
+                  obscureText: true,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  decoration: InputDecoration(
+                    labelText: 'Chave Gemini API (AIzaSy...)',
+                    labelStyle: const TextStyle(color: Color(0xFFA855F7), fontSize: 12),
+                    hintText: 'Cole sua API Key aqui',
+                    hintStyle: const TextStyle(color: Colors.white24, fontSize: 12),
+                    filled: true,
+                    fillColor: Colors.black26,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: Colors.white12),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: Color(0xFFA855F7)),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Modelo Generativo:',
+                  style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 6),
+                DropdownButtonFormField<String>(
+                  initialValue: selectedModel,
+                  dropdownColor: Neon.surfaceHi,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  decoration: InputDecoration(
+                    filled: true,
+                    fillColor: Colors.black26,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: Colors.white12),
+                    ),
+                  ),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'gemini-1.5-flash',
+                      child: Text('Gemini 1.5 Flash (Recomendado / Mais Rápido)'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'gemini-2.0-flash',
+                      child: Text('Gemini 2.0 Flash (Nova Geração)'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'gemini-1.5-pro',
+                      child: Text('Gemini 1.5 Pro (Raciocínio Profundo)'),
+                    ),
+                  ],
+                  onChanged: (val) {
+                    if (val != null) {
+                      setDlgState(() => selectedModel = val);
+                    }
+                  },
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Colors.black12,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.white10),
+                  ),
+                  child: const Text(
+                    '💡 Dica: Obtenha sua chave gratuitamente em aistudio.google.com. Sem a chave, o assistente continuará funcionando com o cálculo local offline.',
+                    style: TextStyle(color: Neon.textDim, fontSize: 11),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('CANCELAR', style: TextStyle(color: Neon.textDim)),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final key = keyController.text.trim();
+                final updated = _settings.copyWith(
+                  geminiApiKey: key,
+                  geminiModel: selectedModel,
+                );
+                await Native.saveSettings(updated);
+                GeminiAssistantService.instance.init(
+                  apiKey: key,
+                  modelName: selectedModel,
+                );
+                if (mounted) {
+                  setState(() => _settings = updated);
+                  Navigator.pop(ctx);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(key.isNotEmpty
+                          ? 'Motor Google Gemini ativado com sucesso!'
+                          : 'Chave removida. Usando motor local.'),
+                      backgroundColor: key.isNotEmpty ? const Color(0xFFA855F7) : Neon.surfaceHi,
+                    ),
+                  );
+                }
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFA855F7),
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('SALVAR', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -224,10 +377,18 @@ class _AssistantScreenState extends State<AssistantScreen> {
     try {
       final h = await Native.getHistory();
       final prompts = await Native.getSavedPrompts();
+      final s = await Native.getSettings();
+      if (s.geminiApiKey != null && s.geminiApiKey!.isNotEmpty) {
+        GeminiAssistantService.instance.init(
+          apiKey: s.geminiApiKey!,
+          modelName: s.geminiModel,
+        );
+      }
       if (mounted) {
         setState(() {
           _history = h.where((o) => o.price >= 4.0).toList();
           _savedPrompts = prompts;
+          _settings = s;
         });
       }
     } catch (_) {}
@@ -271,7 +432,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     );
   }
 
-  void _handleSend([String? presetText]) {
+  Future<void> _handleSend([String? presetText]) async {
     final query = presetText ?? _inputController.text.trim();
     final hasAttachment = _attachedFilePath != null;
     if (query.isEmpty && !hasAttachment) return;
@@ -306,20 +467,42 @@ class _AssistantScreenState extends State<AssistantScreen> {
 
     _scrollToBottom();
 
-    // Processa a inteligência de negócios com base no histórico real ou no print anexado:
-    Future.delayed(const Duration(milliseconds: 300), () {
-      final answer = _generateIntelligentAnswer(
-        promptText,
-        attachmentAnalysis: currentAttachAnalysis,
-      );
-      if (mounted) {
-        setState(() {
-          _messages.add(_ChatMessage(isUser: false, text: answer, time: DateTime.now()));
-          _loading = false;
-        });
-        _scrollToBottom();
+    // Processa a inteligência: se Gemini configurado usa o modelo generativo com visão multimodal; senão fallback local:
+    if (GeminiAssistantService.instance.isConfigured) {
+      try {
+        final answer = await GeminiAssistantService.instance.ask(
+          prompt: promptText,
+          history: _history,
+          settings: _settings,
+          imagePath: currentAttachPath,
+          attachmentAnalysis: currentAttachAnalysis,
+        );
+        if (mounted) {
+          setState(() {
+            _messages.add(_ChatMessage(isUser: false, text: answer, time: DateTime.now()));
+            _loading = false;
+          });
+          _scrollToBottom();
+        }
+        return;
+      } catch (e) {
+        // Se falhar chamada de rede à API, faz fallback gracioso para o motor local
+        debugPrint('Falha Gemini API, usando fallback local: $e');
       }
-    });
+    }
+
+    // Fallback Local (raciocínio determinístico offline com dados reais):
+    final answer = _generateIntelligentAnswer(
+      promptText,
+      attachmentAnalysis: currentAttachAnalysis,
+    );
+    if (mounted) {
+      setState(() {
+        _messages.add(_ChatMessage(isUser: false, text: answer, time: DateTime.now()));
+        _loading = false;
+      });
+      _scrollToBottom();
+    }
   }
 
   void _scrollToBottom() {
@@ -649,6 +832,15 @@ class _AssistantScreenState extends State<AssistantScreen> {
                     ),
                   ],
                 ),
+              ),
+              IconButton(
+                icon: Icon(
+                  Icons.vpn_key_rounded,
+                  color: GeminiAssistantService.instance.isConfigured ? const Color(0xFFA855F7) : Neon.textDim,
+                  size: 20,
+                ),
+                tooltip: GeminiAssistantService.instance.isConfigured ? 'Motor Gemini Ativo' : 'Configurar Chave Gemini API',
+                onPressed: _showGeminiConfigDialog,
               ),
               IconButton(
                 icon: const Icon(Icons.delete_sweep_outlined, color: Neon.textDim, size: 22),

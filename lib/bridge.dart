@@ -80,6 +80,8 @@ class AppSettings {
     this.inDriveEnabled = true,
     this.blacklistedAddresses = const [],
     this.zoneMapsJson,
+    this.geminiApiKey,
+    this.geminiModel = 'gemini-1.5-flash',
   });
 
   final bool overlayEnabled;
@@ -98,6 +100,8 @@ class AppSettings {
   final bool inDriveEnabled;
   final List<String> blacklistedAddresses;
   final String? zoneMapsJson;
+  final String? geminiApiKey;
+  final String geminiModel;
 
   // Compatibilidade com código legado
   double get minPerKm => global.kmBom;
@@ -141,6 +145,8 @@ class AppSettings {
     bool? inDriveEnabled,
     List<String>? blacklistedAddresses,
     String? zoneMapsJson,
+    String? geminiApiKey,
+    String? geminiModel,
   }) {
     return AppSettings(
       overlayEnabled: overlayEnabled ?? this.overlayEnabled,
@@ -159,6 +165,8 @@ class AppSettings {
       inDriveEnabled: inDriveEnabled ?? this.inDriveEnabled,
       blacklistedAddresses: blacklistedAddresses ?? this.blacklistedAddresses,
       zoneMapsJson: zoneMapsJson ?? this.zoneMapsJson,
+      geminiApiKey: geminiApiKey ?? this.geminiApiKey,
+      geminiModel: geminiModel ?? this.geminiModel,
     );
   }
 
@@ -179,6 +187,8 @@ class AppSettings {
         'inDriveEnabled': inDriveEnabled,
         'blacklistedAddresses': blacklistedAddresses,
         'zoneMapsJson': zoneMapsJson,
+        'geminiApiKey': geminiApiKey,
+        'geminiModel': geminiModel,
       };
 
   factory AppSettings.fromMap(Map<dynamic, dynamic> m) {
@@ -202,6 +212,8 @@ class AppSettings {
               .toList() ??
           const [],
       zoneMapsJson: m['zoneMapsJson'] as String?,
+      geminiApiKey: m['geminiApiKey'] as String?,
+      geminiModel: (m['geminiModel'] as String?) ?? 'gemini-1.5-flash',
     );
   }
 }
