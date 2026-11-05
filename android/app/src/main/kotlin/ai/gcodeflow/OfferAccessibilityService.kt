@@ -360,7 +360,10 @@ class OfferAccessibilityService : AccessibilityService() {
 
             // Se a tela atual é a tela de corrida ativa / a caminho / embarque, marca a oferta anterior como aceita
             if (isTripActiveScreen(texts)) {
-                store.markLastOfferAccepted(source)
+                val lastPrice = lastPrices[platformKey]
+                if (lastPrice != null && lastPrice > 0.0) {
+                    store.markLastOfferAccepted(source, lastPrice)
+                }
                 if (::overlay.isInitialized && overlay.isShowing(source)) {
                     overlay.hide(source)
                     lastSignatures.remove(platformKey)

@@ -16,6 +16,8 @@ class MainActivity : FlutterActivity() {
     private var pendingResult: MethodChannel.Result? = null
     private var pendingFolderResult: MethodChannel.Result? = null
     private var pendingBackupPickResult: MethodChannel.Result? = null
+    private var pendingSpeechResult: MethodChannel.Result? = null
+    private var pendingAttachmentResult: MethodChannel.Result? = null
     private lateinit var store: Store
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -96,6 +98,28 @@ class MainActivity : FlutterActivity() {
             } finally {
                 pendingBackupPickResult = null
             }
+        } else if (requestCode == REQUEST_CODE_SPEECH_INPUT) {
+            val callback = pendingSpeechResult
+            pendingSpeechResult = null
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                val results = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+                val text = results?.firstOrNull() ?: ""
+                if (text.isNotEmpty()) {
+                    callback?.success(mapOf("success" to true, "text" to text))
+                } else {
+                    callback?.success(mapOf("success" to false, "message" to "Nenhuma fala detectada."))
+                }
+            } else {
+                callback?.success(mapOf("success" to false, "message" to "Gravação cancelada."))
+            }
+        } else if (requestCode == REQUEST_CODE_PICK_ATTACHMENT) {
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                pendingAttachmentResult?.success(mapOf("success" to false, "message" to "Nenhum anexo selecionado."))
+                pendingAttachmentResult = null
+                return
+            }
+            processAttachmentUri(uri)
         }
     }
 
@@ -301,6 +325,35 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                "startSpeechInput" -> {
+                    pendingSpeechResult = result
+                    try {
+                        val intent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+                            putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Fale sua pergunta para o Assistente CoPilot...")
+                        }
+                        startActivityForResult(intent, REQUEST_CODE_SPEECH_INPUT)
+                    } catch (e: Exception) {
+                        pendingSpeechResult = null
+                        result.success(mapOf("success" to false, "message" to "Reconhecimento de voz não disponível no aparelho: ${e.message}"))
+                    }
+                }
+
+                "pickAttachment" -> {
+                    pendingAttachmentResult = result
+                    try {
+                        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                            type = "image/*"
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                        }
+                        startActivityForResult(intent, REQUEST_CODE_PICK_ATTACHMENT)
+                    } catch (e: Exception) {
+                        pendingAttachmentResult = null
+                        result.success(mapOf("success" to false, "message" to "Não foi possível abrir a galeria: ${e.message}"))
+                    }
+                }
+
                 else -> result.notImplemented()
             }
         }
@@ -426,6 +479,115 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun processAttachmentUri(uri: Uri) {
+        val resultCallback = pendingAttachmentResult
+        pendingAttachmentResult = null
+
+        try {
+            // 1. Salva cópia no cacheDir para que o Flutter possa exibir o thumbnail no chat
+            val cacheFile = java.io.File(cacheDir, "copilot_attach_${System.currentTimeMillis()}.jpg")
+            contentResolver.openInputStream(uri)?.use { input ->
+                cacheFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+
+            // 2. Extrai texto e parâmetros da oferta via Google ML Kit
+            val image = InputImage.fromFilePath(this, uri)
+            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            recognizer.process(image)
+                .addOnSuccessListener { visionText ->
+                    val texts = ArrayList<String>()
+                    for (block in visionText.textBlocks) {
+                        for (line in block.lines) {
+                            val txt = line.text.trim()
+                            if (txt.isNotEmpty()) texts.add(txt)
+                        }
+                    }
+
+                    val joined = texts.joinToString(" ")
+                    val source = when {
+                        joined.contains("uber", ignoreCase = true) ||
+                        joined.contains("est. de r$", ignoreCase = true) ||
+                        joined.contains("est de r$", ignoreCase = true) ||
+                        joined.contains("fazer viagem", ignoreCase = true) -> "Uber"
+
+                        joined.contains("indrive", ignoreCase = true) ||
+                        joined.contains("sinet", ignoreCase = true) ||
+                        joined.contains("aceitar por", ignoreCase = true) ||
+                        joined.contains("passageiro oferece", ignoreCase = true) ||
+                        joined.contains("pedido de viagem", ignoreCase = true) ||
+                        joined.contains("preço justo", ignoreCase = true) ||
+                        joined.contains("preco justo", ignoreCase = true) ||
+                        joined.contains("ofereça sua tarifa", ignoreCase = true) ||
+                        joined.contains("ofereca sua tarifa", ignoreCase = true) -> "inDrive"
+
+                        joined.contains("99pop", ignoreCase = true) ||
+                        joined.contains("99moto", ignoreCase = true) ||
+                        joined.contains("99plus", ignoreCase = true) ||
+                        joined.contains("99taxi", ignoreCase = true) ||
+                        joined.contains("99negocia", ignoreCase = true) ||
+                        joined.contains("99entrega", ignoreCase = true) ||
+                        joined.contains("99 poupa", ignoreCase = true) ||
+                        joined.contains("99", ignoreCase = true) ||
+                        joined.contains("didi", ignoreCase = true) ||
+                        joined.contains("recusar", ignoreCase = true) ||
+                        joined.contains("tarifa base", ignoreCase = true) ||
+                        joined.contains("pqto", ignoreCase = true) ||
+                        joined.contains("pgto", ignoreCase = true) ||
+                        joined.contains("corridas", ignoreCase = true) -> "99"
+
+                        else -> "Uber"
+                    }
+
+                    val offer = OfferParser.parse(texts, source)
+                    if (offer != null) {
+                        val settings = store.settings()
+                        val eval = DecisionEngine.evaluate(offer, settings)
+                        resultCallback?.success(mapOf(
+                            "success" to true,
+                            "filePath" to cacheFile.absolutePath,
+                            "ocrText" to joined,
+                            "hasOffer" to true,
+                            "source" to offer.source,
+                            "price" to offer.price,
+                            "pickupKm" to offer.pickupKm,
+                            "pickupMin" to offer.pickupMin,
+                            "tripKm" to offer.tripKm,
+                            "tripMin" to offer.tripMin,
+                            "totalKm" to eval.totalKm,
+                            "totalMin" to eval.totalMin,
+                            "perKm" to eval.perKm,
+                            "perHour" to eval.perHour,
+                            "score" to eval.score,
+                            "verdict" to eval.verdict.name,
+                            "overallStatus" to eval.overallStatus.name,
+                        ))
+                    } else {
+                        resultCallback?.success(mapOf(
+                            "success" to true,
+                            "filePath" to cacheFile.absolutePath,
+                            "ocrText" to joined,
+                            "hasOffer" to false,
+                        ))
+                    }
+                }
+                .addOnFailureListener {
+                    resultCallback?.success(mapOf(
+                        "success" to true,
+                        "filePath" to cacheFile.absolutePath,
+                        "ocrText" to "",
+                        "hasOffer" to false,
+                    ))
+                }
+        } catch (e: Exception) {
+            resultCallback?.success(mapOf(
+                "success" to false,
+                "message" to "Erro ao processar anexo: ${e.message}",
+            ))
+        }
+    }
+
     private fun isAccessibilityEnabled(): Boolean {
         val enabled = AndroidSettings.Secure.getString(
             contentResolver,
@@ -459,5 +621,7 @@ class MainActivity : FlutterActivity() {
         const val REQUEST_CODE_PICK_IMAGE = 1001
         const val REQUEST_CODE_PICK_FOLDER = 1002
         const val REQUEST_CODE_PICK_BACKUP = 1003
+        const val REQUEST_CODE_SPEECH_INPUT = 1004
+        const val REQUEST_CODE_PICK_ATTACHMENT = 1005
     }
 }

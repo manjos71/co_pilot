@@ -474,5 +474,29 @@ class Native {
     }
     return {'success': false, 'message': 'Falha na restauração.'};
   }
+
+  static Future<Map<String, dynamic>> startSpeechInput() async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('startSpeechInput');
+      if (res != null) {
+        return res.map((k, v) => MapEntry(k.toString(), v));
+      }
+    } catch (e) {
+      return {'success': false, 'message': 'Erro no reconhecimento de voz: $e'};
+    }
+    return {'success': false, 'message': 'Operação cancelada.'};
+  }
+
+  static Future<Map<String, dynamic>> pickAttachment() async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('pickAttachment');
+      if (res != null) {
+        return res.map((k, v) => MapEntry(k.toString(), v));
+      }
+    } catch (e) {
+      return {'success': false, 'message': 'Erro ao anexar arquivo: $e'};
+    }
+    return {'success': false, 'message': 'Operação cancelada.'};
+  }
 }
 /// github

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math';
 import 'package:flutter/material.dart';
 
@@ -19,12 +20,14 @@ class _ChatMessage {
     required this.text,
     required this.time,
     this.savedPrompt,
+    this.attachmentPath,
   });
 
   final bool isUser;
   final String text;
   final DateTime time;
   final String? savedPrompt;
+  final String? attachmentPath;
 }
 
 class _AssistantScreenState extends State<AssistantScreen> {
@@ -35,6 +38,10 @@ class _AssistantScreenState extends State<AssistantScreen> {
   List<String> _savedPrompts = const [];
   final List<_ChatMessage> _messages = [];
   bool _loading = false;
+
+  String? _attachedFilePath;
+  Map<String, dynamic>? _attachedAnalysis;
+  bool _isListening = false;
 
   final List<String> _defaultSuggestions = [
     'Qual é o meu valor hora de hoje até o momento com base no meu histórico?',
@@ -67,10 +74,149 @@ class _AssistantScreenState extends State<AssistantScreen> {
           text:
               '👋 Olá, motorista! Sou o seu **Assistente Inteligente CoPilot**.\n\n'
               'Estou conectado ao seu histórico de corridas e às suas metas em tempo real. '
-              'Você pode escolher uma das sugestões abaixo, salvar suas próprias perguntas favoritas ou fazer qualquer consulta livre!',
+              'Você pode digitar, falar pelo microfone ou anexar prints de corridas!',
           time: DateTime.now(),
         ),
       );
+    }
+  }
+
+  void _confirmClearChat() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Neon.surfaceHi,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: Colors.white12),
+        ),
+        title: const Row(
+          children: [
+            Icon(Icons.delete_sweep_rounded, color: Neon.amber, size: 24),
+            SizedBox(width: 10),
+            Text(
+              'Limpar Conversa',
+              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+            ),
+          ],
+        ),
+        content: const Text(
+          'Deseja limpar todo o histórico de mensagens desta conversa com o Assistente?',
+          style: TextStyle(color: Neon.textDim, fontSize: 13.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('CANCELAR', style: TextStyle(color: Neon.textDim)),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _clearChat();
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFEF4444),
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('LIMPAR', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _clearChat() {
+    setState(() {
+      _messages.clear();
+      _attachedFilePath = null;
+      _attachedAnalysis = null;
+      _addInitialGreeting();
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Conversa reiniciada com sucesso.'),
+        backgroundColor: Neon.surfaceHi,
+        duration: Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _handlePickAttachment() async {
+    try {
+      final res = await Native.pickAttachment();
+      if (!mounted) return;
+      if (res['success'] == true) {
+        setState(() {
+          _attachedFilePath = res['filePath'] as String?;
+          _attachedAnalysis = res;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              res['hasOffer'] == true
+                  ? 'Print lido: ${res['source']} R\$ ${(res['price'] as num?)?.toStringAsFixed(2)}! Envie sua pergunta ou toque em enviar.'
+                  : 'Imagem anexada com sucesso!',
+            ),
+            backgroundColor: const Color(0xFF15803D),
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      } else {
+        final msg = res['message'] as String? ?? 'Nenhum print selecionado.';
+        if (msg != 'Operação cancelada.' && msg != 'Nenhum anexo selecionado.') {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(msg),
+              backgroundColor: Neon.surfaceHi,
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Erro ao anexar print: $e'),
+            backgroundColor: const Color(0xFFEF4444),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _handleVoiceInput() async {
+    setState(() => _isListening = true);
+    try {
+      final res = await Native.startSpeechInput();
+      if (!mounted) return;
+      if (res['success'] == true) {
+        final text = (res['text'] as String? ?? '').trim();
+        if (text.isNotEmpty) {
+          final current = _inputController.text.trim();
+          final newText = current.isEmpty ? text : '$current $text';
+          setState(() {
+            _inputController.text = newText;
+            _inputController.selection = TextSelection.fromPosition(
+              TextPosition(offset: newText.length),
+            );
+          });
+        }
+      } else {
+        final msg = res['message'] as String? ?? '';
+        if (msg.isNotEmpty && msg != 'Gravação cancelada.' && msg != 'Operação cancelada.' && msg != 'Nenhuma fala detectada.') {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(msg), backgroundColor: Neon.surfaceHi),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erro no microfone: $e'), backgroundColor: const Color(0xFFEF4444)),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isListening = false);
     }
   }
 
@@ -127,22 +273,45 @@ class _AssistantScreenState extends State<AssistantScreen> {
 
   void _handleSend([String? presetText]) {
     final query = presetText ?? _inputController.text.trim();
-    if (query.isEmpty) return;
+    final hasAttachment = _attachedFilePath != null;
+    if (query.isEmpty && !hasAttachment) return;
+
+    final promptText = query.isNotEmpty
+        ? query
+        : (hasAttachment ? 'Analise esta corrida anexada' : '');
+
+    final currentAttachPath = _attachedFilePath;
+    final currentAttachAnalysis = _attachedAnalysis;
 
     if (presetText == null) {
       _inputController.clear();
+      setState(() {
+        _attachedFilePath = null;
+        _attachedAnalysis = null;
+      });
     }
 
     setState(() {
-      _messages.add(_ChatMessage(isUser: true, text: query, time: DateTime.now(), savedPrompt: query));
+      _messages.add(
+        _ChatMessage(
+          isUser: true,
+          text: promptText,
+          time: DateTime.now(),
+          savedPrompt: query.isNotEmpty ? query : null,
+          attachmentPath: currentAttachPath,
+        ),
+      );
       _loading = true;
     });
 
     _scrollToBottom();
 
-    // Processa a inteligência de negócios com base no histórico real:
+    // Processa a inteligência de negócios com base no histórico real ou no print anexado:
     Future.delayed(const Duration(milliseconds: 300), () {
-      final answer = _generateIntelligentAnswer(query);
+      final answer = _generateIntelligentAnswer(
+        promptText,
+        attachmentAnalysis: currentAttachAnalysis,
+      );
       if (mounted) {
         setState(() {
           _messages.add(_ChatMessage(isUser: false, text: answer, time: DateTime.now()));
@@ -165,7 +334,55 @@ class _AssistantScreenState extends State<AssistantScreen> {
     });
   }
 
-  String _generateIntelligentAnswer(String query) {
+  String _generateIntelligentAnswer(String query, {Map<String, dynamic>? attachmentAnalysis}) {
+    // 0. Se o usuário enviou um anexo de corrida ou print:
+    if (attachmentAnalysis != null) {
+      if (attachmentAnalysis['hasOffer'] == true) {
+        final src = attachmentAnalysis['source'] ?? 'App';
+        final price = (attachmentAnalysis['price'] as num?)?.toDouble() ?? 0.0;
+        final totalKm = (attachmentAnalysis['totalKm'] as num?)?.toDouble() ?? 0.0;
+        final totalMin = (attachmentAnalysis['totalMin'] as num?)?.toInt() ?? 0;
+        final perKm = (attachmentAnalysis['perKm'] as num?)?.toDouble() ?? 0.0;
+        final perHour = (attachmentAnalysis['perHour'] as num?)?.toDouble() ?? 0.0;
+        final score = (attachmentAnalysis['score'] as num?)?.toInt() ?? 0;
+        final verdict = attachmentAnalysis['verdict'] ?? 'MAYBE';
+
+        final verdictBadge = verdict == 'ACCEPT'
+            ? '🟢 **RECOMENDAÇÃO: ACEITAR (EXCELENTE)**'
+            : (verdict == 'REJECT'
+                ? '🔴 **RECOMENDAÇÃO: RECUSAR (DESVANTAJOSA)**'
+                : '🟡 **RECOMENDAÇÃO: REGULAR (AVALIAR)**');
+
+        final buffer = StringBuffer();
+        buffer.writeln('📷 **Análise do Print Anexado:**\n');
+        buffer.writeln(verdictBadge);
+        buffer.writeln('• **Plataforma:** $src');
+        buffer.writeln('• **Valor da Corrida:** R\$ ${price.toStringAsFixed(2)}');
+        buffer.writeln('• **Distância Total:** ${totalKm.toStringAsFixed(1)} km');
+        buffer.writeln('• **Tempo Estimado:** ${totalMin ~/ 60}h ${totalMin % 60}min ($totalMin min)');
+        buffer.writeln('• **Ganho por Km:** R\$ ${perKm.toStringAsFixed(2)}/km');
+        buffer.writeln('• **Ganho por Hora:** R\$ ${perHour.toStringAsFixed(2)}/h');
+        buffer.writeln('• **Pontuação CoPilot:** $score/100\n');
+
+        if (verdict == 'ACCEPT') {
+          buffer.writeln('🔥 **Conclusão:** Vale muito a pena! Esta corrida atinge ou supera seus parâmetros mínimos configurados.');
+        } else if (verdict == 'REJECT') {
+          buffer.writeln('⚠️ **Conclusão:** Não compensa! O ganho por hora ou por km ficou abaixo da sua régua de corte.');
+        } else {
+          buffer.writeln('💡 **Conclusão:** Rentabilidade intermediária. Considere se o local de destino é seguro e favorável.');
+        }
+
+        return buffer.toString();
+      } else {
+        final ocrText = (attachmentAnalysis['ocrText'] as String? ?? '').trim();
+        if (ocrText.isNotEmpty) {
+          return '📷 **Texto Extraído do Print Anexado:**\n\n'
+              '"$ocrText"\n\n'
+              '💡 Não detectei uma oferta padronizada de corrida neste print, mas todo o texto acima foi lido com sucesso!';
+        }
+      }
+    }
+
     final now = DateTime.now();
     final startOfDayMs = DateTime(now.year, now.month, now.day).millisecondsSinceEpoch;
 
@@ -257,19 +474,63 @@ class _AssistantScreenState extends State<AssistantScreen> {
           '• **Ritmo atual:** R\$ ${valorHora.toStringAsFixed(2)}/h (${count} corridas contabilizadas)';
     }
 
-    // 3. Pergunta sobre FATURAMENTO TOTAL / TODAS AS PLATAFORMAS
-    if (qLower.contains('faturado') || qLower.contains('ganho') || qLower.contains('todas as plataformas') || qLower.contains('total')) {
+    // 3. Pergunta sobre FATURAMENTO TOTAL / QUANTO FIZ HOJE / GANHOS
+    final isEarningsQuery = qLower.contains('quanto fiz') ||
+        qLower.contains('quanto ganhei') ||
+        qLower.contains('quanto lucrei') ||
+        qLower.contains('quanto faturei') ||
+        qLower.contains('meu faturamento') ||
+        qLower.contains('faturado') ||
+        qLower.contains('ganho') ||
+        qLower.contains('todas as plataformas') ||
+        qLower.contains('total') ||
+        (qLower.contains('quanto') && (qLower.contains('valor') || qLower.contains('hoje')));
+
+    if (isEarningsQuery) {
       if (count == 0) {
         return '💰 **Faturamento Hoje:**\n\n'
             'Nenhuma corrida registrada hoje até o momento.';
       }
 
       final buffer = StringBuffer();
-      buffer.writeln('💰 **Total Faturado Hoje (Todas as Plataformas):**\n');
+      buffer.writeln('💰 **Total Faturado Hoje:**\n');
       buffer.writeln('💵 **TOTAL GERAL: R\$ ${totalFaturado.toStringAsFixed(2)}**');
-      buffer.writeln('• Corridas: $count | Distância: ${totalKm.toStringAsFixed(1)} km | Tempo: $totalMin min\n');
-      buffer.writeln('📱 **Detalhamento por Plataforma:**');
+      final statusDesc = usingAccepted
+          ? '$count corrida(s) ACEITA(S)'
+          : '$count oferta(s) lidas na tela (nenhuma marcada como aceita)';
+      buffer.writeln('• Base: $statusDesc · ${totalKm.toStringAsFixed(1)} km · ${totalMin ~/ 60}h ${totalMin % 60}min\n');
 
+      if (usingAccepted) {
+        buffer.writeln('📋 **Extrato das Corridas Aceitas:**');
+        final sortedList = List<OfferRecord>.from(acceptedOffers)..sort((a, b) => b.time.compareTo(a.time));
+
+        final overlaps = <String>[];
+        for (int i = 0; i < sortedList.length - 1; i++) {
+          final diffMs = (sortedList[i].time - sortedList[i + 1].time).abs();
+          if (diffMs < 3 * 60 * 1000) {
+            final dt1 = DateTime.fromMillisecondsSinceEpoch(sortedList[i].time);
+            final timeStr = '${dt1.hour.toString().padLeft(2, '0')}:${dt1.minute.toString().padLeft(2, '0')}';
+            overlaps.add(timeStr);
+          }
+        }
+
+        for (final o in sortedList) {
+          final dt = DateTime.fromMillisecondsSinceEpoch(o.time);
+          final timeStr = '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+          final platNome = o.source.toLowerCase().trim() == 'uber'
+              ? 'Uber'
+              : (o.source.toLowerCase().trim() == '99' ? '99' : 'inDrive');
+          buffer.writeln('• $timeStr · **$platNome** · R\$ ${o.price.toStringAsFixed(2)} (${o.totalKm.toStringAsFixed(1)} km · ${o.totalMin} min)');
+        }
+
+        if (overlaps.isNotEmpty) {
+          buffer.writeln('\n⚠️ **Atenção a sobreposição de horários:**');
+          buffer.writeln('Identifiquei corridas aceitas com intervalo menor que 3 min (em torno de ${overlaps.toSet().join(', ')}).');
+          buffer.writeln('Se foram testes, basta desmarcá-las com toque longo na aba **Histórico** para que o total reflita exatamente o painel da Uber/99!');
+        }
+      }
+
+      buffer.writeln('\n📱 **Detalhamento por Plataforma:**');
       platforms.forEach((plat, list) {
         final platFat = list.fold<double>(0.0, (acc, o) => acc + o.price);
         final platKm = list.fold<double>(0.0, (acc, o) => acc + o.totalKm);
@@ -342,11 +603,12 @@ class _AssistantScreenState extends State<AssistantScreen> {
     }
 
     // Resposta padrão inteligente contextualizada
+    final statusLabel = usingAccepted ? 'corrida(s) ACEITAS' : 'oferta(s) lidas na tela (nenhuma marcada como aceita)';
     return '🤖 **Análise Inteligente CoPilot:**\n\n'
-        'Com base no seu histórico de hoje, você tem **$count corrida(s)** registradas somando **R\$ ${totalFaturado.toStringAsFixed(2)}** rodados em **${totalKm.toStringAsFixed(1)} km**.\n\n'
+        'Com base no seu histórico de hoje, você tem **$count $statusLabel** somando **R\$ ${totalFaturado.toStringAsFixed(2)}** rodados em **${totalKm.toStringAsFixed(1)} km**.\n\n'
         '• Seu valor/hora atual está em **R\$ ${valorHora.toStringAsFixed(2)}/h**.\n'
         '• Seu valor/km atual está em **R\$ ${valorKm.toStringAsFixed(2)}/km**.\n\n'
-        'Dica: Experimente tocar em uma das sugestões rápidas acima para ver projeções de metas ou comparativos por plataforma!';
+        'Dica: Experimente perguntar *"quanto fiz hoje e extrato"* para ver cada corrida detalhada!';
   }
 
   @override
@@ -387,6 +649,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
                     ),
                   ],
                 ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.delete_sweep_outlined, color: Neon.textDim, size: 22),
+                tooltip: 'Limpar conversa',
+                onPressed: _confirmClearChat,
               ),
               IconButton(
                 icon: const Icon(Icons.refresh, color: Neon.textDim, size: 22),
@@ -481,26 +748,92 @@ class _AssistantScreenState extends State<AssistantScreen> {
           ),
         ],
 
-        // Barra Inferior de Entrada de Pergunta
+        // Barra de Anexo Selecionado (se houver)
+        if (_attachedFilePath != null)
+          Container(
+            margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: Neon.surfaceHi,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFA855F7).withValues(alpha: 0.5)),
+            ),
+            child: Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.file(
+                    File(_attachedFilePath!),
+                    width: 44,
+                    height: 44,
+                    fit: BoxFit.cover,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Print Selecionado',
+                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                      ),
+                      Text(
+                        _attachedAnalysis?['hasOffer'] == true
+                            ? '${_attachedAnalysis!['source']} · R\$ ${(_attachedAnalysis!['price'] as num?)?.toStringAsFixed(2)}'
+                            : 'Pronto para consulta com a IA',
+                        style: const TextStyle(color: Color(0xFFA855F7), fontSize: 11),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close, color: Neon.textDim, size: 18),
+                  tooltip: 'Remover anexo',
+                  onPressed: () => setState(() {
+                    _attachedFilePath = null;
+                    _attachedAnalysis = null;
+                  }),
+                ),
+              ],
+            ),
+          ),
+
+        // Barra Inferior de Entrada de Pergunta com Anexo e Microfone
         Container(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+          padding: const EdgeInsets.fromLTRB(10, 6, 12, 12),
           decoration: const BoxDecoration(
             color: Neon.surface,
             border: Border(top: BorderSide(color: Colors.white12)),
           ),
           child: Row(
             children: [
+              // 1. Botão de Anexo (Clip / Galeria)
+              IconButton(
+                icon: const Icon(Icons.attach_file_rounded, color: Color(0xFFA855F7), size: 24),
+                tooltip: 'Anexar print de corrida da galeria',
+                onPressed: _handlePickAttachment,
+              ),
+              const SizedBox(width: 2),
+
+              // 2. Campo de Texto (Escrita)
               Expanded(
                 child: TextField(
                   controller: _inputController,
                   style: const TextStyle(color: Colors.white, fontSize: 13.5),
                   decoration: InputDecoration(
-                    hintText: 'Pergunte sobre seus ganhos, metas ou histórico...',
-                    hintStyle: const TextStyle(color: Neon.textDim, fontSize: 12),
+                    hintText: _attachedFilePath != null
+                        ? 'Digite sua dúvida sobre o print...'
+                        : 'Pergunte ou use o microfone para falar...',
+                    hintStyle: const TextStyle(color: Neon.textDim, fontSize: 12.5),
                     filled: true,
                     fillColor: Neon.surfaceHi,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                     border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(24),
+                      borderSide: const BorderSide(color: Colors.white12),
+                    ),
+                    enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(24),
                       borderSide: const BorderSide(color: Colors.white12),
                     ),
@@ -512,11 +845,31 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   onSubmitted: (_) => _handleSend(),
                 ),
               ),
-              const SizedBox(width: 8),
-              IconButton.filled(
-                icon: const Icon(Icons.send_rounded, size: 18, color: Colors.black),
-                style: IconButton.styleFrom(backgroundColor: const Color(0xFFA855F7)),
-                onPressed: () => _handleSend(),
+              const SizedBox(width: 4),
+
+              // 3. Botão de Microfone / Gravação de Voz
+              IconButton(
+                icon: Icon(
+                  _isListening ? Icons.mic : Icons.mic_none_rounded,
+                  color: _isListening ? const Color(0xFFEF4444) : Neon.cyan,
+                  size: 24,
+                ),
+                tooltip: 'Falar pergunta (Microfone)',
+                onPressed: _handleVoiceInput,
+              ),
+              const SizedBox(width: 2),
+
+              // 4. Botão de Enviar
+              Container(
+                decoration: const BoxDecoration(
+                  color: Color(0xFFA855F7),
+                  shape: BoxShape.circle,
+                ),
+                child: IconButton(
+                  icon: const Icon(Icons.send_rounded, size: 18, color: Colors.white),
+                  tooltip: 'Enviar prompt',
+                  onPressed: () => _handleSend(),
+                ),
               ),
             ],
           ),
@@ -560,6 +913,31 @@ class _AssistantScreenState extends State<AssistantScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (msg.attachmentPath != null) ...[
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        constraints: const BoxConstraints(maxHeight: 200, maxWidth: 260),
+                        color: Colors.black45,
+                        child: Image.file(
+                          File(msg.attachmentPath!),
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => const Padding(
+                            padding: EdgeInsets.all(8),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.broken_image, color: Neon.textDim, size: 18),
+                                SizedBox(width: 6),
+                                Text('Print anexado', style: TextStyle(color: Neon.textDim, fontSize: 11)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   Text(
                     msg.text,
                     style: TextStyle(
