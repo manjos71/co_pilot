@@ -149,6 +149,28 @@ object OfferParser {
         val calcPerHour = price / (totalMin / 60.0)
         val calcPerKm = price / totalKm
 
+        // Regra de Ouro: Na Uber, uma oferta completa consiste OBRIGATORIAMENTE em:
+        // 1. Trecho de Embarque (tempo e distância até o passageiro)
+        // 2. Trecho de Viagem (tempo e distância com o passageiro)
+        // Se a leitura contiver apenas 1 trecho na Uber, trata-se de leitura parcial (apenas embarque):
+        if (source.equals("Uber", ignoreCase = true)) {
+            val hasPickup = (dt.pickupKm > 0.01 || dt.pickupMin > 0)
+            val hasTrip = (dt.tripKm > 0.05 && dt.tripMin > 0)
+            if (!hasPickup || !hasTrip) {
+                android.util.Log.w("CoPilot", "Descartando leitura parcial da Uber (requer Embarque + Viagem): pickup=${dt.pickupKm}km/${dt.pickupMin}min, trip=${dt.tripKm}km/${dt.tripMin}min")
+                return null
+            }
+        }
+
+        // Na 99, se o preço for moderado/alto (>= R$ 12) e apenas um trecho minúsculo (< 1.2km) foi capturado,
+        // é comprovadamente leitura parcial do embarque:
+        if (source.equals("99", ignoreCase = true)) {
+            if ((dt.pickupKm <= 0.01 || dt.pickupMin <= 0) && dt.tripKm < 1.2 && price >= 12.0) {
+                android.util.Log.w("CoPilot", "Descartando leitura parcial da 99 (preço R$ $price com trecho único de ${dt.tripKm}km)")
+                return null
+            }
+        }
+
         // Valor hora absurdo gerado por leitura parcial de tempo (ex: R$ 36 lendo apenas 2 min de busca)
         if (calcPerHour > 300.0) {
             return null
@@ -394,7 +416,7 @@ object OfferParser {
             val tKm = distinctParenthesesLegs[1].first
             val tMin = distinctParenthesesLegs[1].second
             return DistanceTimeResult(pKm, pMin, tKm, tMin)
-        } else if (distinctParenthesesLegs.size == 1 && !source.equals("inDrive", ignoreCase = true)) {
+        } else if (distinctParenthesesLegs.size == 1 && !source.equals("inDrive", ignoreCase = true) && !source.equals("Uber", ignoreCase = true)) {
             return DistanceTimeResult(0.0, 0, distinctParenthesesLegs[0].first, distinctParenthesesLegs[0].second)
         }
 
@@ -490,12 +512,13 @@ object OfferParser {
             return DistanceTimeResult(pKm, pMin, tKm, tMin)
         }
 
-        // Caso de 1 trecho único identificado em apps fora o inDrive (Uber radar / viagem direta):
-        if (legs.size == 1 && !source.equals("inDrive", ignoreCase = true)) {
+        // Caso de 1 trecho único identificado em apps fora inDrive e Uber:
+        // No Uber, é terminantemente proibido aceitar 1 trecho único, pois uma oferta válida sempre tem Embarque e Viagem.
+        if (legs.size == 1 && !source.equals("inDrive", ignoreCase = true) && !source.equals("Uber", ignoreCase = true)) {
             return DistanceTimeResult(0.0, 0, legs[0].first, legs[0].second)
         }
 
-        if (validKms.size == 1 && validMins.size == 1 && !source.equals("inDrive", ignoreCase = true)) {
+        if (validKms.size == 1 && validMins.size == 1 && !source.equals("inDrive", ignoreCase = true) && !source.equals("Uber", ignoreCase = true)) {
             return DistanceTimeResult(0.0, 0, validKms[0], validMins[0])
         }
 
