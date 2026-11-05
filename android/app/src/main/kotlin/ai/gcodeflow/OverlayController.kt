@@ -476,6 +476,7 @@ class OverlayController(private val context: Context) {
         dismissCallbacks.remove(platformKey)
         activeViews.remove(platformKey)?.let { v ->
             try {
+                v.visibility = View.GONE
                 if (v.isAttachedToWindow) {
                     wm.removeView(v)
                 } else {

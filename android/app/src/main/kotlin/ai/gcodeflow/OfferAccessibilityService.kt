@@ -15,6 +15,9 @@ import android.os.Looper
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
@@ -48,6 +51,12 @@ class OfferAccessibilityService : AccessibilityService() {
     @Volatile
     private var isCapturingScreenshot = false
     private var lastScreenshotTime = 0L
+
+    // Reconhecimento de texto ML Kit para apps em Flutter (99)
+    private val textRecognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+    @Volatile
+    private var isScanning99Ocr = false
+    private var last99OcrScanAt = 0L
     private var lastCapturedSignature: String? = null
     private var lastDebugLogAt = 0L
 
@@ -158,7 +167,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 val dismissTime = System.currentTimeMillis()
                 dismissedSignatures[platformKey] = sig
                 dismissedPrices[platformKey] = offer.price
-                dismissedUntil[platformKey] = dismissTime + 10000L
+                dismissedUntil[platformKey] = dismissTime + 15000L
                 android.util.Log.i("CoPilot", "Tarja de teste destruída ao toque do usuário.")
             }
             if (settings.saveScreenshots && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -216,10 +225,9 @@ class OfferAccessibilityService : AccessibilityService() {
                     store.markLastOfferAccepted(source, lastPrices[platformKey])
                 }
                 val clickTime = System.currentTimeMillis()
-                lastSignatures[platformKey]?.let {
-                    dismissedSignatures[platformKey] = it
-                    dismissedUntil[platformKey] = clickTime + 4000L
-                }
+                dismissedUntil[platformKey] = clickTime + 15000L
+                lastPrices[platformKey]?.let { dismissedPrices[platformKey] = it }
+                lastSignatures[platformKey]?.let { dismissedSignatures[platformKey] = it }
                 if (::overlay.isInitialized && overlay.isShowing(source)) {
                     overlay.hide(source)
                 }
@@ -338,6 +346,18 @@ class OfferAccessibilityService : AccessibilityService() {
 
         // Se após todos os níveis nenhuma oferta foi identificada:
         if (offer == null) {
+            // Suporte essencial à 99 Motorista (construída em Flutter):
+            // Como o motor do Flutter não expõe nós de texto padrão para acessibilidade sem TalkBack,
+            // aciona OCR imediato e contido via takeScreenshot quando eventos da 99 ocorrem:
+            if (source.equals("99", ignoreCase = true) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val nowOcr = System.currentTimeMillis()
+                val ocrDismissedUntil = dismissedUntil["99"] ?: 0L
+                if (nowOcr >= ocrDismissedUntil && !isScanning99Ocr && (nowOcr - last99OcrScanAt > 1000L)) {
+                    last99OcrScanAt = nowOcr
+                    scan99ViaOcr(detectedBounds ?: findPlatformWindowBounds("99"))
+                }
+            }
+
             // Se a tela atual é a tela de corrida ativa / a caminho / embarque, marca a oferta anterior como aceita
             if (isTripActiveScreen(texts)) {
                 store.markLastOfferAccepted(source)
@@ -358,15 +378,25 @@ class OfferAccessibilityService : AccessibilityService() {
             return
         }
 
+        handleDetectedOffer(source, offer, detectedBounds)
+    }
+
+    private fun handleDetectedOffer(source: String, offer: Offer, detectedBounds: Rect?) {
+        val platformKey = source.lowercase().trim()
+        val settings = store.settings()
+        val now = System.currentTimeMillis()
+
         nullScansCount[platformKey] = 0
         val sig = offer.signature()
 
-        // VERIFICAÇÃO DE DISPENSAS:
-        // Se a oferta foi dispensada pelo motorista tocando na tarja, NÃO reabre a MESMA oferta por 10s!
+        // VERIFICAÇÃO DE DISPENSAS (Toque para fechar ou botão recusar):
+        // Se a oferta foi dispensada pelo motorista tocando na tarja, NÃO reabre a MESMA oferta por 15s!
         val until = dismissedUntil[platformKey] ?: 0L
         if (now < until) {
             val dSig = dismissedSignatures[platformKey]
-            if (sig == dSig) {
+            val dPrice = dismissedPrices[platformKey]
+            val isSamePrice = dPrice != null && kotlin.math.abs(offer.price - dPrice) < 0.10
+            if (sig == dSig || isSamePrice) {
                 return
             }
         }
@@ -414,12 +444,12 @@ class OfferAccessibilityService : AccessibilityService() {
                 windowBounds = windowBounds,
                 durationSeconds = settings.overlayDurationSeconds,
             ) {
-                // Motorista tocou na tarja para fechar: bloqueia reabertura desta oferta por 4s!
+                // Motorista tocou na tarja para fechar: bloqueia reabertura desta oferta por 15s!
                 val dismissTime = System.currentTimeMillis()
                 dismissedSignatures[platformKey] = sig
                 dismissedPrices[platformKey] = offer.price
-                dismissedUntil[platformKey] = dismissTime + 4000L
-                android.util.Log.i("CoPilot", "Tarja de $source destruída ao toque do motorista. Bloqueando reabertura por 4s.")
+                dismissedUntil[platformKey] = dismissTime + 15000L
+                android.util.Log.i("CoPilot", "Tarja de $source destruída ao toque do motorista. Bloqueando reabertura por 15s.")
             }
         }
 
@@ -434,6 +464,91 @@ class OfferAccessibilityService : AccessibilityService() {
             mainHandler.postDelayed({
                 captureScreenshot(source, offer, cropRect)
             }, 200L)
+        }
+    }
+
+    /**
+     * Fast-path OCR para o app da 99 Motorista:
+     * Utiliza takeScreenshot (API 30+) + Google ML Kit Text Recognition sob demanda
+     * para contornar o bloqueio de nós de acessibilidade do Flutter.
+     */
+    private fun scan99ViaOcr(bounds: Rect?) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (isScanning99Ocr) return
+        isScanning99Ocr = true
+
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshotResult: ScreenshotResult) {
+                        val hwBuffer = screenshotResult.hardwareBuffer
+                        val colorSpace = screenshotResult.colorSpace
+                        val bitmap = Bitmap.wrapHardwareBuffer(hwBuffer, colorSpace)
+                        if (bitmap != null) {
+                            ioExecutor.execute {
+                                try {
+                                    val croppedBitmap: Bitmap = if (bounds != null && !bounds.isEmpty) {
+                                        val left = bounds.left.coerceIn(0, bitmap.width)
+                                        val top = bounds.top.coerceIn(0, bitmap.height)
+                                        val width = bounds.width().coerceAtMost(bitmap.width - left)
+                                        val height = bounds.height().coerceAtMost(bitmap.height - top)
+                                        if (width > 50 && height > 50) {
+                                            Bitmap.createBitmap(bitmap, left, top, width, height)
+                                        } else bitmap
+                                    } else bitmap
+
+                                    val softwareBitmap = croppedBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                    if (croppedBitmap !== bitmap) {
+                                        croppedBitmap.recycle()
+                                    }
+
+                                    val image = InputImage.fromBitmap(softwareBitmap, 0)
+                                    textRecognizer.process(image)
+                                        .addOnSuccessListener { visionText ->
+                                            val ocrTexts = ArrayList<String>()
+                                            for (block in visionText.textBlocks) {
+                                                for (line in block.lines) {
+                                                    val t = line.text.trim()
+                                                    if (t.isNotEmpty()) ocrTexts.add(t)
+                                                }
+                                            }
+                                            softwareBitmap.recycle()
+                                            isScanning99Ocr = false
+
+                                            if (ocrTexts.isNotEmpty()) {
+                                                val parsedOffer = OfferParser.parse(ocrTexts, "99")
+                                                if (parsedOffer != null) {
+                                                    mainHandler.post {
+                                                        handleDetectedOffer("99", parsedOffer, bounds)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        .addOnFailureListener {
+                                            softwareBitmap.recycle()
+                                            isScanning99Ocr = false
+                                        }
+                                } catch (e: Exception) {
+                                    isScanning99Ocr = false
+                                } finally {
+                                    hwBuffer.close()
+                                }
+                            }
+                        } else {
+                            hwBuffer.close()
+                            isScanning99Ocr = false
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        isScanning99Ocr = false
+                    }
+                }
+            )
+        } catch (e: Exception) {
+            isScanning99Ocr = false
         }
     }
 

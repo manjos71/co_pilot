@@ -423,5 +423,69 @@ void main() {
       // Nota 4.79 está entre 4.80 e 4.90 (ou abaixo de 4.80 -> BAD)
       expect(widget.ratingStatus, equals('BAD'));
     });
+
+    test('Evaluates 99 ride Card 1 from screenshot: R\$ 38,10, 18,8 km (2,4 + 16,4), 45 min (10 + 35), Rating 4.90', () {
+      const cfg = SemaforoConfig(
+        kmRuim: 1.90,
+        kmBom: 2.00,
+        horaRuim: 43.0,
+        horaBom: 48.0,
+        notaRuim: 4.80,
+        notaBom: 4.90,
+      );
+
+      const widget = SemaforoTarjaWidget(
+        source: '99',
+        totalKm: 18.8,
+        totalMin: 45,
+        price: 38.10,
+        rating: 4.90,
+        config: cfg,
+      );
+
+      // $/Km: 38.10 / 18.8 = 2.026 -> R$ 2.03/km (BOM >= 2.00)
+      expect(widget.perKm, closeTo(2.03, 0.01));
+      expect(widget.kmStatus, equals('GOOD'));
+
+      // $/Hora: 38.10 / (45 / 60) = 50.80 R$/h (BOM >= 48.0)
+      expect(widget.perHour, closeTo(50.80, 0.01));
+      expect(widget.hourStatus, equals('GOOD'));
+
+      // Nota 4.90 >= 4.90 -> BOM
+      expect(widget.ratingStatus, equals('GOOD'));
+      expect(widget.overallStatus, equals('GOOD'));
+    });
+
+    test('Evaluates 99 ride Card 3 from screenshot: R\$ 13,20, 7,7 km (1,6 + 6,1), 23 min (6 + 17), Rating 4.90', () {
+      const cfg = SemaforoConfig(
+        kmRuim: 1.90,
+        kmBom: 2.00,
+        horaRuim: 43.0,
+        horaBom: 48.0,
+        notaRuim: 4.80,
+        notaBom: 4.90,
+      );
+
+      const widget = SemaforoTarjaWidget(
+        source: '99',
+        totalKm: 7.7,
+        totalMin: 23,
+        price: 13.20,
+        rating: 4.90,
+        config: cfg,
+      );
+
+      // $/Km: 13.20 / 7.7 = 1.714 -> R$ 1.71/km (RUIM < 1.90)
+      expect(widget.perKm, closeTo(1.71, 0.01));
+      expect(widget.kmStatus, equals('BAD'));
+
+      // $/Hora: 13.20 / (23 / 60) = 34.43 R$/h (RUIM < 43.0)
+      expect(widget.perHour, closeTo(34.43, 0.01));
+      expect(widget.hourStatus, equals('BAD'));
+
+      // Nota 4.90 -> BOM
+      expect(widget.ratingStatus, equals('GOOD'));
+      expect(widget.overallStatus, equals('BAD'));
+    });
   });
 }

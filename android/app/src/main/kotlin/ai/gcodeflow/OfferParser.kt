@@ -94,8 +94,8 @@ object OfferParser {
         RegexOption.IGNORE_CASE,
     )
 
-    // Formatos de avaliação do passageiro: "4.76 (42)", "★ 4.95", "4.95 ★", "4,94 395 corridas"
-    private val ratingWithCountRe = Regex("""\b([345][.,]\d{1,2})\s*(?:\(\d+\)|\d+\s*corridas)""")
+    // Formatos de avaliação do passageiro: "4.76 (42)", "★ 4.95", "4.95 ★", "4,94 395 corridas", "4,90 +999 corridas"
+    private val ratingWithCountRe = Regex("""\b([345][.,]\d{1,2})\s*(?:\(\d+\)|\+?\d+\s*corridas)""")
     private val ratingWithStarRe = Regex("""(?:★|⭐)\s*([345][.,]\d{1,2})|([345][.,]\d{1,2})\s*(?:★|⭐)""")
 
     // Palavras que caracterizam um card legítimo de oferta nos apps (Uber e 99)
@@ -258,13 +258,17 @@ object OfferParser {
                 continue
             }
 
-            // Ignora bônus, adicional ou pedágio incluído (ex: "+R$ 1,75 incluído", "pedágio", "bônus", "dinâmica incl.")
+            // Ignora bônus, adicional ou pedágio incluído (ex: "+R$ 1,75 incluído", "pedágio", "bônus", "dinâmica incl.", "recompensa", "taxa de parada")
             if (itemLower.startsWith("+") ||
                 itemLower.contains("+r$") ||
                 itemLower.contains("+ r$") ||
                 itemLower.contains("incluído") ||
                 itemLower.contains("incluido") ||
                 itemLower.contains("incl.") ||
+                itemLower.contains("incluso") ||
+                itemLower.contains("inclusa") ||
+                itemLower.contains("recompensa") ||
+                itemLower.contains("taxa de parada") ||
                 itemLower.contains("dinâmica incl") ||
                 itemLower.contains("dinamica incl") ||
                 itemLower.contains("tarifa base") ||
@@ -311,6 +315,10 @@ object OfferParser {
                 segment.contains("incluído") ||
                 segment.contains("incluido") ||
                 segment.contains("incl.") ||
+                segment.contains("incluso") ||
+                segment.contains("inclusa") ||
+                segment.contains("recompensa") ||
+                segment.contains("taxa de parada") ||
                 segment.contains("dinâmica incl") ||
                 segment.contains("dinamica incl") ||
                 segment.contains("tarifa base") ||
