@@ -81,7 +81,7 @@ class AppSettings {
     this.blacklistedAddresses = const [],
     this.zoneMapsJson,
     this.geminiApiKey,
-    this.geminiModel = 'gemini-1.5-flash',
+    this.geminiModel = 'gemini-2.0-flash',
   });
 
   final bool overlayEnabled;
@@ -213,7 +213,7 @@ class AppSettings {
           const [],
       zoneMapsJson: m['zoneMapsJson'] as String?,
       geminiApiKey: m['geminiApiKey'] as String?,
-      geminiModel: (m['geminiModel'] as String?) ?? 'gemini-1.5-flash',
+      geminiModel: (m['geminiModel'] as String?) ?? 'gemini-2.0-flash',
     );
   }
 }

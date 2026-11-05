@@ -67,6 +67,8 @@ data class Settings(
     val inDriveEnabled: Boolean = true,
     val blacklistedAddresses: List<String> = emptyList(),
     val zoneMapsJson: String? = null,
+    val geminiApiKey: String? = null,
+    val geminiModel: String = "gemini-1.5-flash",
 ) {
     fun getThresholdsFor(source: String): SemaforoThresholds {
         val base = when (source.lowercase().trim()) {
@@ -99,6 +101,8 @@ data class Settings(
         "inDriveEnabled" to inDriveEnabled,
         "blacklistedAddresses" to blacklistedAddresses,
         "zoneMapsJson" to zoneMapsJson,
+        "geminiApiKey" to geminiApiKey,
+        "geminiModel" to geminiModel,
         // Retrocompatibilidade
         "minPerKm" to global.kmBom,
         "minPerHour" to global.horaBom,
@@ -126,6 +130,8 @@ data class Settings(
             .put("inDriveEnabled", inDriveEnabled)
             .put("blacklistedAddresses", blacklistedArr)
             .put("zoneMapsJson", zoneMapsJson ?: JSONObject.NULL)
+            .put("geminiApiKey", geminiApiKey ?: JSONObject.NULL)
+            .put("geminiModel", geminiModel)
         return o.toString()
     }
 
@@ -149,6 +155,8 @@ data class Settings(
                 inDriveEnabled = (m["inDriveEnabled"] as? Boolean) ?: true,
                 blacklistedAddresses = (m["blacklistedAddresses"] as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList(),
                 zoneMapsJson = m["zoneMapsJson"] as? String,
+                geminiApiKey = m["geminiApiKey"] as? String,
+                geminiModel = (m["geminiModel"] as? String) ?: "gemini-1.5-flash",
             )
         }
 
@@ -177,6 +185,8 @@ data class Settings(
                     inDriveEnabled = o.optBoolean("inDriveEnabled", true),
                     blacklistedAddresses = blacklistedList,
                     zoneMapsJson = if (o.isNull("zoneMapsJson")) null else o.optString("zoneMapsJson"),
+                    geminiApiKey = if (o.isNull("geminiApiKey")) null else o.optString("geminiApiKey"),
+                    geminiModel = o.optString("geminiModel", "gemini-1.5-flash"),
                 )
             } catch (_: Exception) {
                 Settings()

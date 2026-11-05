@@ -6,36 +6,43 @@ class GeminiAssistantService {
   GeminiAssistantService._();
   static final GeminiAssistantService instance = GeminiAssistantService._();
 
-  GenerativeModel? _model;
   String? _currentApiKey;
-  String _currentModelName = 'gemini-1.5-flash';
+  String _currentModelName = 'gemini-2.0-flash';
+  
+  // Lista de modelos suportados por ordem de prioridade caso algum falhe
+  static const List<String> candidateModels = [
+    'gemini-2.0-flash',
+    'gemini-1.5-flash-latest',
+    'gemini-1.5-flash',
+    'gemini-2.5-flash',
+    'gemini-pro',
+  ];
 
-  void init({required String apiKey, String modelName = 'gemini-1.5-flash'}) {
+  void init({required String apiKey, String modelName = 'gemini-2.0-flash'}) {
     if (apiKey.isEmpty) {
-      _model = null;
       _currentApiKey = null;
       return;
     }
-    if (_model != null && _currentApiKey == apiKey && _currentModelName == modelName) {
-      return;
-    }
-    _currentApiKey = apiKey;
-    _currentModelName = modelName.isNotEmpty ? modelName : 'gemini-1.5-flash';
+    _currentApiKey = apiKey.trim();
+    _currentModelName = modelName.trim().isNotEmpty ? modelName.trim() : 'gemini-2.0-flash';
+  }
 
-    _model = GenerativeModel(
-      model: _currentModelName,
-      apiKey: apiKey,
+  bool get isConfigured => (_currentApiKey != null && _currentApiKey!.isNotEmpty);
+
+  GenerativeModel _createModel(String model) {
+    return GenerativeModel(
+      model: model,
+      apiKey: _currentApiKey!,
       systemInstruction: Content.system(
-        'Você é o CoPilot AI, um copiloto e assistente financeiro/estratégico de altíssimo nível para motoristas de aplicativo (Uber, 99 e inDrive) no Brasil. '
-        'Seu objetivo é ajudar o motorista a maximizar o faturamento, proteger sua segurança, atingir suas metas diárias, analisar a viabilidade de corridas e tirar dúvidas operacionais. '
+        'Você é o CoPilot AI (motor Gemini), um copiloto e assistente financeiro/estratégico de altíssimo nível para motoristas de aplicativo (Uber, 99 e inDrive) no Brasil. '
+        'Seu objetivo é ajudar o motorista a maximizar o faturamento, proteger sua segurança, atingir suas metas diárias, analisar a viabilidade de corridas e responder a quaisquer dúvidas operacionais, gerais ou matemáticas. '
         'Você recebe o contexto completo do dia do motorista (faturamento atual, total de corridas, km rodados, tempo, valor por hora, metas e semáforo de configuração). '
-        'Sempre responda de forma direta, motivadora, prática, com formatação limpa em tópicos, destacando valores em negrito (R\$, km, min, R\$/h). '
+        'Sempre responda de forma direta, inteligente, motivadora e prática, com formatação limpa em tópicos, destacando valores em negrito (R\$, km, min, R\$/h). '
+        'Se o usuário fizer uma pergunta geral, responda com maestria. '
         'Quando analisar imagens de corridas ou prints, extraia preço, distância, tempo, categoria e emita um parecer claro: se vale a pena aceitar ou recusar e o porquê.',
       ),
     );
   }
-
-  bool get isConfigured => _model != null && (_currentApiKey?.isNotEmpty ?? false);
 
   Future<String> ask({
     required String prompt,
@@ -45,7 +52,7 @@ class GeminiAssistantService {
     Map<String, dynamic>? attachmentAnalysis,
   }) async {
     if (!isConfigured) {
-      throw StateError('Gemini API Key não configurada');
+      throw StateError('Chave da API do Gemini não configurada.');
     }
 
     final now = DateTime.now();
@@ -94,11 +101,39 @@ class GeminiAssistantService {
     }
     parts.add(TextPart(promptWithContext));
 
-    final response = await _model!.generateContent([Content.multi(parts)]);
-    final reply = response.text?.trim() ?? '';
-    if (reply.isEmpty) {
-      return 'Não consegui obter uma resposta do Gemini no momento. Tente novamente.';
+    // Monta a ordem de modelos a tentar: o preferido primeiro, depois os candidatos
+    final modelsToTry = <String>[
+      _currentModelName,
+      ...candidateModels.where((m) => m != _currentModelName),
+    ];
+
+    Object? lastError;
+    for (final modelName in modelsToTry) {
+      try {
+        final model = _createModel(modelName);
+        final response = await model.generateContent([Content.multi(parts)]);
+        final reply = response.text?.trim() ?? '';
+        if (reply.isNotEmpty) {
+          // Atualiza modelo funcional para as próximas requisições
+          _currentModelName = modelName;
+          return '✨ **[Google Gemini ($modelName)]**\n\n$reply';
+        }
+      } catch (e) {
+        lastError = e;
+        // Se foi erro de modelo não encontrado (404/not found), continua para o próximo da lista
+        final errStr = e.toString().toLowerCase();
+        if (errStr.contains('not found') || errStr.contains('404') || errStr.contains('not supported')) {
+          continue;
+        } else {
+          // Se for erro de quota, chave inválida ou rede, lança imediatamente
+          rethrow;
+        }
+      }
     }
-    return reply;
+
+    if (lastError != null) {
+      throw lastError;
+    }
+    return 'Não consegui obter uma resposta do Gemini no momento. Tente novamente.';
   }
 }

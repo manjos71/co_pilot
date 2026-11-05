@@ -202,12 +202,12 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   ),
                   items: const [
                     DropdownMenuItem(
-                      value: 'gemini-1.5-flash',
-                      child: Text('Gemini 1.5 Flash (Recomendado / Mais Rápido)'),
+                      value: 'gemini-2.0-flash',
+                      child: Text('Gemini 2.0 Flash (Recomendado / Mais Rápido)'),
                     ),
                     DropdownMenuItem(
-                      value: 'gemini-2.0-flash',
-                      child: Text('Gemini 2.0 Flash (Nova Geração)'),
+                      value: 'gemini-1.5-flash-latest',
+                      child: Text('Gemini 1.5 Flash (Estável)'),
                     ),
                     DropdownMenuItem(
                       value: 'gemini-1.5-pro',
@@ -486,8 +486,17 @@ class _AssistantScreenState extends State<AssistantScreen> {
         }
         return;
       } catch (e) {
-        // Se falhar chamada de rede à API, faz fallback gracioso para o motor local
-        debugPrint('Falha Gemini API, usando fallback local: $e');
+        // Se falhar chamada de rede à API, alerta o motorista e exibe o fallback
+        debugPrint('Falha Gemini API: $e');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('⚠️ Erro ao consultar Gemini API: $e. Usando assistente local.'),
+              backgroundColor: const Color(0xFFEF4444),
+              duration: const Duration(seconds: 4),
+            ),
+          );
+        }
       }
     }
 
