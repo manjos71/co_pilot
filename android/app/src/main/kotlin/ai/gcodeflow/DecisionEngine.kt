@@ -26,6 +26,8 @@ data class Evaluation(
     val matchedBlacklist: String? = null,
     val inDriveMinOffer: Double? = null,
     val inDriveIdealOffer: Double? = null,
+    val inDriveMinPerKm: Double? = null,
+    val inDriveIdealPerKm: Double? = null,
 )
 
 object DecisionEngine {
@@ -46,11 +48,45 @@ object DecisionEngine {
         val perKm = offer.price / totalKm
         val perHour = offer.price / (totalMin / 60.0)
 
-        // 1. Verificação do Banco de Dados de Endereços Indesejados com suporte a Exceções de Número
+        // 1. Verificação do Banco de Dados de Endereços Indesejados e Mapas Delimitados
         var matchedBlacklist: String? = null
-        if (settings.blacklistedAddresses.isNotEmpty() && offer.rawTexts.isNotEmpty()) {
-            val rules = settings.blacklistedAddresses.map { AddressRule.parse(it) }
-            for (rule in rules) {
+        val activeRules = mutableListOf<AddressRule>()
+        if (settings.blacklistedAddresses.isNotEmpty()) {
+            activeRules.addAll(settings.blacklistedAddresses.map { AddressRule.parse(it) })
+        }
+        if (!settings.zoneMapsJson.isNullOrBlank()) {
+            try {
+                val mapsArr = org.json.JSONArray(settings.zoneMapsJson)
+                for (i in 0 until mapsArr.length()) {
+                    val mapObj = mapsArr.optJSONObject(i) ?: continue
+                    val enabled = mapObj.optBoolean("enabled", true)
+                    if (!enabled) continue
+                    val mapName = mapObj.optString("name", "").trim()
+                    if (mapName.isNotEmpty() && !mapName.startsWith("Mapa ", ignoreCase = true)) {
+                        activeRules.add(AddressRule(street = mapName))
+                    }
+                    val rulesArr = mapObj.optJSONArray("rules")
+                    if (rulesArr != null) {
+                        for (j in 0 until rulesArr.length()) {
+                            val rObj = rulesArr.optJSONObject(j) ?: continue
+                            val street = rObj.optString("street", "").trim()
+                            if (street.isNotEmpty()) {
+                                activeRules.add(AddressRule(
+                                    street = street,
+                                    city = rObj.optString("city", "").ifEmpty { null },
+                                    operator = rObj.optString("operator", "").ifEmpty { null },
+                                    number = if (rObj.has("number") && !rObj.isNull("number")) rObj.optInt("number") else null,
+                                    matchType = rObj.optString("matchType", "contains"),
+                                ))
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        if (activeRules.isNotEmpty() && offer.rawTexts.isNotEmpty()) {
+            for (rule in activeRules) {
                 if (offer.rawTexts.any { rule.matches(it) }) {
                     matchedBlacklist = rule.displayDescription()
                     break
@@ -122,6 +158,8 @@ object DecisionEngine {
         val totalHours = totalMin / 60.0
         val inDriveMinOffer = if (isInDrive) (cfg.horaRuim * totalHours) else null
         val inDriveIdealOffer = if (isInDrive) (cfg.horaBom * totalHours) else null
+        val inDriveMinPerKm = if (isInDrive && inDriveMinOffer != null) (inDriveMinOffer / totalKm) else null
+        val inDriveIdealPerKm = if (isInDrive && inDriveIdealOffer != null) (inDriveIdealOffer / totalKm) else null
 
         return Evaluation(
             perKm = perKm,
@@ -138,6 +176,8 @@ object DecisionEngine {
             matchedBlacklist = matchedBlacklist,
             inDriveMinOffer = inDriveMinOffer,
             inDriveIdealOffer = inDriveIdealOffer,
+            inDriveMinPerKm = inDriveMinPerKm,
+            inDriveIdealPerKm = inDriveIdealPerKm,
         )
     }
 }
@@ -147,12 +187,14 @@ object DecisionEngine {
  * - Nome do Logradouro
  * - & Município (opcional, exigência conjunta)
  * - Condição de número delimitando trecho do logradouro: < ou > que número (ex: "< 500", "> 1000") ou todos os números.
+ * - Tipo de Correspondência: "contains" (padrão com limite de palavras) ou "exact" (nome exato da via).
  */
 data class AddressRule(
     val street: String,
     val city: String? = null,
     val operator: String? = null, // "<", "<=", ">", ">=" ou null (todos)
     val number: Int? = null,
+    val matchType: String = "contains", // "contains" (padrão) ou "exact"
 ) {
     fun displayDescription(): String {
         val sb = StringBuilder(street.trim())
@@ -162,14 +204,32 @@ data class AddressRule(
         if (!operator.isNullOrBlank() && number != null) {
             sb.append(" (nº $operator $number)")
         }
+        if (matchType.equals("exact", ignoreCase = true)) {
+            sb.append(" [Exato]")
+        }
         return sb.toString()
     }
 
     fun matches(rawText: String): Boolean {
         val normRaw = DecisionEngine.normalizeForSearch(rawText)
         val normStreet = DecisionEngine.normalizeForSearch(street)
-        if (normStreet.length < 3 || !normRaw.contains(normStreet)) {
+        if (normStreet.length < 2) {
             return false
+        }
+
+        val isExact = matchType.equals("exact", ignoreCase = true)
+        if (isExact) {
+            // Exige que o logradouro termine com delimitador comum de endereço (vírgula, número, nº, hífen, parêntese, ou fim de linha)
+            val exactPattern = Regex("""(?:\b|^)${Regex.escape(normStreet)}(?:\s*,|\s+\d+|\s+n[ºo°]?\s*|\s*-|\s*\(|\s*$)""", RegexOption.IGNORE_CASE)
+            if (!exactPattern.containsMatchIn(normRaw)) {
+                return false
+            }
+        } else {
+            // Padrão "contém" com limite estrito de palavra (\b) para não confundir "Rua A" com "Rua Anhumas" ou "Rua Arara"
+            val wordPattern = Regex("""(?:\b|^)${Regex.escape(normStreet)}(?:\b|$)""", RegexOption.IGNORE_CASE)
+            if (!wordPattern.containsMatchIn(normRaw)) {
+                return false
+            }
         }
 
         // Se tiver município definido (&), a oferta bruta deve conter também o município
@@ -197,20 +257,22 @@ data class AddressRule(
     }
 
     private fun extractStreetNumber(rawText: String, streetNorm: String): Int? {
-        val idx = rawText.indexOf(streetNorm)
-        if (idx == -1) return null
-        val afterStreet = rawText.substring(idx + streetNorm.length)
+        val pattern = Regex("""(?:\b|^)${Regex.escape(streetNorm)}(?:\b|$)""", RegexOption.IGNORE_CASE)
+        val match = pattern.find(rawText) ?: return null
+        val afterStreet = rawText.substring(match.range.last + 1)
         // Busca padrão de número logo após a rua (ex: ", 2392" ou " 113" ou " nº 450")
         val numMatch = Regex("""(?:,\s*|\s+n[ºo°]?\s*|\s+)(\d{1,5})""").find(afterStreet)
         return numMatch?.groupValues?.get(1)?.toIntOrNull()
     }
 
     companion object {
-        private val ruleRegex = Regex("""^(.*?)(?:\s*&\s*([^\[]+?))?(?:\s*\[\s*([<>]|<=|>=)\s*(\d+)\s*\])?(?:\s*\[.*\])?$""", RegexOption.IGNORE_CASE)
+        private val exactTagRegex = Regex("""\[\s*(=|exact|igual)\s*\]""", RegexOption.IGNORE_CASE)
+        private val ruleRegex = Regex("""^(.*?)(?:\s*&\s*([^\[]+?))?(?:\s*\[\s*([<>]|<=|>=)\s*(\d+)\s*\])?(?:\s*\[.*\])*$""", RegexOption.IGNORE_CASE)
 
         fun parse(entry: String): AddressRule {
             val trimmed = entry.trim()
-            val m = ruleRegex.find(trimmed) ?: return AddressRule(trimmed)
+            val isExact = exactTagRegex.containsMatchIn(trimmed)
+            val m = ruleRegex.find(trimmed) ?: return AddressRule(trimmed, matchType = if (isExact) "exact" else "contains")
             val street = m.groupValues[1].trim()
             val city = m.groupValues.getOrNull(2)?.trim()?.ifEmpty { null }
             val op = m.groupValues.getOrNull(3)?.trim()?.ifEmpty { null }
@@ -221,6 +283,7 @@ data class AddressRule(
                 city = city,
                 operator = if (op != null && num != null) op else null,
                 number = num,
+                matchType = if (isExact) "exact" else "contains",
             )
         }
     }

@@ -344,6 +344,25 @@ void main() {
       expect(ruleTimoteo.matches('Avenida Dr. Timóteo Penteado, 2392 - Picanço, Guarulhos'), isTrue);
       // Número 250 NÃO é > 1000 -> liberado (false)
       expect(ruleTimoteo.matches('Avenida Dr. Timóteo Penteado, 250 - Centro, Guarulhos'), isFalse);
+
+      // 4. Regra "Rua A" não deve confundir com "Rua Anhumas" ou "Rua Arara" (Limite de Palavra)
+      final ruleRuaA = AddressRule.parse('Rua A');
+      expect(ruleRuaA.street, equals('Rua A'));
+      expect(ruleRuaA.matchType, equals('contains'));
+      expect(ruleRuaA.matches('Rua A, 120 - Vila Galvão'), isTrue);
+      expect(ruleRuaA.matches('Rua A 45'), isTrue);
+      expect(ruleRuaA.matches('Rua Anhumas, 300'), isFalse);
+      expect(ruleRuaA.matches('Rua Arara, 100'), isFalse);
+      expect(ruleRuaA.matches('Rua Afonso Celso'), isFalse);
+
+      // 5. Regra com correspondência exata [=]
+      final ruleUniaoExact = AddressRule.parse('rua união [=]');
+      expect(ruleUniaoExact.street, equals('rua união'));
+      expect(ruleUniaoExact.matchType, equals('exact'));
+      expect(ruleUniaoExact.toStorageString(), equals('rua união [=]'));
+      expect(ruleUniaoExact.matches('Rua União, 450'), isTrue);
+      expect(ruleUniaoExact.matches('Rua União 12'), isTrue);
+      expect(ruleUniaoExact.matches('Rua União dos Vencedores, 10'), isFalse);
     });
 
     test('Evaluates 99 card from screenshot: R\$ 7,90, 1,85 km, 7 min, Rating 4.94', () {

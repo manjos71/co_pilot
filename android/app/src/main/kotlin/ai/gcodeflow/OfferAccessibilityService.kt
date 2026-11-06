@@ -102,22 +102,16 @@ class OfferAccessibilityService : AccessibilityService() {
                     rawTexts = rawTexts,
                 )
                 val settings = store.settings()
+                val baseEval = DecisionEngine.evaluate(offer, settings)
                 val evaluation = if (matchedBlacklist != null) {
-                    Evaluation(
+                    baseEval.copy(
                         overallStatus = SemaforoStatus.PURPLE,
                         kmStatus = SemaforoStatus.PURPLE,
                         hourStatus = SemaforoStatus.PURPLE,
-                        ratingStatus = SemaforoStatus.GOOD,
                         matchedBlacklist = matchedBlacklist,
-                        perKm = price / totalKm,
-                        perHour = price / (totalMin / 60.0),
-                        totalKm = totalKm,
-                        totalMin = totalMin,
-                        score = 0,
-                        verdict = Verdict.REJECT,
                     )
                 } else {
-                    DecisionEngine.evaluate(offer, settings)
+                    baseEval
                 }
                 val windowBounds = findPlatformWindowBounds(source)
                 android.util.Log.i("CoPilot", "Disparando teste de tarja via Broadcast: $source R$$price, bounds=$windowBounds, status=${evaluation.overallStatus}")
@@ -1448,6 +1442,14 @@ class OfferAccessibilityService : AccessibilityService() {
         if (::overlay.isInitialized) overlay.hideAll()
         lastSignatures.clear()
         nullScansCount.clear()
+    }
+
+    fun notifySettingsChanged(newSettings: Settings) {
+        android.util.Log.i("CoPilot", "Configurações atualizadas no serviço: ${newSettings.blacklistedAddresses.size} endereços indesejados")
+        lastSignatures.clear()
+        dismissedSignatures.clear()
+        dismissedPrices.clear()
+        dismissedUntil.clear()
     }
 
     override fun onDestroy() {

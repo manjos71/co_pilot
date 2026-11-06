@@ -18,12 +18,14 @@ class AddressRule {
     this.city,
     this.operator,
     this.number,
+    this.matchType = 'contains',
   });
 
   String street;
   String? city;
   String? operator; // '<', '>', '<=', '>=' ou null para todos os números
   int? number;
+  String matchType; // 'contains' (padrão) ou 'exact' (nome exato da via)
 
   String get displayDescription {
     final sb = StringBuffer(street.trim());
@@ -32,6 +34,9 @@ class AddressRule {
     }
     if (operator != null && number != null) {
       sb.write(' (nº $operator $number)');
+    }
+    if (matchType == 'exact') {
+      sb.write(' [Exato]');
     }
     return sb.toString();
   }
@@ -44,21 +49,21 @@ class AddressRule {
     if (operator != null && number != null) {
       sb.write(' [$operator $number]');
     }
+    if (matchType == 'exact') {
+      sb.write(' [=]');
+    }
     return sb.toString();
   }
 
   factory AddressRule.parse(String entry) {
     final trimmed = entry.trim();
-    // Suporta: "Rua Flor de Oliveira & Guarulhos [< 500]"
-    // ou "Rua Flor de Oliveira [< 500]"
-    // ou "Rua Flor de Oliveira & Guarulhos"
-    // ou "Rua Flor de Oliveira"
+    final isExact = RegExp(r'\[\s*(=|exact|igual)\s*\]', caseSensitive: false).hasMatch(trimmed);
     final reg = RegExp(
-      r'^(.*?)(?:\s*&\s*([^\[]+?))?(?:\s*\[\s*([<>]|<=|>=)\s*(\d+)\s*\])?(?:\s*\[.*\])?$',
+      r'^(.*?)(?:\s*&\s*([^\[]+?))?(?:\s*\[\s*([<>]|<=|>=)\s*(\d+)\s*\])?(?:\s*\[.*\])*$',
       caseSensitive: false,
     );
     final m = reg.firstMatch(trimmed);
-    if (m == null) return AddressRule(street: trimmed);
+    if (m == null) return AddressRule(street: trimmed, matchType: isExact ? 'exact' : 'contains');
 
     final street = m.group(1)?.trim() ?? trimmed;
     final city = m.group(2)?.trim();
@@ -70,6 +75,7 @@ class AddressRule {
       city: (city != null && city.isNotEmpty) ? city : null,
       operator: (op != null && numVal != null) ? op : null,
       number: numVal,
+      matchType: isExact ? 'exact' : 'contains',
     );
   }
 
@@ -78,6 +84,7 @@ class AddressRule {
         'city': city,
         'operator': operator,
         'number': number,
+        'matchType': matchType,
       };
 
   factory AddressRule.fromMap(Map<dynamic, dynamic> m) {
@@ -86,15 +93,31 @@ class AddressRule {
       city: m['city'] as String?,
       operator: m['operator'] as String?,
       number: (m['number'] as num?)?.toInt(),
+      matchType: (m['matchType'] as String?) ?? 'contains',
     );
   }
 
   bool matches(String text) {
     final normText = _normalize(text);
     final normStreet = _normalize(street);
-    if (normStreet.length < 3 || !normText.contains(normStreet)) {
+    if (normStreet.length < 2) {
       return false;
     }
+
+    if (matchType == 'exact') {
+      final exactReg = RegExp(
+        r'(?:\b|^)' + RegExp.escape(normStreet) + r'(?:\s*,|\s+\d+|\s+n[ºo°]?\s*|\s*-|\s*\(|\s*$)',
+        caseSensitive: false,
+      );
+      if (!exactReg.hasMatch(normText)) return false;
+    } else {
+      final wordReg = RegExp(
+        r'(?:\b|^)' + RegExp.escape(normStreet) + r'(?:\b|$)',
+        caseSensitive: false,
+      );
+      if (!wordReg.hasMatch(normText)) return false;
+    }
+
     if (city != null && city!.trim().isNotEmpty) {
       final normCity = _normalize(city!);
       if (normCity.length >= 3 && !normText.contains(normCity)) {
@@ -394,6 +417,9 @@ class _MapsScreenState extends State<MapsScreen> {
     final activeAddresses = <String>{};
     for (final m in _maps) {
       if (m.enabled) {
+        if (!m.name.startsWith('Mapa ') && m.name.trim().length >= 3) {
+          activeAddresses.add(m.name.trim());
+        }
         activeAddresses.addAll(m.addresses);
       }
     }
@@ -806,6 +832,7 @@ class _MapsScreenState extends State<MapsScreen> {
     final streetCtrl = TextEditingController(text: existingRule?.street ?? '');
     final cityCtrl = TextEditingController(text: existingRule?.city ?? 'Guarulhos');
     String selectedOp = existingRule?.operator ?? 'all'; // 'all', '<', '>', '<=', '>='
+    String selectedMatchType = existingRule?.matchType ?? 'contains'; // 'contains' ou 'exact'
     final numberCtrl = TextEditingController(text: existingRule?.number?.toString() ?? '');
 
     showDialog(
@@ -858,6 +885,68 @@ class _MapsScreenState extends State<MapsScreen> {
                     isDense: true,
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                   ),
+                ),
+                const SizedBox(height: 14),
+
+                const Text(
+                  'Tipo de Correspondência do Nome:',
+                  style: TextStyle(color: Neon.textDim, fontSize: 12, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: InkWell(
+                        onTap: () => setDlgState(() => selectedMatchType = 'contains'),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+                          decoration: BoxDecoration(
+                            color: selectedMatchType == 'contains' ? const Color(0xFF7C3AED).withValues(alpha: 0.25) : Neon.surface,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: selectedMatchType == 'contains' ? const Color(0xFFC084FC) : Colors.white12,
+                              width: 1.5,
+                            ),
+                          ),
+                          child: const Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Contém (Padrão)', style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold)),
+                              SizedBox(height: 2),
+                              Text('Palavra inteira na via', style: TextStyle(color: Neon.textDim, fontSize: 11)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: InkWell(
+                        onTap: () => setDlgState(() => selectedMatchType = 'exact'),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+                          decoration: BoxDecoration(
+                            color: selectedMatchType == 'exact' ? const Color(0xFF7C3AED).withValues(alpha: 0.25) : Neon.surface,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: selectedMatchType == 'exact' ? const Color(0xFFC084FC) : Colors.white12,
+                              width: 1.5,
+                            ),
+                          ),
+                          child: const Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Igual (Exato)', style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold)),
+                              SizedBox(height: 2),
+                              Text('Nome exato do logradouro', style: TextStyle(color: Neon.textDim, fontSize: 11)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 16),
 
@@ -961,6 +1050,7 @@ class _MapsScreenState extends State<MapsScreen> {
                         city: cityText.isNotEmpty ? cityText : null,
                         operator: (opVal != null && numVal != null) ? opVal : null,
                         number: (opVal != null) ? numVal : null,
+                        matchType: selectedMatchType,
                       ),
                     );
                   } else {
@@ -968,6 +1058,7 @@ class _MapsScreenState extends State<MapsScreen> {
                     existingRule.city = cityText.isNotEmpty ? cityText : null;
                     existingRule.operator = (opVal != null && numVal != null) ? opVal : null;
                     existingRule.number = (opVal != null) ? numVal : null;
+                    existingRule.matchType = selectedMatchType;
                   }
                 });
                 _saveMaps();
@@ -1251,16 +1342,22 @@ class _MapsScreenState extends State<MapsScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Row(
-                      children: [
-                        Icon(Icons.touch_app, color: Color(0xFFC084FC), size: 18),
-                        SizedBox(width: 6),
-                        Text(
-                          'Contorno Delimitado (Estilo Google Earth)',
-                          style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w800),
-                        ),
-                      ],
+                    const Expanded(
+                      child: Row(
+                        children: [
+                          Icon(Icons.touch_app, color: Color(0xFFC084FC), size: 18),
+                          SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Contorno Delimitado (Estilo Google Earth)',
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     ElevatedButton.icon(
                       onPressed: () => setState(() => _isFullscreen = true),
                       icon: const Icon(Icons.fullscreen, color: Colors.white, size: 16),
@@ -1378,91 +1475,225 @@ class _MapsScreenState extends State<MapsScreen> {
                   Column(
                     children: currentMap.rules.map((rule) {
                       final hasCondition = rule.operator != null && rule.number != null;
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: Neon.surface,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: hasCondition ? Neon.cyan.withValues(alpha: 0.5) : Colors.white12,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(6),
+                      return LayoutBuilder(
+                        builder: (context, constraints) {
+                          final isCompact = constraints.maxWidth < 460;
+                          if (isCompact) {
+                            // Modo Retrato / Estreito: Títulos e badges ocupam largura total, botões de ação abaixo!
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                               decoration: BoxDecoration(
-                                color: hasCondition
-                                    ? Neon.cyan.withValues(alpha: 0.2)
-                                    : const Color(0xFF7C3AED).withValues(alpha: 0.25),
-                                shape: BoxShape.circle,
+                                color: Neon.surface,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: hasCondition ? Neon.cyan.withValues(alpha: 0.5) : Colors.white12,
+                                ),
                               ),
-                              child: Icon(
-                                hasCondition ? Icons.filter_alt_outlined : Icons.block,
-                                size: 16,
-                                color: hasCondition ? Neon.cyan : const Color(0xFFC084FC),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Flexible(
-                                        child: Text(
-                                          rule.street,
-                                          style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700),
+                                      Container(
+                                        padding: const EdgeInsets.all(6),
+                                        decoration: BoxDecoration(
+                                          color: hasCondition
+                                              ? Neon.cyan.withValues(alpha: 0.2)
+                                              : const Color(0xFF7C3AED).withValues(alpha: 0.25),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: Icon(
+                                          hasCondition ? Icons.filter_alt_outlined : Icons.block,
+                                          size: 16,
+                                          color: hasCondition ? Neon.cyan : const Color(0xFFC084FC),
                                         ),
                                       ),
-                                      if (rule.city != null && rule.city!.isNotEmpty) ...[
-                                        const SizedBox(width: 6),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFF15803D).withValues(alpha: 0.25),
-                                            borderRadius: BorderRadius.circular(4),
-                                            border: Border.all(color: const Color(0xFF86EFAC)),
-                                          ),
-                                          child: Text(
-                                            '& ${rule.city}',
-                                            style: const TextStyle(color: Color(0xFF86EFAC), fontSize: 10.5, fontWeight: FontWeight.bold),
-                                          ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Wrap(
+                                              crossAxisAlignment: WrapCrossAlignment.center,
+                                              spacing: 6,
+                                              runSpacing: 4,
+                                              children: [
+                                                Text(
+                                                  rule.street,
+                                                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700),
+                                                ),
+                                                if (rule.city != null && rule.city!.isNotEmpty)
+                                                  Container(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                                    decoration: BoxDecoration(
+                                                      color: const Color(0xFF15803D).withValues(alpha: 0.25),
+                                                      borderRadius: BorderRadius.circular(4),
+                                                      border: Border.all(color: const Color(0xFF86EFAC)),
+                                                    ),
+                                                    child: Text(
+                                                      '& ${rule.city}',
+                                                      style: const TextStyle(color: Color(0xFF86EFAC), fontSize: 10.5, fontWeight: FontWeight.bold),
+                                                    ),
+                                                  ),
+                                                if (rule.matchType == 'exact')
+                                                  Container(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                                    decoration: BoxDecoration(
+                                                      color: const Color(0xFF7C3AED).withValues(alpha: 0.25),
+                                                      borderRadius: BorderRadius.circular(4),
+                                                      border: Border.all(color: const Color(0xFFC084FC)),
+                                                    ),
+                                                    child: const Text(
+                                                      'Exato',
+                                                      style: TextStyle(color: Color(0xFFC084FC), fontSize: 10.5, fontWeight: FontWeight.bold),
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 3),
+                                            if (!hasCondition)
+                                              const Text(
+                                                'Bloqueado em toda a rua (todos os números)',
+                                                style: TextStyle(color: Neon.textDim, fontSize: 11),
+                                              )
+                                            else
+                                              Text(
+                                                'Bloqueado se nº ${rule.operator} ${rule.number}',
+                                                style: const TextStyle(color: Neon.cyan, fontSize: 11, fontWeight: FontWeight.bold),
+                                              ),
+                                          ],
                                         ),
-                                      ],
+                                      ),
                                     ],
                                   ),
-                                  const SizedBox(height: 2),
-                                  if (!hasCondition)
-                                    const Text(
-                                      'Bloqueado em toda a rua (todos os números)',
-                                      style: TextStyle(color: Neon.textDim, fontSize: 11),
-                                    )
-                                  else
-                                    Text(
-                                      'Bloqueado se nº ${rule.operator} ${rule.number}',
-                                      style: const TextStyle(color: Neon.cyan, fontSize: 11, fontWeight: FontWeight.bold),
-                                    ),
+                                  const SizedBox(height: 6),
+                                  const Divider(color: Colors.white10, height: 1),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    children: [
+                                      TextButton.icon(
+                                        onPressed: () => _openRuleConfigDialog(rule),
+                                        icon: const Icon(Icons.tune, size: 16, color: Color(0xFFC084FC)),
+                                        label: const Text('CONFIGURAR', style: TextStyle(color: Color(0xFFC084FC), fontSize: 11.5, fontWeight: FontWeight.bold)),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      TextButton.icon(
+                                        onPressed: () {
+                                          setState(() => currentMap.rules.remove(rule));
+                                          _saveMaps();
+                                        },
+                                        icon: const Icon(Icons.delete_outline, size: 16, color: Neon.red),
+                                        label: const Text('EXCLUIR', style: TextStyle(color: Neon.red, fontSize: 11.5, fontWeight: FontWeight.bold)),
+                                      ),
+                                    ],
+                                  ),
                                 ],
                               ),
+                            );
+                          }
+
+                          // Modo Paisagem / Tela Larga (>= 460): layout horizontal como na Imagem 1
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: Neon.surface,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: hasCondition ? Neon.cyan.withValues(alpha: 0.5) : Colors.white12,
+                              ),
                             ),
-                            IconButton(
-                              icon: const Icon(Icons.tune, size: 18, color: Color(0xFFC084FC)),
-                              tooltip: 'Configurar logradouro e números',
-                              onPressed: () => _openRuleConfigDialog(rule),
+                            child: Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(6),
+                                  decoration: BoxDecoration(
+                                    color: hasCondition
+                                        ? Neon.cyan.withValues(alpha: 0.2)
+                                        : const Color(0xFF7C3AED).withValues(alpha: 0.25),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(
+                                    hasCondition ? Icons.filter_alt_outlined : Icons.block,
+                                    size: 16,
+                                    color: hasCondition ? Neon.cyan : const Color(0xFFC084FC),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Wrap(
+                                        crossAxisAlignment: WrapCrossAlignment.center,
+                                        spacing: 6,
+                                        runSpacing: 4,
+                                        children: [
+                                          Text(
+                                            rule.street,
+                                            style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700),
+                                          ),
+                                          if (rule.city != null && rule.city!.isNotEmpty)
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFF15803D).withValues(alpha: 0.25),
+                                                borderRadius: BorderRadius.circular(4),
+                                                border: Border.all(color: const Color(0xFF86EFAC)),
+                                              ),
+                                              child: Text(
+                                                '& ${rule.city}',
+                                                style: const TextStyle(color: Color(0xFF86EFAC), fontSize: 10.5, fontWeight: FontWeight.bold),
+                                              ),
+                                            ),
+                                          if (rule.matchType == 'exact')
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFF7C3AED).withValues(alpha: 0.25),
+                                                borderRadius: BorderRadius.circular(4),
+                                                border: Border.all(color: const Color(0xFFC084FC)),
+                                              ),
+                                              child: const Text(
+                                                'Exato',
+                                                style: TextStyle(color: Color(0xFFC084FC), fontSize: 10.5, fontWeight: FontWeight.bold),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 2),
+                                      if (!hasCondition)
+                                        const Text(
+                                          'Bloqueado em toda a rua (todos os números)',
+                                          style: TextStyle(color: Neon.textDim, fontSize: 11),
+                                        )
+                                      else
+                                        Text(
+                                          'Bloqueado se nº ${rule.operator} ${rule.number}',
+                                          style: const TextStyle(color: Neon.cyan, fontSize: 11, fontWeight: FontWeight.bold),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.tune, size: 18, color: Color(0xFFC084FC)),
+                                  tooltip: 'Configurar logradouro e números',
+                                  onPressed: () => _openRuleConfigDialog(rule),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outline, size: 18, color: Neon.red),
+                                  tooltip: 'Remover logradouro',
+                                  onPressed: () {
+                                    setState(() => currentMap.rules.remove(rule));
+                                    _saveMaps();
+                                  },
+                                ),
+                              ],
                             ),
-                            IconButton(
-                              icon: const Icon(Icons.delete_outline, size: 18, color: Neon.red),
-                              tooltip: 'Remover logradouro',
-                              onPressed: () {
-                                setState(() => currentMap.rules.remove(rule));
-                                _saveMaps();
-                              },
-                            ),
-                          ],
-                        ),
+                          );
+                        },
                       );
                     }).toList(),
                   ),

@@ -198,15 +198,32 @@ data class Settings(
 /** Armazenamento local (SharedPreferences). Nada sai do aparelho. */
 class Store(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("copilot", Context.MODE_PRIVATE)
-    @Volatile
-    private var cachedSettings: Settings? = null
+
+    companion object {
+        @Volatile
+        var sharedCachedSettings: Settings? = null
+        private const val MAX_HISTORY = 200
+    }
+
+    private val prefChangeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "settings_v2") {
+            val json = prefs.getString("settings_v2", null)
+            val updated = if (json != null) Settings.fromJson(json) else null
+            sharedCachedSettings = updated
+            OfferAccessibilityService.instance?.notifySettingsChanged(updated ?: Settings())
+        }
+    }
+
+    init {
+        prefs.registerOnSharedPreferenceChangeListener(prefChangeListener)
+    }
 
     fun settings(): Settings {
-        cachedSettings?.let { return it }
+        sharedCachedSettings?.let { return it }
         val json = prefs.getString("settings_v2", null)
         if (json != null) {
             val s = Settings.fromJson(json)
-            cachedSettings = s
+            sharedCachedSettings = s
             return s
         }
         // Migração suave das configurações antigas, se houverem
@@ -225,12 +242,12 @@ class Store(context: Context) {
             return s
         }
         val s = Settings()
-        cachedSettings = s
+        sharedCachedSettings = s
         return s
     }
 
     fun save(s: Settings) {
-        cachedSettings = s
+        sharedCachedSettings = s
         prefs.edit()
             .putString("settings_v2", s.toJson())
             // Mantém chaves antigas sincronizadas por segurança
@@ -238,6 +255,7 @@ class Store(context: Context) {
             .putFloat("minPerHour", s.global.horaBom.toFloat())
             .putBoolean("overlayEnabled", s.overlayEnabled)
             .apply()
+        OfferAccessibilityService.instance?.notifySettingsChanged(s)
     }
 
     @Synchronized
@@ -497,9 +515,5 @@ class Store(context: Context) {
         } catch (e: Exception) {
             mapOf("success" to false, "message" to "Erro ao restaurar: ${e.message}")
         }
-    }
-
-    private companion object {
-        const val MAX_HISTORY = 200
     }
 }

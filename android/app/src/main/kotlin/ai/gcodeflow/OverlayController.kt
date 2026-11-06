@@ -216,10 +216,17 @@ class OverlayController(private val context: Context) {
             } else {
                 "${e.totalMin}min"
             }
+            val isInDrive = source.equals("inDrive", ignoreCase = true)
             val infoText = TextView(context).apply {
-                text = "${"%.1f".format(e.totalKm)}km - $timeDisplay"
+                val baseInfo = "${"%.1f".format(e.totalKm)}km - $timeDisplay"
+                text = if (isInDrive) {
+                    val pOffer = if (offer.price % 1.0 == 0.0) offer.price.toInt().toString() else "%.1f".format(offer.price).replace(',', '.')
+                    "$baseInfo (Oferta R$ $pOffer • ${"%.2f".format(e.perKm).replace(',', '.')}/km)"
+                } else {
+                    baseInfo
+                }
                 setTextColor(fgColor)
-                textSize = if (isCompact) 14.5f else 16f
+                textSize = if (isCompact) 12.5f else 14.5f
                 typeface = Typeface.DEFAULT_BOLD
                 layoutParams = LinearLayout.LayoutParams(
                     0,
@@ -308,53 +315,46 @@ class OverlayController(private val context: Context) {
                 )
             }
 
-            val isInDrive = source.equals("inDrive", ignoreCase = true)
             if (isInDrive && e.inDriveMinOffer != null && e.inDriveIdealOffer != null) {
-                // Caixa 1: $/Km
-                val kmBox = createMetricBox(
-                    label = "$/Km",
-                    value = "%.2f".format(e.perKm).replace(',', '.'),
-                    weight = 1.0f,
-                    marginEndDp = if (isCompact) 2 else 3,
-                    isCompact = isCompact,
-                    fgColor = fgColor,
-                    strokeColor = strokeColor,
-                    boxBgColor = boxBgColor,
-                    labelTextSize = if (isCompact) 10f else 11.5f,
-                    valueTextSize = if (isCompact) 15f else 18f,
-                )
-                metricsRow.addView(kmBox)
-
-                // Caixa 2: Oferta Mínima (para atingir o R$/hora mínimo configurado para inDrive)
+                // Para inDrive: Exibe 2 caixas de contra-ofertas (Oferta Mínima e Valor Ideal),
+                // cada uma acompanhada do seu respectivo $/Km sob a cifra em R$.
                 val minPrice = kotlin.math.ceil(e.inDriveMinOffer).toInt()
+                val minPerKm = e.inDriveMinPerKm ?: (minPrice / e.totalKm)
+                val minPerKmStr = "%.2f/km".format(minPerKm).replace(',', '.')
+
                 val minBox = createMetricBox(
                     label = "Oferta Mín.",
                     value = "R$ $minPrice",
-                    weight = 1.15f,
-                    marginEndDp = if (isCompact) 2 else 3,
-                    marginStartDp = if (isCompact) 2 else 3,
+                    subValue = minPerKmStr,
+                    weight = 1.0f,
+                    marginEndDp = if (isCompact) 3 else 4,
                     isCompact = isCompact,
                     fgColor = fgColor,
                     strokeColor = if (isYellow) strokeColor else Color.parseColor("#F59E0B"),
                     boxBgColor = boxBgColor,
-                    labelTextSize = if (isCompact) 10f else 11.5f,
-                    valueTextSize = if (isCompact) 15f else 18f,
+                    labelTextSize = if (isCompact) 10.5f else 12f,
+                    valueTextSize = if (isCompact) 17f else 20f,
+                    subValueTextSize = if (isCompact) 11f else 12f,
                 )
                 metricsRow.addView(minBox)
 
-                // Caixa 3: Valor Ideal (para atingir o R$/hora maior configurado para inDrive)
                 val idealPrice = kotlin.math.ceil(e.inDriveIdealOffer).toInt()
+                val idealPerKm = e.inDriveIdealPerKm ?: (idealPrice / e.totalKm)
+                val idealPerKmStr = "%.2f/km".format(idealPerKm).replace(',', '.')
+
                 val idealBox = createMetricBox(
                     label = "Valor Ideal",
                     value = "R$ $idealPrice",
-                    weight = 1.15f,
-                    marginStartDp = if (isCompact) 2 else 3,
+                    subValue = idealPerKmStr,
+                    weight = 1.0f,
+                    marginStartDp = if (isCompact) 3 else 4,
                     isCompact = isCompact,
                     fgColor = fgColor,
                     strokeColor = if (isYellow) strokeColor else Color.parseColor("#22C55E"),
                     boxBgColor = boxBgColor,
-                    labelTextSize = if (isCompact) 10f else 11.5f,
-                    valueTextSize = if (isCompact) 15f else 18f,
+                    labelTextSize = if (isCompact) 10.5f else 12f,
+                    valueTextSize = if (isCompact) 17f else 20f,
+                    subValueTextSize = if (isCompact) 11f else 12f,
                 )
                 metricsRow.addView(idealBox)
             } else {
@@ -496,6 +496,7 @@ class OverlayController(private val context: Context) {
         label: String,
         value: String,
         weight: Float,
+        subValue: String? = null,
         marginStartDp: Int = 0,
         marginEndDp: Int = 0,
         isCompact: Boolean = false,
@@ -504,6 +505,7 @@ class OverlayController(private val context: Context) {
         boxBgColor: Int = Color.parseColor("#1FFFFFFF"),
         labelTextSize: Float? = null,
         valueTextSize: Float? = null,
+        subValueTextSize: Float? = null,
     ): LinearLayout {
         val col = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -554,6 +556,25 @@ class OverlayController(private val context: Context) {
             gravity = Gravity.CENTER
         }
         box.addView(valueTv)
+
+        if (!subValue.isNullOrBlank()) {
+            val subTv = TextView(context).apply {
+                text = subValue
+                setTextColor(fgColor)
+                textSize = subValueTextSize ?: (if (isCompact) 10.5f else 12f)
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                alpha = 0.85f
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    topMargin = dp(if (isCompact) 1 else 2)
+                }
+            }
+            box.addView(subTv)
+        }
+
         col.addView(box)
 
         return col
