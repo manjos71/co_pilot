@@ -32,6 +32,18 @@ object OfferParser {
         RegexOption.IGNORE_CASE,
     )
 
+    // Preço exato da Uber quando acompanhado da taxa estimada por km (ex: "R$ 17,42 | Est. de R$2,23/km")
+    private val uberPriceWithEstKmRe = Regex(
+        """R\$\s*(\d+(?:\.\d{3})*|\d+)(?:[.,](\d{1,2}))?\s*(?:\||\r?\n|\s)*\s*Est\.?\s*de\s*R\$\s*(\d+(?:[.,]\d+)?)\s*/\s*km""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    // Elementos de cabeçalho e navegação do app da Uber onde o saldo do motorista costuma ficar posicionado
+    private val headerBalanceContextRe = Regex(
+        """\b(página inicial|pesquisar locais|recursos de segurança|reporte um problema|tendências de ganhos|uber pro|preferências|você está offline|procurando viagens|menu|caixa de entrada)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
     // Preço específico no inDrive quando a corrida é selecionada (botão "Aceitar por R$ 28" ou "R$ 60 Preço justo")
     private val inDriveSelectedPriceRe = Regex(
         """aceitar\s+por\s*[-–•·|/\\,\s]*(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*|\d+)(?:[.,](\d{1,2}))?""",
@@ -230,6 +242,17 @@ object OfferParser {
     )
 
     private fun parsePrice(texts: List<String>, joined: String, source: String): Double? {
+        // 0. Prioridade Absoluta na Uber: Preço acompanhado de "Est. de R$X,XX/km" (ex: "R$ 17,42 | Est. de R$2,23/km")
+        // Garante 100% de precisão mesmo se o saldo diário do motorista estiver visível no topo da tela!
+        if (source.equals("Uber", ignoreCase = true)) {
+            uberPriceWithEstKmRe.find(joined)?.let { m ->
+                val intPart = m.groupValues[1].replace(".", "")
+                val cents = m.groupValues[2].padEnd(2, '0').ifEmpty { "00" }
+                val p = "$intPart.$cents".toDoubleOrNull()
+                if (p != null && p >= 4.0) return p
+            }
+        }
+
         // Se for inDrive, prioriza o preço do botão de aceitação ("Aceitar por R$ 28") ou "R$ 60 Preço justo"
         if (source.equals("inDrive", ignoreCase = true)) {
             inDriveSelectedPriceRe.find(joined)?.let { m ->
@@ -256,7 +279,7 @@ object OfferParser {
         val candidatePrices = ArrayList<Double>()
 
         // 1. Prioridade: busca nos elementos de texto individuais (isolamento total contra contaminação entre views)
-        for (item in texts) {
+        for ((idx, item) in texts.withIndex()) {
             val itemTrimmed = item.trim()
             if (itemTrimmed.isEmpty()) continue
             val itemLower = itemTrimmed.lowercase()
@@ -269,6 +292,18 @@ object OfferParser {
             // Ignora ganhos/saldo diários do motorista ("Hoje R$ 7,00", "Saldo", "Ganhos")
             if (earningsKeywordsRe.containsMatchIn(itemLower)) {
                 continue
+            }
+
+            // Se for Uber, verifica se o texto está localizado na área de cabeçalho (próximo a "Página inicial", "Pesquisar locais", etc):
+            if (source.equals("Uber", ignoreCase = true)) {
+                val start = maxOf(0, idx - 2)
+                val end = minOf(texts.size, idx + 3)
+                val neighbors = (start until end).filter { it != idx }.map { texts[it].lowercase() }
+                val isNearHeader = neighbors.any { n -> headerBalanceContextRe.containsMatchIn(n) }
+                val isNearCardAction = neighbors.any { n -> n.contains("uberx") || n.contains("comfort") || n.contains("black") || n.contains("aceitar") || n.contains("parada") || n.contains("minuto") }
+                if (isNearHeader && !isNearCardAction) {
+                    continue // Ignora o saldo no cabeçalho
+                }
             }
 
             // Ignora bônus, adicional ou pedágio incluído (ex: "+R$ 1,75 incluído", "pedágio", "bônus", "dinâmica incl.", "recompensa", "taxa de parada")
@@ -307,8 +342,10 @@ object OfferParser {
             }
         }
 
+        // Em cartões de corrida, o valor da oferta fica posicionado no card (últimos elementos da hierarquia).
+        // NUNCA usamos maxOrNull() pois o saldo diário acumulado do motorista (ex: R$ 80, R$ 150) é maior que a corrida!
         if (candidatePrices.isNotEmpty()) {
-            return candidatePrices.maxOrNull()
+            return candidatePrices.lastOrNull()
         }
 
         // 2. Fallback: avalia segmentos do texto concatenado delimitados por '|'
@@ -340,7 +377,8 @@ object OfferParser {
                 segment.contains("pedagio") ||
                 segment.contains("bônus") ||
                 segment.contains("bonus") ||
-                earningsKeywordsRe.containsMatchIn(segment)
+                earningsKeywordsRe.containsMatchIn(segment) ||
+                headerBalanceContextRe.containsMatchIn(segment)
             ) {
                 continue
             }
@@ -353,7 +391,7 @@ object OfferParser {
             }
         }
 
-        return candidatePrices.maxOrNull()
+        return candidatePrices.lastOrNull()
     }
 
     /**

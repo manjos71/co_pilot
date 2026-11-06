@@ -1279,6 +1279,21 @@ class OfferAccessibilityService : AccessibilityService() {
 
         val txt = node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
         val desc = node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+
+        // Filtra a pílula de saldo diário da Uber/99 no topo da tela (ex: "R$ 25,96" na barra superior)
+        // O card de corrida NUNCA fica no topo da tela (y < 100dp); apenas o saldo diário do motorista fica lá.
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        val isTopBar = r.top < dp(100) && r.bottom < dp(160)
+        val isPriceOnly = (txt != null && isStandalonePrice(txt)) || (desc != null && isStandalonePrice(desc))
+        if (isTopBar && isPriceOnly) {
+            // Ignora o saldo acumulado no topo da tela para não contaminar o valor da corrida
+            for (i in 0 until node.childCount) {
+                collect(node.getChild(i), out, depth + 1)
+            }
+            return
+        }
+
         if (txt != null) {
             out.add(txt)
         }
@@ -1288,6 +1303,11 @@ class OfferAccessibilityService : AccessibilityService() {
         for (i in 0 until node.childCount) {
             collect(node.getChild(i), out, depth + 1)
         }
+    }
+
+    private fun isStandalonePrice(t: String): Boolean {
+        val s = t.trim()
+        return (s.startsWith("R$") || s.startsWith("R\$")) && Regex("""^R\$\s*\d+([.,]\d{2})?$""", RegexOption.IGNORE_CASE).matches(s)
     }
 
     /**
