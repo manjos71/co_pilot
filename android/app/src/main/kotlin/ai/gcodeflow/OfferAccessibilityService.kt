@@ -72,6 +72,10 @@ class OfferAccessibilityService : AccessibilityService() {
     private var currentInDriveRideKey: String? = null
     private var inDrivePendingScanRunnable: Runnable? = null
 
+    // Varredura pós-animação para cards da Uber
+    private var uberPendingScanRunnable: Runnable? = null
+    private var lastUberPartialScanAt = 0L
+
     private val testReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == "ai.gcodeflow.TEST_OVERLAY" || intent?.action == "ai.gcodeflow.copilot.TEST_OVERLAY") {
@@ -369,6 +373,8 @@ class OfferAccessibilityService : AccessibilityService() {
         if (offer == null) {
             texts.clear()
             val collectedRoots = HashSet<Int>()
+            val allSourceTexts = ArrayList<String>(256)
+            var bestBounds: Rect? = null
             try {
                 for (window in windows) {
                     val r = Rect()
@@ -381,9 +387,12 @@ class OfferAccessibilityService : AccessibilityService() {
                     if (rootPkg.isNotEmpty() && !isSameApp(rootPkg, source)) continue
                     if (!collectedRoots.add(root.hashCode())) continue
 
+                    if (bestBounds == null) bestBounds = r
+
                     val winTexts = ArrayList<String>(128)
                     collect(root, winTexts, 0)
                     if (winTexts.isNotEmpty()) {
+                        allSourceTexts.addAll(winTexts)
                         if (texts.isEmpty()) {
                             texts.addAll(winTexts)
                         }
@@ -397,6 +406,19 @@ class OfferAccessibilityService : AccessibilityService() {
                         }
                     }
                 }
+
+                // Se nenhuma janela isolada conteve a oferta completa, tenta com a soma de todas as janelas do app:
+                if (offer == null && allSourceTexts.isNotEmpty()) {
+                    val parsed = OfferParser.parse(allSourceTexts, source)
+                    if (parsed != null) {
+                        offer = parsed
+                        detectedBounds = bestBounds
+                        texts.clear()
+                        texts.addAll(allSourceTexts)
+                    } else if (texts.isEmpty()) {
+                        texts.addAll(allSourceTexts)
+                    }
+                }
             } catch (e: Exception) {
                 android.util.Log.w("CoPilot", "Erro no Nível 3 (windows): ${e.message}")
             }
@@ -404,8 +426,12 @@ class OfferAccessibilityService : AccessibilityService() {
 
         // Regra de Exclusão: Telas de Reserva (Uber Reserve / Próxima reserva / Viagens reservadas)
         // Telas de reservas não devem exibir overlay nem ser tratadas como corridas ativas/embarque!
-        if (isReservaScreen(texts)) {
-            android.util.Log.i("CoPilot", "Tela com palavra-chave 'reserva'/'reserve' detectada em $source. Ignorando completamente!")
+        // Apenas aplica se nenhuma oferta instantânea foi detectada e a tela é comprovadamente de corrida agendada:
+        if (offer == null && isReservaScreen(texts)) {
+            if (now - lastDebugLogAt > 2000L) {
+                lastDebugLogAt = now
+                android.util.Log.i("CoPilot", "Tela de corrida agendada/reserva detectada em $source. Ignorando.")
+            }
             if (::overlay.isInitialized && overlay.isShowing(source)) {
                 overlay.hide(source)
                 lastSignatures.remove(platformKey)
@@ -461,6 +487,12 @@ class OfferAccessibilityService : AccessibilityService() {
 
         // Se após todos os níveis nenhuma oferta foi identificada:
         if (offer == null) {
+            // Suporte especial para cards da Uber em animação / leitura parcial:
+            // Se detectamos o cabeçalho do card sem os trechos completos, agenda varredura rápida em 150ms:
+            if (source.equals("Uber", ignoreCase = true)) {
+                checkUberPartialScan(source, texts, detectedBounds ?: findPlatformWindowBounds("Uber"))
+            }
+
             // Suporte visual ao inDrive:
             // Como os retângulos de embarque e viagem do Google Maps são desenhados diretamente no Canvas
             // e não expostos na árvore de acessibilidade, aciona OCR imediato da tela quando os 3s de zoom já passaram
@@ -548,6 +580,98 @@ class OfferAccessibilityService : AccessibilityService() {
         } else {
             android.util.Log.i("CoPilot", "Pinos do inDrive desenhados no canvas do mapa. Acionando OCR na tela...")
             scanInDriveViaOcr(detectedBounds ?: findPlatformWindowBounds("inDrive"))
+        }
+    }
+
+    private fun checkUberPartialScan(source: String, texts: List<String>, bounds: Rect?) {
+        if (!source.equals("Uber", ignoreCase = true)) return
+        val joined = texts.joinToString(" | ")
+        val hasCategory = Regex("""\b(uberx|comfort|black|flash|prioridade|exclusivo|radar)\b""", RegexOption.IGNORE_CASE).containsMatchIn(joined)
+        val hasPriceOrEst = joined.contains("R$") || joined.contains("Est. de", ignoreCase = true)
+        if (hasCategory && hasPriceOrEst) {
+            val now = System.currentTimeMillis()
+            if (now - lastUberPartialScanAt > 800L) {
+                lastUberPartialScanAt = now
+                android.util.Log.i("CoPilot", "Card Uber em animação/leitura parcial detectado (${texts.size} textos). Agendando varredura rápida em 150ms...")
+                uberPendingScanRunnable?.let { mainHandler.removeCallbacks(it) }
+                val runnable = Runnable {
+                    uberPendingScanRunnable = null
+                    scanUberNow(bounds)
+                }
+                uberPendingScanRunnable = runnable
+                mainHandler.postDelayed(runnable, 150L)
+            }
+        }
+    }
+
+    private fun scanUberNow(targetBounds: Rect?) {
+        if (!::overlay.isInitialized) return
+        val settings = store.settings()
+        if (!settings.overlayEnabled || !settings.uberEnabled) return
+
+        var offer: Offer? = null
+        val texts = ArrayList<String>(128)
+        var detectedBounds = targetBounds
+
+        val activeRoot = rootInActiveWindow
+        if (activeRoot != null) {
+            val rootPkg = activeRoot.packageName?.toString() ?: ""
+            if (isSameApp(rootPkg, "Uber") && !isOurApp(rootPkg)) {
+                collect(activeRoot, texts, 0)
+                if (texts.isNotEmpty()) {
+                    offer = OfferParser.parse(texts, "Uber")
+                    if (offer != null) {
+                        val r = Rect()
+                        activeRoot.getBoundsInScreen(r)
+                        if (r.width() >= dp(180) && r.height() >= dp(180)) {
+                            detectedBounds = r
+                        }
+                    }
+                }
+            }
+        }
+
+        if (offer == null) {
+            val collectedRoots = HashSet<Int>()
+            val allSourceTexts = ArrayList<String>(256)
+            for (window in windows) {
+                val r = Rect()
+                window.getBoundsInScreen(r)
+                if (r.width() < dp(180) || r.height() < dp(180)) continue
+                val root = window.root ?: continue
+                val p = root.packageName?.toString() ?: ""
+                if (!isSameApp(p, "Uber") || isOurApp(p) || !collectedRoots.add(root.hashCode())) continue
+
+                if (detectedBounds == null) detectedBounds = r
+
+                val winTexts = ArrayList<String>(128)
+                collect(root, winTexts, 0)
+                if (winTexts.isNotEmpty()) {
+                    allSourceTexts.addAll(winTexts)
+                    val parsed = OfferParser.parse(winTexts, "Uber")
+                    if (parsed != null) {
+                        offer = parsed
+                        detectedBounds = r
+                        texts.clear()
+                        texts.addAll(winTexts)
+                        break
+                    }
+                }
+            }
+
+            if (offer == null && allSourceTexts.isNotEmpty()) {
+                val parsed = OfferParser.parse(allSourceTexts, "Uber")
+                if (parsed != null) {
+                    offer = parsed
+                    texts.clear()
+                    texts.addAll(allSourceTexts)
+                }
+            }
+        }
+
+        if (offer != null) {
+            android.util.Log.i("CoPilot", "✅ Oferta Uber detectada via varredura pós-animação (+150ms): R$ ${offer.price}, ${(offer.pickupKm + offer.tripKm)}km, ${(offer.pickupMin + offer.tripMin)}min")
+            handleDetectedOffer("Uber", offer, detectedBounds)
         }
     }
 
@@ -1040,22 +1164,19 @@ class OfferAccessibilityService : AccessibilityService() {
     }
 
     private fun isReservaScreen(texts: List<String>): Boolean {
-        for (t in texts) {
-            val s = t.lowercase()
-            if (s.contains("reserva") || s.contains("reserve")) return true
-        }
-        return false
+        return OfferParser.isScheduledReservation(texts)
     }
 
     private fun isReservaEventOrWindow(event: AccessibilityEvent): Boolean {
+        val eventTexts = ArrayList<String>()
         for (t in event.text) {
-            val s = t.toString().lowercase()
-            if (s.contains("reserva") || s.contains("reserve")) return true
+            eventTexts.add(t.toString())
         }
         event.contentDescription?.let {
-            val s = it.toString().lowercase()
-            if (s.contains("reserva") || s.contains("reserve")) return true
+            eventTexts.add(it.toString())
         }
+        if (eventTexts.isNotEmpty() && isReservaScreen(eventTexts)) return true
+
         try {
             val node = event.source
             if (node != null) {
@@ -1333,6 +1454,8 @@ class OfferAccessibilityService : AccessibilityService() {
         try {
             unregisterReceiver(testReceiver)
         } catch (_: Exception) {}
+        uberPendingScanRunnable?.let { mainHandler.removeCallbacks(it) }
+        uberPendingScanRunnable = null
         if (::overlay.isInitialized) overlay.hideAll()
         if (instance === this) instance = null
         lastSignatures.clear()

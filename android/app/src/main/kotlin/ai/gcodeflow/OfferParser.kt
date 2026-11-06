@@ -116,15 +116,47 @@ object OfferParser {
         RegexOption.IGNORE_CASE,
     )
 
+    fun isScheduledReservation(texts: List<String>, joined: String = texts.joinToString(" | ")): Boolean {
+        val lower = joined.lowercase()
+
+        // Se NÃO contém nenhuma menção a reserva, agendada ou reserve, não é reserva
+        val hasMention = lower.contains("reserva") || lower.contains("reserve") || lower.contains("agendad")
+        if (!hasMention) return false
+
+        // Padrões explícitos de corrida agendada / Uber Reserve:
+        val explicitReservePattern = Regex(
+            """\b(uber\s*reserve|comfort\s*reserve|black\s*reserve|corrida\s*reservada|viagem\s*reservada|próxima\s*reserva|proxima\s*reserva|viagem\s*agendada|corrida\s*agendada|partida\s*programada|partida\s*no\s*dia|partida\s*amanh[ãa]|partida\s*às\s*\d{1,2}h|\d{1,2}/\d{1,2}\s*às\s*\d{1,2}h)\b""",
+            RegexOption.IGNORE_CASE
+        )
+
+        if (!explicitReservePattern.containsMatchIn(joined)) {
+            // Apenas menção informativa no fundo (ex: "Agenda de viagens", "14 novas solicitações de reserva", "Promoções + Aeroportos Reservas")
+            // NÃO é uma oferta de reserva!
+            return false
+        }
+
+        // Se possui categoria de corrida instantânea padrão (UberX, Comfort, Black, Flash, 99Pop, etc.)
+        // E NÃO tem "Uber Reserve" / "Comfort Reserve" / "Black Reserve" como tipo de corrida:
+        val isInstantCategory = Regex("""\b(uberx|99pop|99plus|99comfort|99moto|99poupa|99negocia|flash|uberpromo|prioridade)\b""", RegexOption.IGNORE_CASE).containsMatchIn(joined)
+        val hasReserveCategory = Regex("""\b(?:uber|comfort|black)\s*reserve\b""", RegexOption.IGNORE_CASE).containsMatchIn(joined)
+
+        if (isInstantCategory && !hasReserveCategory) {
+            // É uma corrida instantânea legítima com banner informativo no fundo. Permite processar normalmente!
+            return false
+        }
+
+        return true
+    }
+
     fun parse(texts: List<String>, source: String): Offer? {
         if (texts.isEmpty()) return null
         val joined = texts.joinToString(" | ")
 
-        // Regra de Exclusão: Reservas da Uber (Uber Reserve / Próxima reserva / Viagens reservadas)
-        // Reservas são agendadas para horários futuros ou dia seguinte. Não devem ser interpretadas como ofertas de corrida do dia!
-        val hasReservaKeyword = joined.contains("reserva", ignoreCase = true) || joined.contains("reserve", ignoreCase = true)
-        if (hasReservaKeyword) {
-            android.util.Log.i("CoPilot", "Ignorando oferta/tela com palavra-chave 'reserva'/'reserve' em $source")
+        // Regra de Exclusão: Reservas da Uber (Uber Reserve / Próxima reserva / Viagens agendadas futuras)
+        // Reservas são agendadas para horários futuros ou dia seguinte. Não devem ser interpretadas como ofertas de corrida instantâneas do dia!
+        // Não descarta se for corrida instantânea legítima (UberX, Comfort, 99Pop) apenas com banner informativo no fundo!
+        if (isScheduledReservation(texts, joined)) {
+            android.util.Log.i("CoPilot", "Ignorando oferta/card de corrida agendada (Uber Reserve) em $source")
             return null
         }
 
@@ -467,7 +499,13 @@ object OfferParser {
         // Passo 0 (Fast Path Uber e 99): Formato padrão nativo com suporte completo a Horas e Minutos
         // ex: "1h e 44 min (85 km)", "1 h 44 min (85 km)", "7 min (2.2 km)", "3 min (353 m)", "4 min (1,5 km)"
         val parenthesesLegs = ArrayList<Pair<Double, Int>>()
+        var lastParenthesesEnd = -100
         for (m in durationKmOrMetersParenthesesRe.findAll(sanitizedText)) {
+            // Ignora duplicata imediata do mesmo nó (ex: parent contentDesc + child text colados, < 15 chars)
+            if (m.range.first - lastParenthesesEnd < 15 && parenthesesLegs.isNotEmpty()) {
+                continue
+            }
+            lastParenthesesEnd = m.range.last
             val minVal = extractMinutes(m.groupValues[1], m.groupValues[2], m.groupValues[3], m.groupValues[4]) ?: continue
             val numVal = toDouble(m.groupValues[5]) ?: continue
             val unit = m.groupValues[6].lowercase()
@@ -475,6 +513,10 @@ object OfferParser {
             parenthesesLegs.add(Pair(kmVal, minVal))
         }
         for (m in kmOrMetersDurationParenthesesRe.findAll(sanitizedText)) {
+            if (m.range.first - lastParenthesesEnd < 15 && parenthesesLegs.isNotEmpty()) {
+                continue
+            }
+            lastParenthesesEnd = m.range.last
             val numVal = toDouble(m.groupValues[1]) ?: continue
             val unit = m.groupValues[2].lowercase()
             val minVal = extractMinutes(m.groupValues[3], m.groupValues[4], m.groupValues[5], m.groupValues[6]) ?: continue
@@ -482,27 +524,24 @@ object OfferParser {
             parenthesesLegs.add(Pair(kmVal, minVal))
         }
 
-        // Deduplica trechos idênticos lidos repetidamente na árvore de acessibilidade
-        val distinctParenthesesLegs = ArrayList<Pair<Double, Int>>()
-        for (leg in parenthesesLegs) {
-            if (distinctParenthesesLegs.none { abs(it.first - leg.first) < 0.05 && it.second == leg.second }) {
-                distinctParenthesesLegs.add(leg)
-            }
-        }
-
-        if (distinctParenthesesLegs.size >= 2) {
-            val pKm = distinctParenthesesLegs[0].first
-            val pMin = distinctParenthesesLegs[0].second
-            val tKm = distinctParenthesesLegs[1].first
-            val tMin = distinctParenthesesLegs[1].second
+        if (parenthesesLegs.size >= 2) {
+            val pKm = parenthesesLegs[0].first
+            val pMin = parenthesesLegs[0].second
+            val tKm = parenthesesLegs[1].first
+            val tMin = parenthesesLegs[1].second
             return DistanceTimeResult(pKm, pMin, tKm, tMin)
-        } else if (distinctParenthesesLegs.size == 1 && !source.equals("inDrive", ignoreCase = true) && !source.equals("Uber", ignoreCase = true)) {
-            return DistanceTimeResult(0.0, 0, distinctParenthesesLegs[0].first, distinctParenthesesLegs[0].second)
+        } else if (parenthesesLegs.size == 1 && !source.equals("inDrive", ignoreCase = true) && !source.equals("Uber", ignoreCase = true)) {
+            return DistanceTimeResult(0.0, 0, parenthesesLegs[0].first, parenthesesLegs[0].second)
         }
 
         // Passo 1: Busca trechos combinados com tempo seguido de "km" ou "m" (inDrive pins, Uber, 99)
         // ex: "1h e 44 min | 85 km", "17 min | 4,9 km", "19 min | B | 17,4 km", "31 min | 17,4 km", "3 min | 650 m"
+        var lastLegEnd = -100
         for (m in durationThenKmRe.findAll(sanitizedText)) {
+            if (m.range.first - lastLegEnd < 15 && legs.isNotEmpty()) {
+                continue
+            }
+            lastLegEnd = m.range.last
             val minVal = extractMinutes(m.groupValues[1], m.groupValues[2], m.groupValues[3], m.groupValues[4]) ?: continue
             val numVal = toDouble(m.groupValues[5]) ?: continue
             val unit = m.groupValues[6].lowercase()
@@ -514,7 +553,12 @@ object OfferParser {
         // ex: "85 km • 1h 44 min", "2,1 km • 5 min", "17,4 km | B | 19 min", "650 m | 3 min"
         if (legs.size < 2) {
             val kmFirstLegs = ArrayList<Pair<Double, Int>>()
+            var lastKmFirstEnd = -100
             for (m in kmThenDurationRe.findAll(sanitizedText)) {
+                if (m.range.first - lastKmFirstEnd < 15 && kmFirstLegs.isNotEmpty()) {
+                    continue
+                }
+                lastKmFirstEnd = m.range.last
                 val numVal = toDouble(m.groupValues[1]) ?: continue
                 val unit = m.groupValues[2].lowercase()
                 val kmVal = if (unit == "m") numVal / 1000.0 else numVal
@@ -527,20 +571,12 @@ object OfferParser {
             }
         }
 
-        // Filtra trechos idênticos duplicados pela árvore de acessibilidade
-        val distinctLegs = ArrayList<Pair<Double, Int>>()
-        for (leg in legs) {
-            if (distinctLegs.none { abs(it.first - leg.first) < 0.05 && it.second == leg.second }) {
-                distinctLegs.add(leg)
-            }
-        }
-
         // Caso de 2 ou mais trechos combinados encontrados diretamente (Embarque + Viagem):
-        if (distinctLegs.size >= 2) {
-            val pKm = distinctLegs[0].first
-            val pMin = distinctLegs[0].second
-            val tKm = distinctLegs[1].first
-            val tMin = distinctLegs[1].second
+        if (legs.size >= 2) {
+            val pKm = legs[0].first
+            val pMin = legs[0].second
+            val tKm = legs[1].first
+            val tMin = legs[1].second
             return DistanceTimeResult(pKm, pMin, tKm, tMin)
         }
 
