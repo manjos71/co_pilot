@@ -75,6 +75,7 @@ data class Settings(
     val unwantedLocationEffect: String = "purple_bg",
     val inDriveMaxPickupMin: Int = 10,
     val inDrivePickupExcessEffect: String = "brown_bg",
+    val syncMethod: String = "bluetooth",
 ) {
     fun getThresholdsFor(source: String): SemaforoThresholds {
         val base = when (source.lowercase().trim()) {
@@ -115,6 +116,7 @@ data class Settings(
         "unwantedLocationEffect" to unwantedLocationEffect,
         "inDriveMaxPickupMin" to inDriveMaxPickupMin,
         "inDrivePickupExcessEffect" to inDrivePickupExcessEffect,
+        "syncMethod" to syncMethod,
         // Retrocompatibilidade
         "minPerKm" to global.kmBom,
         "minPerHour" to global.horaBom,
@@ -159,6 +161,7 @@ data class Settings(
             .put("unwantedLocationEffect", unwantedLocationEffect)
             .put("inDriveMaxPickupMin", inDriveMaxPickupMin)
             .put("inDrivePickupExcessEffect", inDrivePickupExcessEffect)
+            .put("syncMethod", syncMethod)
         return o.toString()
     }
 
@@ -190,6 +193,7 @@ data class Settings(
                 unwantedLocationEffect = (m["unwantedLocationEffect"] as? String) ?: "purple_bg",
                 inDriveMaxPickupMin = ((m["inDriveMaxPickupMin"] as? Number)?.toInt() ?: 10).coerceIn(1, 60),
                 inDrivePickupExcessEffect = (m["inDrivePickupExcessEffect"] as? String) ?: "brown_bg",
+                syncMethod = (m["syncMethod"] as? String) ?: "bluetooth",
             )
         }
 
@@ -238,6 +242,7 @@ data class Settings(
                     unwantedLocationEffect = o.optString("unwantedLocationEffect", "purple_bg"),
                     inDriveMaxPickupMin = o.optInt("inDriveMaxPickupMin", 10).coerceIn(1, 60),
                     inDrivePickupExcessEffect = o.optString("inDrivePickupExcessEffect", "brown_bg"),
+                    syncMethod = o.optString("syncMethod", "bluetooth"),
                 )
             } catch (_: Exception) {
                 Settings()
@@ -457,6 +462,55 @@ class Store(context: Context) {
 
     fun clearHistory() {
         prefs.edit().remove("history").apply()
+    }
+
+    @Synchronized
+    fun getHistoryRawJson(): String {
+        return prefs.getString("history", "[]") ?: "[]"
+    }
+
+    @Synchronized
+    fun mergeHistoryJson(remoteJsonStr: String): Pair<Int, Int> {
+        return try {
+            val remoteArr = JSONArray(remoteJsonStr)
+            val localArr = JSONArray(prefs.getString("history", "[]"))
+
+            val map = mutableMapOf<Long, JSONObject>()
+            for (i in 0 until localArr.length()) {
+                val o = localArr.getJSONObject(i)
+                val t = o.optLong("time", 0L)
+                if (t > 0) map[t] = o
+            }
+
+            var newCount = 0
+            for (i in 0 until remoteArr.length()) {
+                val o = remoteArr.getJSONObject(i)
+                val t = o.optLong("time", 0L)
+                if (t > 0) {
+                    if (!map.containsKey(t)) {
+                        map[t] = o
+                        newCount++
+                    } else {
+                        // Se o registro remoto foi aceito e o local não, atualiza
+                        val local = map[t]!!
+                        if (!local.optBoolean("accepted", false) && o.optBoolean("accepted", false)) {
+                            local.put("accepted", true)
+                        }
+                    }
+                }
+            }
+
+            val sortedList = map.values.sortedByDescending { it.optLong("time", 0L) }
+            val mergedArr = JSONArray()
+            for (item in sortedList.take(MAX_HISTORY)) {
+                mergedArr.put(item)
+            }
+            prefs.edit().putString("history", mergedArr.toString()).apply()
+            Pair(newCount, mergedArr.length())
+        } catch (e: Exception) {
+            android.util.Log.e("CoPilot", "Erro ao mesclar historico: ${e.message}")
+            Pair(0, 0)
+        }
     }
 
     @Synchronized

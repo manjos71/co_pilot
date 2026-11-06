@@ -231,6 +231,15 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
 
+                "syncHistory" -> {
+                    val method = call.argument<String>("method") ?: store.settings().syncMethod
+                    DeviceSyncManager.sync(this, store, method) { res ->
+                        runOnUiThread {
+                            result.success(res)
+                        }
+                    }
+                }
+
                 "toggleAccepted" -> {
                     val time = (call.argument<Number>("time"))?.toLong() ?: 0L
                     val newStatus = store.toggleAccepted(time)

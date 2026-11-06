@@ -532,6 +532,96 @@ void main() {
       expect(parsed.unwantedLocationEffect, equals('purple_border'));
       expect(parsed.inDriveMaxPickupMin, equals(12));
       expect(parsed.inDrivePickupExcessEffect, equals('brown_border'));
+      expect(parsed.syncMethod, equals('bluetooth'));
+
+      final wifiSettings = parsed.copyWith(syncMethod: 'wifi');
+      final wifiMap = wifiSettings.toMap();
+      expect(wifiMap['syncMethod'], equals('wifi'));
+      expect(AppSettings.fromMap(wifiMap).syncMethod, equals('wifi'));
+    });
+
+    test('History multi-selection filter works for platforms and statuses', () {
+      const base = OfferRecord(
+        time: 1000,
+        source: 'Uber',
+        price: 20.0,
+        pickupKm: 1.0,
+        pickupMin: 5,
+        tripKm: 5.0,
+        tripMin: 15,
+        totalKm: 6.0,
+        totalMin: 20,
+        rating: 4.9,
+        perKm: 3.33,
+        perHour: 60.0,
+        score: 80,
+        verdict: 'ACCEPT',
+        overallStatus: 'GOOD',
+        kmStatus: 'GOOD',
+        hourStatus: 'GOOD',
+        ratingStatus: 'GOOD',
+      );
+
+      final items = [
+        base.copyWith(time: 1001, source: 'Uber', overallStatus: 'GOOD', accepted: true),
+        base.copyWith(time: 1002, source: 'Uber', overallStatus: 'REGULAR', accepted: false),
+        base.copyWith(time: 1003, source: '99', overallStatus: 'BAD', badReason: 'R\$/Km', accepted: false),
+        base.copyWith(time: 1004, source: 'inDrive', overallStatus: 'PURPLE', matchedBlacklist: 'Rua Perigosa', accepted: false),
+        base.copyWith(time: 1005, source: '99', overallStatus: 'GOOD', accepted: false),
+        base.copyWith(time: 1006, source: 'inDrive', overallStatus: 'BROWN', badReason: 'Embarque Distante (14 min > 10 min)', accepted: false),
+      ];
+
+      bool matchesPlatform(OfferRecord o, Set<String> selectedPlatforms) {
+        if (selectedPlatforms.isEmpty) return true;
+        return selectedPlatforms.any((p) => o.source.toLowerCase() == p.toLowerCase());
+      }
+
+      bool matchesStatus(OfferRecord o, String statusId) {
+        switch (statusId) {
+          case 'good':
+            return o.overallStatus == 'GOOD';
+          case 'regular':
+            return o.overallStatus == 'REGULAR';
+          case 'bad':
+            return o.overallStatus == 'BAD';
+          case 'unwanted':
+            return o.overallStatus == 'PURPLE' || (o.matchedBlacklist != null && o.matchedBlacklist!.isNotEmpty);
+          case 'long_pickup':
+            return o.overallStatus == 'BROWN' || (o.badReason != null && o.badReason!.contains('embarque distante'));
+          case 'accepted':
+            return o.accepted;
+          default:
+            return true;
+        }
+      }
+
+      List<OfferRecord> applyFilter(Set<String> platforms, Set<String> statuses) {
+        return items.where((o) {
+          if (!matchesPlatform(o, platforms)) return false;
+          if (statuses.isEmpty) return true;
+          return statuses.any((s) => matchesStatus(o, s));
+        }).toList();
+      }
+
+      // Filter: Uber and 99
+      final uberAnd99 = applyFilter({'uber', '99'}, {});
+      expect(uberAnd99.length, equals(4)); // 1001, 1002, 1003, 1005
+
+      // Filter: Uber + 99 AND Boas
+      final goodUberAnd99 = applyFilter({'uber', '99'}, {'good'});
+      expect(goodUberAnd99.length, equals(2)); // 1001 (Uber), 1005 (99)
+
+      // Filter: Boas + Atenção (all platforms)
+      final goodAndRegular = applyFilter({}, {'good', 'regular'});
+      expect(goodAndRegular.length, equals(3)); // 1001, 1002, 1005
+
+      // Filter: inDrive + (unwanted OR long_pickup)
+      final indriveAlerts = applyFilter({'indrive'}, {'unwanted', 'long_pickup'});
+      expect(indriveAlerts.length, equals(2)); // 1004, 1006
+
+      // Filter: Accepted only
+      final acceptedOnly = applyFilter({}, {'accepted'});
+      expect(acceptedOnly.length, equals(1)); // 1001
     });
 
     test('History filter categorizes items correctly', () {

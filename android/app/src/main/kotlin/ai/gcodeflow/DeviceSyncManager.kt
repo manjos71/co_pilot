@@ -1,0 +1,338 @@
+package ai.gcodeflow
+
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothServerSocket
+import android.bluetooth.BluetoothSocket
+import android.content.Context
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.util.Log
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+
+object DeviceSyncManager {
+    private const val TAG = "SmartDriverSync"
+    // UUID padrão SPP (Serial Port Profile) para conexão direta Bluetooth RFCOMM
+    private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+    private const val WIFI_SYNC_PORT = 8988
+    private const val TIMEOUT_MS = 25000
+
+    private val isSyncing = AtomicBoolean(false)
+
+    fun sync(
+        context: Context,
+        store: Store,
+        method: String,
+        callback: (Map<String, Any?>) -> Unit
+    ) {
+        if (!isSyncing.compareAndSet(false, true)) {
+            callback(mapOf("success" to false, "message" to "Já existe uma sincronização em andamento."))
+            return
+        }
+
+        val mode = method.lowercase().trim()
+        if (mode == "wifi" || mode == "hotspot") {
+            performWifiSync(context, store) { res ->
+                isSyncing.set(false)
+                callback(res)
+            }
+        } else {
+            performBluetoothSync(context, store) { res ->
+                isSyncing.set(false)
+                callback(res)
+            }
+        }
+    }
+
+    private fun performBluetoothSync(
+        context: Context,
+        store: Store,
+        callback: (Map<String, Any?>) -> Unit
+    ) {
+        val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val adapter = btManager?.adapter ?: BluetoothAdapter.getDefaultAdapter()
+
+        if (adapter == null || !adapter.isEnabled) {
+            callback(
+                mapOf(
+                    "success" to false,
+                    "message" to "Bluetooth desligado ou indisponível. Ligue o Bluetooth no celular e tablet."
+                )
+            )
+            return
+        }
+
+        thread(name = "BTSyncThread") {
+            val syncCompleted = AtomicBoolean(false)
+            var serverSocket: BluetoothServerSocket? = null
+
+            try {
+                // 1. Inicia escuta como Servidor em background
+                try {
+                    serverSocket = adapter.listenUsingRfcommWithServiceRecord("SmartDriverSync", SPP_UUID)
+                } catch (e: Exception) {
+                    Log.w(TAG, "listenUsingRfcomm falhou: ${e.message}")
+                }
+
+                if (serverSocket != null) {
+                    val ss = serverSocket
+                    thread(name = "BTServerAccept") {
+                        try {
+                            val socket = ss.accept(TIMEOUT_MS)
+                            if (socket != null && syncCompleted.compareAndSet(false, true)) {
+                                handleSocketExchange(socket.inputStream, socket.outputStream, store, "Bluetooth") { res ->
+                                    try { socket.close() } catch (_: Exception) {}
+                                    try { ss.close() } catch (_: Exception) {}
+                                    callback(res)
+                                }
+                            }
+                        } catch (e: Exception) {
+                            Log.d(TAG, "Server socket accept encerrado: ${e.message}")
+                        }
+                    }
+                }
+
+                // 2. Concomitantemente, tenta conectar aos aparelhos pareados (bonded) como Cliente
+                val bonded = try {
+                    adapter.bondedDevices?.toList() ?: emptyList()
+                } catch (e: Exception) {
+                    emptyList<BluetoothDevice>()
+                }
+
+                if (bonded.isEmpty() && serverSocket == null) {
+                    callback(
+                        mapOf(
+                            "success" to false,
+                            "message" to "Nenhum aparelho Bluetooth pareado encontrado. Pareie o celular e o tablet no Bluetooth do Android."
+                        )
+                    )
+                    return@thread
+                }
+
+                var connectedClient = false
+                for (device in bonded) {
+                    if (syncCompleted.get()) break
+                    try {
+                        Log.d(TAG, "Tentando conectar ao pareado: ${device.name} (${device.address})")
+                        val clientSocket = device.createRfcommSocketToServiceRecord(SPP_UUID)
+                        clientSocket.connect()
+                        if (clientSocket.isConnected && syncCompleted.compareAndSet(false, true)) {
+                            connectedClient = true
+                            try { serverSocket?.close() } catch (_: Exception) {}
+                            handleSocketExchange(clientSocket.inputStream, clientSocket.outputStream, store, "Bluetooth") { res ->
+                                try { clientSocket.close() } catch (_: Exception) {}
+                                callback(res)
+                            }
+                            break
+                        }
+                    } catch (e: Exception) {
+                        Log.d(TAG, "Falha ao conectar cliente em ${device.name}: ${e.message}")
+                    }
+                }
+
+                // Se o cliente não conseguiu conectar a nenhum e o servidor ainda está aguardando, espera até 25s
+                if (!connectedClient && !syncCompleted.get()) {
+                    val startWait = System.currentTimeMillis()
+                    while (!syncCompleted.get() && (System.currentTimeMillis() - startWait) < TIMEOUT_MS) {
+                        Thread.sleep(500)
+                    }
+                    if (syncCompleted.compareAndSet(false, true)) {
+                        try { serverSocket?.close() } catch (_: Exception) {}
+                        callback(
+                            mapOf(
+                                "success" to false,
+                                "message" to "Tempo esgotado. Verifique se o outro aparelho também abriu o Smart Driver e está com Bluetooth ligado."
+                            )
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Erro geral no Bluetooth Sync: ${e.message}", e)
+                if (syncCompleted.compareAndSet(false, true)) {
+                    try { serverSocket?.close() } catch (_: Exception) {}
+                    callback(
+                        mapOf(
+                            "success" to false,
+                            "message" to "Erro ao sincronizar via Bluetooth: ${e.message}"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun performWifiSync(
+        context: Context,
+        store: Store,
+        callback: (Map<String, Any?>) -> Unit
+    ) {
+        thread(name = "WifiSyncThread") {
+            val syncCompleted = AtomicBoolean(false)
+            var serverSocket: ServerSocket? = null
+
+            try {
+                // 1. Inicia ServerSocket na porta 8988
+                try {
+                    serverSocket = ServerSocket(WIFI_SYNC_PORT).apply { soTimeout = TIMEOUT_MS }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Falha ao criar ServerSocket Wi-Fi: ${e.message}")
+                }
+
+                if (serverSocket != null) {
+                    val ss = serverSocket
+                    thread(name = "WifiServerAccept") {
+                        try {
+                            val socket = ss.accept()
+                            if (socket != null && syncCompleted.compareAndSet(false, true)) {
+                                handleSocketExchange(socket.getInputStream(), socket.getOutputStream(), store, "Wi-Fi") { res ->
+                                    try { socket.close() } catch (_: Exception) {}
+                                    try { ss.close() } catch (_: Exception) {}
+                                    callback(res)
+                                }
+                            }
+                        } catch (e: Exception) {
+                            Log.d(TAG, "Wifi accept encerrado: ${e.message}")
+                        }
+                    }
+                }
+
+                // 2. Concomitantemente, tenta conectar como Cliente ao Gateway do Hotspot ou IP local
+                val gatewayIp = getGatewayIp(context)
+                val targetIps = mutableListOf<String>()
+                if (!gatewayIp.isNullOrEmpty()) targetIps.add(gatewayIp)
+                if (!targetIps.contains("192.168.43.1")) targetIps.add("192.168.43.1") // IP padrão Hotspot Android
+
+                var connectedClient = false
+                for (ip in targetIps) {
+                    if (syncCompleted.get()) break
+                    try {
+                        Log.d(TAG, "Tentando conectar cliente Wi-Fi no IP $ip:$WIFI_SYNC_PORT")
+                        val socket = Socket()
+                        socket.connect(InetSocketAddress(ip, WIFI_SYNC_PORT), 3000)
+                        if (socket.isConnected && syncCompleted.compareAndSet(false, true)) {
+                            connectedClient = true
+                            try { serverSocket?.close() } catch (_: Exception) {}
+                            handleSocketExchange(socket.getInputStream(), socket.getOutputStream(), store, "Wi-Fi") { res ->
+                                try { socket.close() } catch (_: Exception) {}
+                                callback(res)
+                            }
+                            break
+                        }
+                    } catch (e: Exception) {
+                        Log.d(TAG, "Falha ao conectar no IP $ip: ${e.message}")
+                    }
+                }
+
+                // Aguarda o servidor caso a conexão de cliente não tenha encontrado
+                if (!connectedClient && !syncCompleted.get()) {
+                    val startWait = System.currentTimeMillis()
+                    while (!syncCompleted.get() && (System.currentTimeMillis() - startWait) < TIMEOUT_MS) {
+                        Thread.sleep(500)
+                    }
+                    if (syncCompleted.compareAndSet(false, true)) {
+                        try { serverSocket?.close() } catch (_: Exception) {}
+                        callback(
+                            mapOf(
+                                "success" to false,
+                                "message" to "Tempo esgotado no Wi-Fi. Verifique se ambos estão na mesma rede ou com Roteador ligado."
+                            )
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Erro no Wi-Fi Sync: ${e.message}", e)
+                if (syncCompleted.compareAndSet(false, true)) {
+                    try { serverSocket?.close() } catch (_: Exception) {}
+                    callback(
+                        mapOf(
+                            "success" to false,
+                            "message" to "Erro na sincronização Wi-Fi: ${e.message}"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleSocketExchange(
+        inputStream: java.io.InputStream,
+        outputStream: java.io.OutputStream,
+        store: Store,
+        methodLabel: String,
+        callback: (Map<String, Any?>) -> Unit
+    ) {
+        try {
+            val dis = DataInputStream(inputStream)
+            val dos = DataOutputStream(outputStream)
+
+            // Envia o JSON local de histórico
+            val localJson = store.getHistoryRawJson()
+            val localBytes = localJson.toByteArray(Charsets.UTF_8)
+            dos.writeInt(localBytes.size)
+            dos.write(localBytes)
+            dos.flush()
+
+            // Lê o JSON remoto
+            val remoteLength = dis.readInt()
+            val remoteBytes = ByteArray(remoteLength)
+            dis.readFully(remoteBytes)
+            val remoteJson = String(remoteBytes, Charsets.UTF_8)
+
+            // Mescla os dois históricos no Store local
+            val (newMerged, total) = store.mergeHistoryJson(remoteJson)
+
+            val msg = if (newMerged > 0) {
+                "Sincronização via $methodLabel concluída! $newMerged novas corridas mescladas (Total: $total)."
+            } else {
+                "Sincronização via $methodLabel concluída! Histórico já estava atualizado (Total: $total)."
+            }
+
+            callback(
+                mapOf(
+                    "success" to true,
+                    "merged" to newMerged,
+                    "total" to total,
+                    "message" to msg
+                )
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Falha na troca de dados do socket: ${e.message}", e)
+            callback(
+                mapOf(
+                    "success" to false,
+                    "message" to "Erro durante a troca de dados: ${e.message}"
+                )
+            )
+        }
+    }
+
+    private fun getGatewayIp(context: Context): String? {
+        return try {
+            val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val dhcp = wifi?.dhcpInfo
+            if (dhcp != null && dhcp.gateway != 0) {
+                val ip = dhcp.gateway
+                "%d.%d.%d.%d".format(
+                    ip and 0xFF,
+                    ip shr 8 and 0xFF,
+                    ip shr 16 and 0xFF,
+                    ip shr 24 and 0xFF
+                )
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
+

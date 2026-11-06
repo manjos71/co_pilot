@@ -15,12 +15,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _loaded = false;
   String _selectedApp = 'Geral'; // 'Geral', 'Uber', '99', 'inDrive'
   bool _isSaving = false;
+  bool _isSyncingNow = false;
   String _versionDisplay = '';
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  Future<void> _triggerSync() async {
+    setState(() => _isSyncingNow = true);
+    try {
+      final res = await Native.syncHistory(method: _s.syncMethod);
+      final ok = (res['success'] as bool?) ?? false;
+      final msg = (res['message'] as String?) ?? (ok ? 'Sincronizado!' : 'Falha na sincronização.');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(msg),
+            backgroundColor: ok ? const Color(0xFF15803D) : Neon.red,
+            duration: const Duration(seconds: 4),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erro ao sincronizar: $e'), backgroundColor: Neon.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSyncingNow = false);
+    }
   }
 
   Future<void> _load() async {
@@ -397,6 +424,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                 // Limite de Tempo até Embarque no inDrive (Fundo Marrom vs Contorno Marrom)
                 _buildInDrivePickupTimeCard(),
+                const SizedBox(height: 14),
+
+                // Sincronização entre Aparelhos (Bluetooth / Wi-Fi Local)
+                _buildSyncCard(),
                 const SizedBox(height: 14),
 
                 // Resumo Comparativo das Plataformas
@@ -1501,6 +1532,150 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSyncCard() {
+    final isBt = _s.syncMethod == 'bluetooth';
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Neon.cyan.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.sync_rounded, color: Neon.cyan, size: 20),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Sincronização entre Aparelhos',
+                  style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w800),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Mescla o histórico entre o celular e tablet no carro sem duplicar registros:',
+            style: TextStyle(color: Neon.textDim, fontSize: 12),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  onTap: () {
+                    final updated = _s.copyWith(syncMethod: 'bluetooth');
+                    setState(() => _s = updated);
+                    Native.saveSettings(updated);
+                  },
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: isBt ? Neon.cyan.withValues(alpha: 0.22) : Neon.surfaceHi,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: isBt ? Neon.cyan : Colors.white12,
+                        width: isBt ? 2 : 1,
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        Icon(Icons.bluetooth, color: isBt ? Neon.cyan : Neon.textDim, size: 22),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Bluetooth',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: isBt ? Colors.white : Neon.textDim,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        const Text(
+                          '(Offline / Pareado)',
+                          style: TextStyle(color: Neon.textDim, fontSize: 9.5),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: InkWell(
+                  onTap: () {
+                    final updated = _s.copyWith(syncMethod: 'wifi');
+                    setState(() => _s = updated);
+                    Native.saveSettings(updated);
+                  },
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: !isBt ? const Color(0xFF22C55E).withValues(alpha: 0.22) : Neon.surfaceHi,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: !isBt ? const Color(0xFF22C55E) : Colors.white12,
+                        width: !isBt ? 2 : 1,
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        Icon(Icons.wifi, color: !isBt ? const Color(0xFF22C55E) : Neon.textDim, size: 22),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Wi-Fi Local',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: !isBt ? Colors.white : Neon.textDim,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        const Text(
+                          '(Roteador Celular)',
+                          style: TextStyle(color: Neon.textDim, fontSize: 9.5),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _isSyncingNow ? null : _triggerSync,
+              icon: _isSyncingNow
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Neon.cyan),
+                    )
+                  : Icon(isBt ? Icons.bluetooth_searching : Icons.wifi_find, size: 18),
+              label: Text(_isSyncingNow ? 'SINCRONIZANDO...' : 'SINCRONIZAR HISTÓRICO AGORA'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: isBt ? Neon.cyan : const Color(0xFF22C55E),
+                side: BorderSide(color: isBt ? Neon.cyan : const Color(0xFF22C55E)),
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+            ),
           ),
         ],
       ),

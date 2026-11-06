@@ -88,6 +88,7 @@ class AppSettings {
     this.unwantedLocationEffect = 'purple_bg',
     this.inDriveMaxPickupMin = 10,
     this.inDrivePickupExcessEffect = 'brown_bg',
+    this.syncMethod = 'bluetooth',
   });
 
   final bool overlayEnabled;
@@ -114,6 +115,7 @@ class AppSettings {
   final String unwantedLocationEffect; // 'purple_bg' ou 'purple_border'
   final int inDriveMaxPickupMin; // minutos máximos até o embarque no inDrive
   final String inDrivePickupExcessEffect; // 'brown_bg' ou 'brown_border'
+  final String syncMethod; // 'bluetooth' ou 'wifi'
 
   // Compatibilidade com código legado
   double get minPerKm => global.kmBom;
@@ -165,6 +167,7 @@ class AppSettings {
     String? unwantedLocationEffect,
     int? inDriveMaxPickupMin,
     String? inDrivePickupExcessEffect,
+    String? syncMethod,
   }) {
     return AppSettings(
       overlayEnabled: overlayEnabled ?? this.overlayEnabled,
@@ -191,6 +194,7 @@ class AppSettings {
       unwantedLocationEffect: unwantedLocationEffect ?? this.unwantedLocationEffect,
       inDriveMaxPickupMin: inDriveMaxPickupMin ?? this.inDriveMaxPickupMin,
       inDrivePickupExcessEffect: inDrivePickupExcessEffect ?? this.inDrivePickupExcessEffect,
+      syncMethod: syncMethod ?? this.syncMethod,
     );
   }
 
@@ -219,6 +223,7 @@ class AppSettings {
         'unwantedLocationEffect': unwantedLocationEffect,
         'inDriveMaxPickupMin': inDriveMaxPickupMin,
         'inDrivePickupExcessEffect': inDrivePickupExcessEffect,
+        'syncMethod': syncMethod,
       };
 
   factory AppSettings.fromMap(Map<dynamic, dynamic> m) {
@@ -250,6 +255,7 @@ class AppSettings {
       unwantedLocationEffect: (m['unwantedLocationEffect'] as String?) ?? 'purple_bg',
       inDriveMaxPickupMin: ((m['inDriveMaxPickupMin'] as num?)?.toInt() ?? 10).clamp(1, 60),
       inDrivePickupExcessEffect: (m['inDrivePickupExcessEffect'] as String?) ?? 'brown_bg',
+      syncMethod: (m['syncMethod'] as String?) ?? 'bluetooth',
     );
   }
 }
@@ -545,6 +551,20 @@ class Native {
       return {'success': false, 'message': 'Erro ao anexar arquivo: $e'};
     }
     return {'success': false, 'message': 'Operação cancelada.'};
+  }
+
+  static Future<Map<String, dynamic>> syncHistory({String? method}) async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('syncHistory', {
+        if (method != null) 'method': method,
+      });
+      if (res != null) {
+        return res.map((k, v) => MapEntry(k.toString(), v));
+      }
+    } catch (e) {
+      return {'success': false, 'message': 'Erro na sincronização: $e'};
+    }
+    return {'success': false, 'message': 'Falha na comunicação de sincronização.'};
   }
 }
 /// github

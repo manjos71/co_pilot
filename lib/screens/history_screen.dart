@@ -15,8 +15,9 @@ class HistoryScreen extends StatefulWidget {
 
 class _HistoryScreenState extends State<HistoryScreen> {
   List<OfferRecord> _items = const [];
-  String _platformFilter = 'all'; // 'all', 'Uber', '99', 'inDrive'
-  String _statusFilter = 'all'; // 'all', 'good', 'regular', 'bad', 'unwanted', 'long_pickup', 'accepted'
+  final Set<String> _selectedPlatforms = {}; // vazio = todos os apps
+  final Set<String> _selectedStatuses = {}; // vazio = todos os status
+  bool _isSyncing = false;
 
   @override
   void initState() {
@@ -42,55 +43,81 @@ class _HistoryScreenState extends State<HistoryScreen> {
     await _load();
   }
 
-  // Contadores globais por plataforma
+  Future<void> _syncHistory() async {
+    setState(() => _isSyncing = true);
+    try {
+      final s = await Native.getSettings();
+      final res = await Native.syncHistory(method: s.syncMethod);
+      final ok = (res['success'] as bool?) ?? false;
+      final msg = (res['message'] as String?) ?? (ok ? 'Sincronizado!' : 'Falha na sincronização.');
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(msg),
+            backgroundColor: ok ? const Color(0xFF15803D) : Neon.red,
+            duration: const Duration(seconds: 4),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erro ao sincronizar: $e'), backgroundColor: Neon.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSyncing = false);
+    }
+  }
+
+  bool _matchesPlatform(OfferRecord o) {
+    if (_selectedPlatforms.isEmpty) return true;
+    return _selectedPlatforms.any((p) => o.source.toLowerCase() == p.toLowerCase());
+  }
+
+  bool _matchesStatus(OfferRecord o, String statusId) {
+    switch (statusId) {
+      case 'good':
+        return o.overallStatus.toUpperCase() == 'GOOD';
+      case 'regular':
+        return o.overallStatus.toUpperCase() == 'REGULAR';
+      case 'bad':
+        return o.overallStatus.toUpperCase() == 'BAD';
+      case 'unwanted':
+        return o.overallStatus.toUpperCase() == 'PURPLE' ||
+            (o.matchedBlacklist != null && o.matchedBlacklist!.isNotEmpty) ||
+            (o.badReason != null && o.badReason!.toLowerCase().contains('indesejado'));
+      case 'long_pickup':
+        return o.overallStatus.toUpperCase() == 'BROWN' ||
+            (o.badReason != null && o.badReason!.toLowerCase().contains('embarque distante'));
+      case 'accepted':
+        return o.accepted;
+      default:
+        return true;
+    }
+  }
+
+  // Contadores de plataformas
   int get _countPlatformAll => _items.length;
   int get _countUber => _items.where((o) => o.source.toLowerCase() == 'uber').length;
   int get _count99 => _items.where((o) => o.source.toLowerCase() == '99').length;
   int get _countInDrive => _items.where((o) => o.source.toLowerCase() == 'indrive').length;
 
-  // Itens filtrados pela plataforma selecionada
-  List<OfferRecord> get _platformItems {
-    if (_platformFilter == 'all') return _items;
-    return _items.where((o) => o.source.toLowerCase() == _platformFilter.toLowerCase()).toList();
+  // Contador de status considerando as plataformas selecionadas
+  int _countForStatus(String statusId) {
+    final base = _items.where(_matchesPlatform);
+    if (statusId == 'all') return base.length;
+    return base.where((o) => _matchesStatus(o, statusId)).length;
   }
 
-  // Contadores de status baseados na plataforma atual
-  int get _countAll => _platformItems.length;
-  int get _countGood => _platformItems.where((o) => o.overallStatus.toUpperCase() == 'GOOD').length;
-  int get _countRegular => _platformItems.where((o) => o.overallStatus.toUpperCase() == 'REGULAR').length;
-  int get _countBad => _platformItems.where((o) => o.overallStatus.toUpperCase() == 'BAD').length;
-  int get _countUnwanted => _platformItems.where((o) =>
-      o.overallStatus.toUpperCase() == 'PURPLE' ||
-      (o.matchedBlacklist != null && o.matchedBlacklist!.isNotEmpty) ||
-      (o.badReason != null && o.badReason!.toLowerCase().contains('indesejado'))).length;
-  int get _countLongPickup => _platformItems.where((o) =>
-      o.overallStatus.toUpperCase() == 'BROWN' ||
-      (o.badReason != null && o.badReason!.toLowerCase().contains('embarque distante'))).length;
-  int get _countAccepted => _platformItems.where((o) => o.accepted).length;
-
   List<OfferRecord> get _filteredItems {
-    final base = _platformItems;
-    switch (_statusFilter) {
-      case 'good':
-        return base.where((o) => o.overallStatus.toUpperCase() == 'GOOD').toList();
-      case 'regular':
-        return base.where((o) => o.overallStatus.toUpperCase() == 'REGULAR').toList();
-      case 'bad':
-        return base.where((o) => o.overallStatus.toUpperCase() == 'BAD').toList();
-      case 'unwanted':
-        return base.where((o) =>
-            o.overallStatus.toUpperCase() == 'PURPLE' ||
-            (o.matchedBlacklist != null && o.matchedBlacklist!.isNotEmpty) ||
-            (o.badReason != null && o.badReason!.toLowerCase().contains('indesejado'))).toList();
-      case 'long_pickup':
-        return base.where((o) =>
-            o.overallStatus.toUpperCase() == 'BROWN' ||
-            (o.badReason != null && o.badReason!.toLowerCase().contains('embarque distante'))).toList();
-      case 'accepted':
-        return base.where((o) => o.accepted).toList();
-      default:
-        return base;
-    }
+    return _items.where((o) {
+      final matchPlatform = _matchesPlatform(o);
+      final matchStatus = _selectedStatuses.isEmpty ||
+          _selectedStatuses.any((s) => _matchesStatus(o, s));
+      return matchPlatform && matchStatus;
+    }).toList();
   }
 
   Widget _buildPlatformChip({
@@ -100,11 +127,27 @@ class _HistoryScreenState extends State<HistoryScreen> {
     required Color activeColor,
     IconData? icon,
   }) {
-    final isSelected = _platformFilter.toLowerCase() == id.toLowerCase();
+    final isSelected = id == 'all'
+        ? _selectedPlatforms.isEmpty
+        : _selectedPlatforms.any((p) => p.toLowerCase() == id.toLowerCase());
+
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: InkWell(
-        onTap: () => setState(() => _platformFilter = id),
+        onTap: () {
+          setState(() {
+            if (id == 'all') {
+              _selectedPlatforms.clear();
+            } else {
+              final exists = _selectedPlatforms.any((p) => p.toLowerCase() == id.toLowerCase());
+              if (exists) {
+                _selectedPlatforms.removeWhere((p) => p.toLowerCase() == id.toLowerCase());
+              } else {
+                _selectedPlatforms.add(id);
+              }
+            }
+          });
+        },
         borderRadius: BorderRadius.circular(10),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -163,11 +206,26 @@ class _HistoryScreenState extends State<HistoryScreen> {
     required Color activeColor,
     IconData? icon,
   }) {
-    final isSelected = _statusFilter == id;
+    final isSelected = id == 'all'
+        ? _selectedStatuses.isEmpty
+        : _selectedStatuses.contains(id);
+
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: InkWell(
-        onTap: () => setState(() => _statusFilter = id),
+        onTap: () {
+          setState(() {
+            if (id == 'all') {
+              _selectedStatuses.clear();
+            } else {
+              if (_selectedStatuses.contains(id)) {
+                _selectedStatuses.remove(id);
+              } else {
+                _selectedStatuses.add(id);
+              }
+            }
+          });
+        },
         borderRadius: BorderRadius.circular(20),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -270,6 +328,20 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     style: TextStyle(
                         color: Neon.cyan, fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: 3)),
               ),
+              TextButton.icon(
+                onPressed: _isSyncing ? null : _syncHistory,
+                icon: _isSyncing
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Neon.cyan),
+                      )
+                    : const Icon(Icons.sync_rounded, size: 18, color: Neon.cyan),
+                label: Text(
+                  _isSyncing ? 'Sincronizando...' : 'Sincronizar',
+                  style: const TextStyle(color: Neon.cyan, fontWeight: FontWeight.w700),
+                ),
+              ),
               if (_items.isNotEmpty)
                 TextButton.icon(
                   onPressed: _clear,
@@ -280,7 +352,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           ),
         ),
         if (_items.isNotEmpty) ...[
-          // Linha 1: Filtro de Plataformas (Todos Apps, Uber, 99, inDrive)
+          // Linha 1: Filtro de Plataformas (Todos Apps, Uber, 99, inDrive) - Multi-seleção
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
@@ -318,7 +390,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             ),
           ),
 
-          // Linha 2: Filtro de Status (Todas, Boas, Atenção, Ruins, Locais Indesejados, Embarque Longo, Aceitas)
+          // Linha 2: Filtro de Status (Todas, Boas, Atenção, Ruins, Locais Indesejados, Embarque Longo, Aceitas) - Multi-seleção
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
@@ -327,50 +399,50 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 _buildFilterChip(
                   id: 'all',
                   label: 'Todas',
-                  count: _countAll,
+                  count: _countForStatus('all'),
                   activeColor: Neon.cyan,
                   icon: Icons.list_rounded,
                 ),
                 _buildFilterChip(
                   id: 'good',
                   label: 'Boas',
-                  count: _countGood,
+                  count: _countForStatus('good'),
                   activeColor: const Color(0xFF22C55E),
                   icon: Icons.check_circle_outline_rounded,
                 ),
                 _buildFilterChip(
                   id: 'regular',
                   label: 'Atenção',
-                  count: _countRegular,
+                  count: _countForStatus('regular'),
                   activeColor: const Color(0xFFF59E0B),
                   icon: Icons.warning_amber_rounded,
                 ),
                 _buildFilterChip(
                   id: 'bad',
                   label: 'Ruins',
-                  count: _countBad,
+                  count: _countForStatus('bad'),
                   activeColor: const Color(0xFFEF4444),
                   icon: Icons.cancel_outlined,
                 ),
                 _buildFilterChip(
                   id: 'unwanted',
                   label: 'Locais Indesejados',
-                  count: _countUnwanted,
+                  count: _countForStatus('unwanted'),
                   activeColor: const Color(0xFFA855F7),
                   icon: Icons.block_rounded,
                 ),
-                if (_countLongPickup > 0)
+                if (_countForStatus('long_pickup') > 0)
                   _buildFilterChip(
                     id: 'long_pickup',
                     label: 'Embarque Longo',
-                    count: _countLongPickup,
+                    count: _countForStatus('long_pickup'),
                     activeColor: const Color(0xFFD97706),
                     icon: Icons.timer_outlined,
                   ),
                 _buildFilterChip(
                   id: 'accepted',
                   label: 'Aceitas',
-                  count: _countAccepted,
+                  count: _countForStatus('accepted'),
                   activeColor: Neon.lime,
                   icon: Icons.check_box_rounded,
                 ),
@@ -412,14 +484,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           const Icon(Icons.filter_list_off_rounded, color: Neon.textDim, size: 40),
                           const SizedBox(height: 8),
                           const Text(
-                            'Nenhuma corrida com este filtro.',
+                            'Nenhuma corrida encontrada para os filtros selecionados.',
                             style: TextStyle(color: Neon.textDim, fontSize: 13),
                           ),
                           const SizedBox(height: 10),
                           TextButton(
                             onPressed: () => setState(() {
-                              _platformFilter = 'all';
-                              _statusFilter = 'all';
+                              _selectedPlatforms.clear();
+                              _selectedStatuses.clear();
                             }),
                             child: const Text('Limpar filtros'),
                           ),
