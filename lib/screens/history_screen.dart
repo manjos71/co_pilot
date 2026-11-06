@@ -319,34 +319,39 @@ class _HistoryScreenState extends State<HistoryScreen> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 8, 4),
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
           child: Row(
             children: [
-              const Expanded(
-                child: Text('HISTÓRICO',
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        color: Neon.cyan, fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: 3)),
-              ),
-              TextButton.icon(
-                onPressed: _isSyncing ? null : _syncHistory,
-                icon: _isSyncing
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Neon.cyan),
-                      )
-                    : const Icon(Icons.sync_rounded, size: 18, color: Neon.cyan),
-                label: Text(
-                  _isSyncing ? 'Sincronizando...' : 'Sincronizar',
-                  style: const TextStyle(color: Neon.cyan, fontWeight: FontWeight.w700),
+              const Text(
+                'HISTÓRICO',
+                style: TextStyle(
+                  color: Neon.cyan,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 2,
                 ),
               ),
+              const Spacer(),
+              if (_isSyncing)
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 10),
+                  child: SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Neon.cyan),
+                  ),
+                )
+              else
+                IconButton(
+                  onPressed: _syncHistory,
+                  tooltip: 'Sincronizar com outro aparelho',
+                  icon: const Icon(Icons.sync_rounded, color: Neon.cyan, size: 22),
+                ),
               if (_items.isNotEmpty)
-                TextButton.icon(
+                IconButton(
                   onPressed: _clear,
-                  icon: const Icon(Icons.delete_outline, size: 18),
-                  label: const Text('Limpar'),
+                  tooltip: 'Limpar histórico',
+                  icon: const Icon(Icons.delete_outline, color: Neon.textDim, size: 22),
                 ),
             ],
           ),

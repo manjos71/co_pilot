@@ -3,6 +3,7 @@ package ai.gcodeflow
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings as AndroidSettings
 import com.google.mlkit.vision.common.InputImage
@@ -233,6 +234,25 @@ class MainActivity : FlutterActivity() {
 
                 "syncHistory" -> {
                     val method = call.argument<String>("method") ?: store.settings().syncMethod
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && method == "bluetooth") {
+                        val hasConnect = checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                        if (!hasConnect) {
+                            requestPermissions(
+                                arrayOf(
+                                    android.Manifest.permission.BLUETOOTH_CONNECT,
+                                    android.Manifest.permission.BLUETOOTH_SCAN
+                                ),
+                                901
+                            )
+                            result.success(
+                                mapOf(
+                                    "success" to false,
+                                    "message" to "Permissão de Bluetooth solicitada. Permita o acesso e tente novamente."
+                                )
+                            )
+                            return@setMethodCallHandler
+                        }
+                    }
                     DeviceSyncManager.sync(this, store, method) { res ->
                         runOnUiThread {
                             result.success(res)
