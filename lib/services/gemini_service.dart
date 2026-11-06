@@ -8,24 +8,25 @@ class GeminiAssistantService {
   static final GeminiAssistantService instance = GeminiAssistantService._();
 
   String? _currentApiKey;
-  String _currentModelName = 'gemini-2.5-flash';
+  String _currentModelName = 'gemini-flash-lite-latest';
   
-  // Lista de modelos suportados por ordem de prioridade
+  // Lista de modelos suportados por ordem de prioridade (testados e validados na API v1beta)
   static const List<String> candidateModels = [
+    'gemini-flash-lite-latest',
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
+    'gemini-3-flash-preview',
+    'gemini-flash-latest',
     'gemini-2.5-flash',
-    'gemini-2.5-pro',
-    'gemini-1.5-flash-latest',
-    'gemini-1.5-pro-latest',
-    'gemini-pro',
   ];
 
-  void init({required String apiKey, String modelName = 'gemini-2.5-flash'}) {
+  void init({required String apiKey, String modelName = 'gemini-flash-lite-latest'}) {
     if (apiKey.isEmpty) {
       _currentApiKey = null;
       return;
     }
     _currentApiKey = apiKey.trim();
-    _currentModelName = modelName.trim().isNotEmpty ? modelName.trim() : 'gemini-2.5-flash';
+    _currentModelName = modelName.trim().isNotEmpty ? modelName.trim() : 'gemini-flash-lite-latest';
   }
 
   bool get isConfigured => (_currentApiKey != null && _currentApiKey!.isNotEmpty);
@@ -121,16 +122,22 @@ class GeminiAssistantService {
         }
       } catch (e) {
         lastError = e;
-        // Se foi erro de modelo descontinuado/não encontrado/não suportado, continua para o próximo modelo:
+        print('[Gemini] Modelo $modelName falhou: $e. Tentando próximo da cascata...');
         final errStr = e.toString().toLowerCase();
+        // Se for erro de modelo inexistente, descontinuado, 404, sobrecarga (503) ou cota temporária (429), tenta o próximo candidato
         if (errStr.contains('not found') ||
             errStr.contains('404') ||
             errStr.contains('not supported') ||
             errStr.contains('no longer available') ||
-            errStr.contains('update your code')) {
+            errStr.contains('update your code') ||
+            errStr.contains('503') ||
+            errStr.contains('service unavailable') ||
+            errStr.contains('429') ||
+            errStr.contains('too many requests') ||
+            errStr.contains('resource_exhausted')) {
           continue;
         } else {
-          // Se for erro de quota, chave inválida ou rede, lança imediatamente
+          // Erro fatal (ex: chave de API incorreta, rede inacessível)
           rethrow;
         }
       }
@@ -219,8 +226,18 @@ Exemplo de formato esperado:
         }
       } catch (e) {
         lastError = e;
+        print('[Gemini Polygon] Modelo $modelName falhou: $e. Tentando próximo da cascata...');
         final errStr = e.toString().toLowerCase();
-        if (errStr.contains('not found') || errStr.contains('404') || errStr.contains('not supported')) {
+        if (errStr.contains('not found') ||
+            errStr.contains('404') ||
+            errStr.contains('not supported') ||
+            errStr.contains('no longer available') ||
+            errStr.contains('update your code') ||
+            errStr.contains('503') ||
+            errStr.contains('service unavailable') ||
+            errStr.contains('429') ||
+            errStr.contains('too many requests') ||
+            errStr.contains('resource_exhausted')) {
           continue;
         } else {
           rethrow;

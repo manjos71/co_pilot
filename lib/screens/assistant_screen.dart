@@ -129,12 +129,30 @@ class _AssistantScreenState extends State<AssistantScreen> {
 
   void _showGeminiConfigDialog() {
     final keyController = TextEditingController(text: _settings.geminiApiKey ?? '');
-    final allowedModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash-latest', 'gemini-1.5-flash', 'gemini-1.5-pro'];
-    String selectedModel = allowedModels.contains(_settings.geminiModel)
+    final activeModels = [
+      'gemini-flash-lite-latest',
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
+      'gemini-3-flash-preview',
+      'gemini-flash-latest',
+    ];
+    final legacyModels = [
+      'gemini-2.5-flash',
+      'gemini-2.5-pro',
+      'gemini-2.0-flash',
+      'gemini-1.5-flash-latest',
+      'gemini-1.5-flash',
+      'gemini-1.5-pro',
+      'gemini-pro',
+    ];
+    final allKnown = [...activeModels, ...legacyModels];
+
+    String selectedModel = allKnown.contains(_settings.geminiModel)
         ? _settings.geminiModel
-        : 'gemini-2.5-flash';
-    if (selectedModel == 'gemini-1.5-flash' || selectedModel == 'gemini-2.0-flash') {
-      selectedModel = 'gemini-2.5-flash';
+        : 'gemini-flash-lite-latest';
+    // Se o usuário tinha um modelo descontinuado selecionado, migra suavemente para o novo recomendado
+    if (legacyModels.contains(selectedModel)) {
+      selectedModel = 'gemini-flash-lite-latest';
     }
 
     showDialog(
@@ -208,12 +226,36 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   ),
                   items: const [
                     DropdownMenuItem(
+                      value: 'gemini-flash-lite-latest',
+                      child: Text('Gemini Flash-Lite (Recomendado / Ultra Rápido)'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'gemini-3.5-flash-lite',
+                      child: Text('Gemini 3.5 Flash-Lite (Alta Precisão)'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'gemini-3.1-flash-lite',
+                      child: Text('Gemini 3.1 Flash-Lite'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'gemini-3-flash-preview',
+                      child: Text('Gemini 3.0 Flash Preview'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'gemini-flash-latest',
+                      child: Text('Gemini Flash Latest'),
+                    ),
+                    DropdownMenuItem(
                       value: 'gemini-2.5-flash',
-                      child: Text('Gemini 2.5 Flash (Recomendado / Mais Recente)'),
+                      child: Text('Gemini 2.5 Flash'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'gemini-2.5-pro',
+                      child: Text('Gemini 2.5 Pro'),
                     ),
                     DropdownMenuItem(
                       value: 'gemini-1.5-flash-latest',
-                      child: Text('Gemini 1.5 Flash (Estável)'),
+                      child: Text('Gemini 1.5 Flash Latest'),
                     ),
                     DropdownMenuItem(
                       value: 'gemini-2.0-flash',
@@ -221,11 +263,15 @@ class _AssistantScreenState extends State<AssistantScreen> {
                     ),
                     DropdownMenuItem(
                       value: 'gemini-1.5-flash',
-                      child: Text('Gemini 1.5 Flash (Legado)'),
+                      child: Text('Gemini 1.5 Flash'),
                     ),
                     DropdownMenuItem(
                       value: 'gemini-1.5-pro',
-                      child: Text('Gemini 1.5 Pro (Raciocínio Profundo)'),
+                      child: Text('Gemini 1.5 Pro'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'gemini-pro',
+                      child: Text('Gemini Pro'),
                     ),
                   ],
                   onChanged: (val) {

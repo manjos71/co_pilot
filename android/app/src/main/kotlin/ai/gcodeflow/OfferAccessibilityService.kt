@@ -285,6 +285,17 @@ class OfferAccessibilityService : AccessibilityService() {
                 if (!isScanning99Ocr && (nowOcr - last99OcrScanAt > 350L)) {
                     last99OcrScanAt = nowOcr
                     scan99ViaOcr(findPlatformWindowBounds("99"))
+                    // Se for notificação ou mudança de estado de janela da 99, agenda scan secundário para compensar a animação de subida do card
+                    if (event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED ||
+                        event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                        mainHandler.postDelayed({
+                            if (!isScanning99Ocr) {
+                                scan99ViaOcr(findPlatformWindowBounds("99"))
+                            } else {
+                                hasPending99Scan = true
+                            }
+                        }, 450L)
+                    }
                 } else if (isScanning99Ocr) {
                     hasPending99Scan = true
                 }
@@ -841,6 +852,30 @@ class OfferAccessibilityService : AccessibilityService() {
                                                             lastSignatures.remove("99")
                                                         }
                                                     } else {
+                                                        // GARANTIA DE PRINT RESIDUAL DA 99:
+                                                        // Se o parser ainda não extraiu todos os campos (ex: animação parcial do card ou OCR truncado),
+                                                        // mas a tela contém indícios explícitos de corrida da 99, SALVA O PRINT IMEDIATAMENTE!
+                                                        val nowFallback = System.currentTimeMillis()
+                                                        val settingsFallback = store.settings()
+                                                        val joined = ocrTexts.joinToString(" ").lowercase()
+                                                        val has99OfferClues = (joined.contains("r$") || joined.contains("99") || joined.contains("corrida") || joined.contains("pop") || joined.contains("plus") || joined.contains("negocia")) &&
+                                                                (joined.contains("km") || joined.contains("min") || joined.contains("aceitar") || joined.contains("recusar") || joined.contains("desconto"))
+                                                        if (has99OfferClues && settingsFallback.saveScreenshots && (nowFallback - last99CaptureTime > 6000L)) {
+                                                            try {
+                                                                val savedUri = ScreenshotHelper.saveBitmap(
+                                                                    this@OfferAccessibilityService,
+                                                                    softwareBitmap,
+                                                                    "99",
+                                                                    null
+                                                                )
+                                                                last99CaptureTime = nowFallback
+                                                                lastScreenshotTime = nowFallback
+                                                                android.util.Log.i("CoPilot", "📸 PRINT 99 SALVO (Card detectado por OCR, parsing parcial): $savedUri | Linhas OCR: $ocrTexts")
+                                                            } catch (e: Exception) {
+                                                                android.util.Log.w("CoPilot", "Erro ao salvar print diagnóstico 99: ${e.message}")
+                                                            }
+                                                        }
+
                                                         val count = (nullScansCount["99"] ?: 0) + 1
                                                         nullScansCount["99"] = count
                                                         if (count >= 3 && ::overlay.isInitialized && overlay.isShowing("99")) {
