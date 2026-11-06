@@ -15,7 +15,8 @@ class HistoryScreen extends StatefulWidget {
 
 class _HistoryScreenState extends State<HistoryScreen> {
   List<OfferRecord> _items = const [];
-  String _filter = 'all'; // 'all', 'good', 'regular', 'bad', 'unwanted', 'long_pickup', 'accepted'
+  String _platformFilter = 'all'; // 'all', 'Uber', '99', 'inDrive'
+  String _statusFilter = 'all'; // 'all', 'good', 'regular', 'bad', 'unwanted', 'long_pickup', 'accepted'
 
   @override
   void initState() {
@@ -41,41 +42,118 @@ class _HistoryScreenState extends State<HistoryScreen> {
     await _load();
   }
 
-  int get _countAll => _items.length;
-  int get _countGood => _items.where((o) => o.overallStatus.toUpperCase() == 'GOOD').length;
-  int get _countRegular => _items.where((o) => o.overallStatus.toUpperCase() == 'REGULAR').length;
-  int get _countBad => _items.where((o) => o.overallStatus.toUpperCase() == 'BAD').length;
-  int get _countUnwanted => _items.where((o) =>
+  // Contadores globais por plataforma
+  int get _countPlatformAll => _items.length;
+  int get _countUber => _items.where((o) => o.source.toLowerCase() == 'uber').length;
+  int get _count99 => _items.where((o) => o.source.toLowerCase() == '99').length;
+  int get _countInDrive => _items.where((o) => o.source.toLowerCase() == 'indrive').length;
+
+  // Itens filtrados pela plataforma selecionada
+  List<OfferRecord> get _platformItems {
+    if (_platformFilter == 'all') return _items;
+    return _items.where((o) => o.source.toLowerCase() == _platformFilter.toLowerCase()).toList();
+  }
+
+  // Contadores de status baseados na plataforma atual
+  int get _countAll => _platformItems.length;
+  int get _countGood => _platformItems.where((o) => o.overallStatus.toUpperCase() == 'GOOD').length;
+  int get _countRegular => _platformItems.where((o) => o.overallStatus.toUpperCase() == 'REGULAR').length;
+  int get _countBad => _platformItems.where((o) => o.overallStatus.toUpperCase() == 'BAD').length;
+  int get _countUnwanted => _platformItems.where((o) =>
       o.overallStatus.toUpperCase() == 'PURPLE' ||
       (o.matchedBlacklist != null && o.matchedBlacklist!.isNotEmpty) ||
       (o.badReason != null && o.badReason!.toLowerCase().contains('indesejado'))).length;
-  int get _countLongPickup => _items.where((o) =>
+  int get _countLongPickup => _platformItems.where((o) =>
       o.overallStatus.toUpperCase() == 'BROWN' ||
       (o.badReason != null && o.badReason!.toLowerCase().contains('embarque distante'))).length;
-  int get _countAccepted => _items.where((o) => o.accepted).length;
+  int get _countAccepted => _platformItems.where((o) => o.accepted).length;
 
   List<OfferRecord> get _filteredItems {
-    switch (_filter) {
+    final base = _platformItems;
+    switch (_statusFilter) {
       case 'good':
-        return _items.where((o) => o.overallStatus.toUpperCase() == 'GOOD').toList();
+        return base.where((o) => o.overallStatus.toUpperCase() == 'GOOD').toList();
       case 'regular':
-        return _items.where((o) => o.overallStatus.toUpperCase() == 'REGULAR').toList();
+        return base.where((o) => o.overallStatus.toUpperCase() == 'REGULAR').toList();
       case 'bad':
-        return _items.where((o) => o.overallStatus.toUpperCase() == 'BAD').toList();
+        return base.where((o) => o.overallStatus.toUpperCase() == 'BAD').toList();
       case 'unwanted':
-        return _items.where((o) =>
+        return base.where((o) =>
             o.overallStatus.toUpperCase() == 'PURPLE' ||
             (o.matchedBlacklist != null && o.matchedBlacklist!.isNotEmpty) ||
             (o.badReason != null && o.badReason!.toLowerCase().contains('indesejado'))).toList();
       case 'long_pickup':
-        return _items.where((o) =>
+        return base.where((o) =>
             o.overallStatus.toUpperCase() == 'BROWN' ||
             (o.badReason != null && o.badReason!.toLowerCase().contains('embarque distante'))).toList();
       case 'accepted':
-        return _items.where((o) => o.accepted).toList();
+        return base.where((o) => o.accepted).toList();
       default:
-        return _items;
+        return base;
     }
+  }
+
+  Widget _buildPlatformChip({
+    required String id,
+    required String label,
+    required int count,
+    required Color activeColor,
+    IconData? icon,
+  }) {
+    final isSelected = _platformFilter.toLowerCase() == id.toLowerCase();
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: InkWell(
+        onTap: () => setState(() => _platformFilter = id),
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: isSelected ? activeColor.withValues(alpha: 0.18) : Neon.surfaceHi,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isSelected ? activeColor : Colors.white12,
+              width: isSelected ? 1.5 : 1.0,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 14, color: isSelected ? activeColor : Neon.textDim),
+                const SizedBox(width: 5),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  color: isSelected ? Colors.white : Neon.textDim,
+                  fontSize: 12,
+                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: isSelected ? activeColor : Colors.white.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '$count',
+                  style: TextStyle(
+                    color: isSelected
+                        ? (activeColor.computeLuminance() > 0.4 ? Colors.black : Colors.white)
+                        : Neon.textDim,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildFilterChip({
@@ -85,11 +163,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
     required Color activeColor,
     IconData? icon,
   }) {
-    final isSelected = _filter == id;
+    final isSelected = _statusFilter == id;
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: InkWell(
-        onTap: () => setState(() => _filter = id),
+        onTap: () => setState(() => _statusFilter = id),
         borderRadius: BorderRadius.circular(20),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -202,10 +280,48 @@ class _HistoryScreenState extends State<HistoryScreen> {
           ),
         ),
         if (_items.isNotEmpty) ...[
-          // Barra de Filtros com Chips
+          // Linha 1: Filtro de Plataformas (Todos Apps, Uber, 99, inDrive)
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+            child: Row(
+              children: [
+                _buildPlatformChip(
+                  id: 'all',
+                  label: 'Todos Apps',
+                  count: _countPlatformAll,
+                  activeColor: Neon.cyan,
+                  icon: Icons.apps_rounded,
+                ),
+                _buildPlatformChip(
+                  id: 'Uber',
+                  label: 'Uber',
+                  count: _countUber,
+                  activeColor: Colors.white,
+                  icon: Icons.directions_car,
+                ),
+                _buildPlatformChip(
+                  id: '99',
+                  label: '99',
+                  count: _count99,
+                  activeColor: const Color(0xFFFFC800),
+                  icon: Icons.local_taxi,
+                ),
+                _buildPlatformChip(
+                  id: 'inDrive',
+                  label: 'inDrive',
+                  count: _countInDrive,
+                  activeColor: const Color(0xFF76BC21),
+                  icon: Icons.speed,
+                ),
+              ],
+            ),
+          ),
+
+          // Linha 2: Filtro de Status (Todas, Boas, Atenção, Ruins, Locais Indesejados, Embarque Longo, Aceitas)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
             child: Row(
               children: [
                 _buildFilterChip(
@@ -301,8 +417,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           ),
                           const SizedBox(height: 10),
                           TextButton(
-                            onPressed: () => setState(() => _filter = 'all'),
-                            child: const Text('Mostrar todas'),
+                            onPressed: () => setState(() {
+                              _platformFilter = 'all';
+                              _statusFilter = 'all';
+                            }),
+                            child: const Text('Limpar filtros'),
                           ),
                         ],
                       ),
