@@ -15,6 +15,7 @@ class HistoryScreen extends StatefulWidget {
 
 class _HistoryScreenState extends State<HistoryScreen> {
   List<OfferRecord> _items = const [];
+  String _filter = 'all'; // 'all', 'good', 'regular', 'bad', 'unwanted', 'long_pickup', 'accepted'
 
   @override
   void initState() {
@@ -38,6 +39,106 @@ class _HistoryScreenState extends State<HistoryScreen> {
   Future<void> _clear() async {
     await Native.clearHistory();
     await _load();
+  }
+
+  int get _countAll => _items.length;
+  int get _countGood => _items.where((o) => o.overallStatus.toUpperCase() == 'GOOD').length;
+  int get _countRegular => _items.where((o) => o.overallStatus.toUpperCase() == 'REGULAR').length;
+  int get _countBad => _items.where((o) => o.overallStatus.toUpperCase() == 'BAD').length;
+  int get _countUnwanted => _items.where((o) =>
+      o.overallStatus.toUpperCase() == 'PURPLE' ||
+      (o.matchedBlacklist != null && o.matchedBlacklist!.isNotEmpty) ||
+      (o.badReason != null && o.badReason!.toLowerCase().contains('indesejado'))).length;
+  int get _countLongPickup => _items.where((o) =>
+      o.overallStatus.toUpperCase() == 'BROWN' ||
+      (o.badReason != null && o.badReason!.toLowerCase().contains('embarque distante'))).length;
+  int get _countAccepted => _items.where((o) => o.accepted).length;
+
+  List<OfferRecord> get _filteredItems {
+    switch (_filter) {
+      case 'good':
+        return _items.where((o) => o.overallStatus.toUpperCase() == 'GOOD').toList();
+      case 'regular':
+        return _items.where((o) => o.overallStatus.toUpperCase() == 'REGULAR').toList();
+      case 'bad':
+        return _items.where((o) => o.overallStatus.toUpperCase() == 'BAD').toList();
+      case 'unwanted':
+        return _items.where((o) =>
+            o.overallStatus.toUpperCase() == 'PURPLE' ||
+            (o.matchedBlacklist != null && o.matchedBlacklist!.isNotEmpty) ||
+            (o.badReason != null && o.badReason!.toLowerCase().contains('indesejado'))).toList();
+      case 'long_pickup':
+        return _items.where((o) =>
+            o.overallStatus.toUpperCase() == 'BROWN' ||
+            (o.badReason != null && o.badReason!.toLowerCase().contains('embarque distante'))).toList();
+      case 'accepted':
+        return _items.where((o) => o.accepted).toList();
+      default:
+        return _items;
+    }
+  }
+
+  Widget _buildFilterChip({
+    required String id,
+    required String label,
+    required int count,
+    required Color activeColor,
+    IconData? icon,
+  }) {
+    final isSelected = _filter == id;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: InkWell(
+        onTap: () => setState(() => _filter = id),
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: isSelected ? activeColor.withValues(alpha: 0.22) : Neon.surfaceHi,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: isSelected ? activeColor : Colors.white12,
+              width: isSelected ? 1.5 : 1.0,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 14, color: isSelected ? activeColor : Neon.textDim),
+                const SizedBox(width: 4),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  color: isSelected ? Colors.white : Neon.textDim,
+                  fontSize: 12,
+                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: isSelected ? activeColor : Colors.white.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  '$count',
+                  style: TextStyle(
+                    color: isSelected
+                        ? (activeColor.computeLuminance() > 0.4 ? Colors.black : Colors.white)
+                        : Neon.textDim,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _toggleAccepted(OfferRecord item) async {
@@ -77,6 +178,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final filtered = _filteredItems;
+
     return Column(
       children: [
         Padding(
@@ -99,8 +202,67 @@ class _HistoryScreenState extends State<HistoryScreen> {
           ),
         ),
         if (_items.isNotEmpty) ...[
+          // Barra de Filtros com Chips
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: Row(
+              children: [
+                _buildFilterChip(
+                  id: 'all',
+                  label: 'Todas',
+                  count: _countAll,
+                  activeColor: Neon.cyan,
+                  icon: Icons.list_rounded,
+                ),
+                _buildFilterChip(
+                  id: 'good',
+                  label: 'Boas',
+                  count: _countGood,
+                  activeColor: const Color(0xFF22C55E),
+                  icon: Icons.check_circle_outline_rounded,
+                ),
+                _buildFilterChip(
+                  id: 'regular',
+                  label: 'Atenção',
+                  count: _countRegular,
+                  activeColor: const Color(0xFFF59E0B),
+                  icon: Icons.warning_amber_rounded,
+                ),
+                _buildFilterChip(
+                  id: 'bad',
+                  label: 'Ruins',
+                  count: _countBad,
+                  activeColor: const Color(0xFFEF4444),
+                  icon: Icons.cancel_outlined,
+                ),
+                _buildFilterChip(
+                  id: 'unwanted',
+                  label: 'Locais Indesejados',
+                  count: _countUnwanted,
+                  activeColor: const Color(0xFFA855F7),
+                  icon: Icons.block_rounded,
+                ),
+                if (_countLongPickup > 0)
+                  _buildFilterChip(
+                    id: 'long_pickup',
+                    label: 'Embarque Longo',
+                    count: _countLongPickup,
+                    activeColor: const Color(0xFFD97706),
+                    icon: Icons.timer_outlined,
+                  ),
+                _buildFilterChip(
+                  id: 'accepted',
+                  label: 'Aceitas',
+                  count: _countAccepted,
+                  activeColor: Neon.lime,
+                  icon: Icons.check_box_rounded,
+                ),
+              ],
+            ),
+          ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
@@ -126,15 +288,34 @@ class _HistoryScreenState extends State<HistoryScreen> {
         Expanded(
           child: _items.isEmpty
               ? const Center(child: Text('Sem ofertas registradas.', style: TextStyle(color: Neon.textDim)))
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                  itemCount: _items.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 10),
-                  itemBuilder: (_, i) => OfferTile(
-                    offer: _items[i],
-                    onLongPress: () => _toggleAccepted(_items[i]),
-                  ),
-                ),
+              : (filtered.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.filter_list_off_rounded, color: Neon.textDim, size: 40),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Nenhuma corrida com este filtro.',
+                            style: TextStyle(color: Neon.textDim, fontSize: 13),
+                          ),
+                          const SizedBox(height: 10),
+                          TextButton(
+                            onPressed: () => setState(() => _filter = 'all'),
+                            child: const Text('Mostrar todas'),
+                          ),
+                        ],
+                      ),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                      itemCount: filtered.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      itemBuilder: (_, i) => OfferTile(
+                        offer: filtered[i],
+                        onLongPress: () => _toggleAccepted(filtered[i]),
+                      ),
+                    )),
         ),
       ],
     );

@@ -44,7 +44,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Configurações do Semáforo salvas com sucesso!'),
+            content: Text('Configurações do Filtro salvas com sucesso!'),
             backgroundColor: Color(0xFF15803D),
             duration: Duration(seconds: 2),
           ),
@@ -80,34 +80,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
         // --- Título / Cabeçalho ---
         Row(
           children: [
-            const Icon(Icons.traffic, color: Neon.amber, size: 28),
+            const Icon(Icons.tune_rounded, color: Neon.amber, size: 28),
             const SizedBox(width: 10),
-            const Text(
-              'SEMÁFORO',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 20,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 2.5,
+            const Expanded(
+              child: Text(
+                'FILTRO DE CORRIDAS',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 1.5,
+                ),
+                overflow: TextOverflow.ellipsis,
               ),
             ),
-            const Spacer(),
-            if (_isSaving)
+            if (_isSaving) ...[
+              const SizedBox(width: 8),
               const SizedBox(
                 width: 20,
                 height: 20,
                 child: CircularProgressIndicator(strokeWidth: 2, color: Neon.cyan),
               ),
+            ],
           ],
         ),
         const SizedBox(height: 6),
         const Text(
-          'Defina os parâmetros para leitura da corrida. A tarja indicará se a corrida compensa com base nas cores do semáforo.',
+          'Defina os parâmetros para leitura da corrida. A tarja indicará se a corrida compensa com base nas cores do filtro configurado.',
           style: TextStyle(color: Neon.textDim, fontSize: 13),
         ),
         const SizedBox(height: 16),
 
-        // --- Legenda do Semáforo ---
+        // --- Legenda do Filtro ---
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
@@ -115,8 +119,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
           ),
-          child: const FittedBox(
-            fit: BoxFit.scaleDown,
+          child: const SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -125,6 +129,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 _StatusLegend(color: Color(0xFFF59E0B), label: 'Atenção (Avaliar)'),
                 SizedBox(width: 10),
                 _StatusLegend(color: Color(0xFF22C55E), label: 'Bom (Aceitar)'),
+                SizedBox(width: 10),
+                _StatusLegend(color: Color(0xFFC084FC), label: 'Local Indesejado'),
+                SizedBox(width: 10),
+                _StatusLegend(color: Color(0xFFD97706), label: 'Embarque Longo'),
               ],
             ),
           ),
@@ -269,12 +277,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           },
                         ),
                       ),
-                      const Row(
-                        children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: const [
                           Text('-R\$ 15', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
-                          Spacer(),
-                          Text('Padrão (0)', style: TextStyle(color: Colors.white70, fontSize: 9.5, fontWeight: FontWeight.bold)),
-                          Spacer(),
+                          Flexible(
+                            child: Text(
+                              'Padrão (0)',
+                              textAlign: TextAlign.center,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: Colors.white70, fontSize: 9.5, fontWeight: FontWeight.bold),
+                            ),
+                          ),
                           Text('+R\$ 15', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
                         ],
                       ),
@@ -353,18 +367,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           },
                         ),
                       ),
-                      const Row(
-                        children: [
-                          Text('2s', style: TextStyle(color: Neon.textDim, fontSize: 10, fontWeight: FontWeight.bold)),
-                          Spacer(),
-                          Text('5s (Padrão)', style: TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.bold)),
-                          Spacer(),
-                          Text('15s', style: TextStyle(color: Neon.textDim, fontSize: 10, fontWeight: FontWeight.bold)),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: const [
+                          Text('2s', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
+                          Flexible(
+                            child: Text(
+                              '5s (Padrão)',
+                              textAlign: TextAlign.center,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: Colors.white70, fontSize: 9.5, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                          Text('15s', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
                         ],
                       ),
                     ],
                   ),
                 ),
+                const SizedBox(height: 14),
+
+                // Configurações de Cores da Tarja (Overlay Preferences)
+                _buildOverlayColorPreferences(),
+                const SizedBox(height: 14),
+
+                // Destaque para Locais Indesejados (Fundo Roxo vs Contorno Roxo)
+                _buildUnwantedLocationEffectSelector(),
+                const SizedBox(height: 14),
+
+                // Limite de Tempo até Embarque no inDrive (Fundo Marrom vs Contorno Marrom)
+                _buildInDrivePickupTimeCard(),
                 const SizedBox(height: 14),
 
                 // Resumo Comparativo das Plataformas
@@ -482,6 +514,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 10),
                 _buildActiveThresholdsCard(currentCfg),
 
+                if (_selectedApp == 'inDrive') ...[
+                  const SizedBox(height: 12),
+                  _buildInDrivePickupTimeCard(),
+                ],
+
                 const SizedBox(height: 16),
                 SizedBox(
                   width: double.infinity,
@@ -519,7 +556,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 24),
           Center(
             child: Text(
-              'Co-Pilot • $_versionDisplay',
+              'Smart Driver • $_versionDisplay',
               style: const TextStyle(
                 color: Neon.textDim,
                 fontSize: 12,
@@ -861,6 +898,634 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildOverlayColorPreferences() {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.palette_outlined, color: Neon.cyan, size: 20),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Preferências de Cores da Tarja',
+                  style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Selecione os parâmetros que acionam cada cor de fundo na tarja:',
+            style: TextStyle(color: Neon.textDim, fontSize: 12),
+          ),
+          const SizedBox(height: 12),
+
+          // Seção Tarja Vermelha
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEF4444).withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFEF4444).withValues(alpha: 0.3)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.cancel, color: Color(0xFFEF4444), size: 16),
+                    SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Tarja Vermelha (Ruim / Rejeitar):',
+                        style: TextStyle(color: Color(0xFFEF4444), fontSize: 12.5, fontWeight: FontWeight.w800),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Fica vermelha se qualquer um destes parâmetros estiver abaixo do limite mínimo:',
+                  style: TextStyle(color: Neon.textDim, fontSize: 11),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    _triggerChip(
+                      label: 'R\$/Km',
+                      isSelected: _s.redTriggers.contains('km'),
+                      color: const Color(0xFFEF4444),
+                      onChanged: (sel) {
+                        final list = List<String>.from(_s.redTriggers);
+                        if (sel) {
+                          if (!list.contains('km')) list.add('km');
+                        } else {
+                          if (list.length > 1) list.remove('km');
+                        }
+                        final updated = _s.copyWith(redTriggers: list);
+                        setState(() => _s = updated);
+                        Native.saveSettings(updated);
+                      },
+                    ),
+                    _triggerChip(
+                      label: 'R\$/Hora',
+                      isSelected: _s.redTriggers.contains('hour'),
+                      color: const Color(0xFFEF4444),
+                      onChanged: (sel) {
+                        final list = List<String>.from(_s.redTriggers);
+                        if (sel) {
+                          if (!list.contains('hour')) list.add('hour');
+                        } else {
+                          if (list.length > 1) list.remove('hour');
+                        }
+                        final updated = _s.copyWith(redTriggers: list);
+                        setState(() => _s = updated);
+                        Native.saveSettings(updated);
+                      },
+                    ),
+                    _triggerChip(
+                      label: 'Nota do Passageiro',
+                      isSelected: _s.redTriggers.contains('rating'),
+                      color: const Color(0xFFEF4444),
+                      onChanged: (sel) {
+                        final list = List<String>.from(_s.redTriggers);
+                        if (sel) {
+                          if (!list.contains('rating')) list.add('rating');
+                        } else {
+                          list.remove('rating');
+                        }
+                        final updated = _s.copyWith(redTriggers: list);
+                        setState(() => _s = updated);
+                        Native.saveSettings(updated);
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+
+          // Seção Tarja Amarela
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF59E0B).withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.3)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.warning_amber_rounded, color: Color(0xFFF59E0B), size: 16),
+                    SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Tarja Amarela (Atenção / Avaliar):',
+                        style: TextStyle(color: Color(0xFFF59E0B), fontSize: 12.5, fontWeight: FontWeight.w800),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Critérios que mantêm a corrida em status regular caso não seja Vermelha:',
+                  style: TextStyle(color: Neon.textDim, fontSize: 11),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    _triggerChip(
+                      label: 'R\$/Km',
+                      isSelected: _s.yellowTriggers.contains('km'),
+                      color: const Color(0xFFF59E0B),
+                      onChanged: (sel) {
+                        final list = List<String>.from(_s.yellowTriggers);
+                        if (sel) {
+                          if (!list.contains('km')) list.add('km');
+                        } else {
+                          if (list.length > 1) list.remove('km');
+                        }
+                        final updated = _s.copyWith(yellowTriggers: list);
+                        setState(() => _s = updated);
+                        Native.saveSettings(updated);
+                      },
+                    ),
+                    _triggerChip(
+                      label: 'R\$/Hora',
+                      isSelected: _s.yellowTriggers.contains('hour'),
+                      color: const Color(0xFFF59E0B),
+                      onChanged: (sel) {
+                        final list = List<String>.from(_s.yellowTriggers);
+                        if (sel) {
+                          if (!list.contains('hour')) list.add('hour');
+                        } else {
+                          if (list.length > 1) list.remove('hour');
+                        }
+                        final updated = _s.copyWith(yellowTriggers: list);
+                        setState(() => _s = updated);
+                        Native.saveSettings(updated);
+                      },
+                    ),
+                    _triggerChip(
+                      label: 'Nota do Passageiro',
+                      isSelected: _s.yellowTriggers.contains('rating'),
+                      color: const Color(0xFFF59E0B),
+                      onChanged: (sel) {
+                        final list = List<String>.from(_s.yellowTriggers);
+                        if (sel) {
+                          if (!list.contains('rating')) list.add('rating');
+                        } else {
+                          list.remove('rating');
+                        }
+                        final updated = _s.copyWith(yellowTriggers: list);
+                        setState(() => _s = updated);
+                        Native.saveSettings(updated);
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+
+          // Seção Tarja Verde
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFF22C55E).withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFF22C55E).withValues(alpha: 0.3)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.check_circle, color: Color(0xFF22C55E), size: 16),
+                    SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Tarja Verde (Bom / Aceitar):',
+                        style: TextStyle(color: Color(0xFF22C55E), fontSize: 12.5, fontWeight: FontWeight.w800),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Fica verde quando todos os parâmetros selecionados atingirem o nível Bom:',
+                  style: TextStyle(color: Neon.textDim, fontSize: 11),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    _triggerChip(
+                      label: 'R\$/Km',
+                      isSelected: _s.greenTriggers.contains('km'),
+                      color: const Color(0xFF22C55E),
+                      onChanged: (sel) {
+                        final list = List<String>.from(_s.greenTriggers);
+                        if (sel) {
+                          if (!list.contains('km')) list.add('km');
+                        } else {
+                          if (list.length > 1) list.remove('km');
+                        }
+                        final updated = _s.copyWith(greenTriggers: list);
+                        setState(() => _s = updated);
+                        Native.saveSettings(updated);
+                      },
+                    ),
+                    _triggerChip(
+                      label: 'R\$/Hora',
+                      isSelected: _s.greenTriggers.contains('hour'),
+                      color: const Color(0xFF22C55E),
+                      onChanged: (sel) {
+                        final list = List<String>.from(_s.greenTriggers);
+                        if (sel) {
+                          if (!list.contains('hour')) list.add('hour');
+                        } else {
+                          if (list.length > 1) list.remove('hour');
+                        }
+                        final updated = _s.copyWith(greenTriggers: list);
+                        setState(() => _s = updated);
+                        Native.saveSettings(updated);
+                      },
+                    ),
+                    _triggerChip(
+                      label: 'Nota do Passageiro',
+                      isSelected: _s.greenTriggers.contains('rating'),
+                      color: const Color(0xFF22C55E),
+                      onChanged: (sel) {
+                        final list = List<String>.from(_s.greenTriggers);
+                        if (sel) {
+                          if (!list.contains('rating')) list.add('rating');
+                        } else {
+                          list.remove('rating');
+                        }
+                        final updated = _s.copyWith(greenTriggers: list);
+                        setState(() => _s = updated);
+                        Native.saveSettings(updated);
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildUnwantedLocationEffectSelector() {
+    final isBorder = _s.unwantedLocationEffect == 'purple_border';
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFA855F7).withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.block_rounded, color: Color(0xFFA855F7), size: 20),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Destaque para Locais Indesejados',
+                  style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Como exibir a tarja quando o destino ou busca estiver nos locais indesejados:',
+            style: TextStyle(color: Neon.textDim, fontSize: 12),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  onTap: () {
+                    final updated = _s.copyWith(unwantedLocationEffect: 'purple_bg');
+                    setState(() => _s = updated);
+                    Native.saveSettings(updated);
+                  },
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: !isBorder ? const Color(0xFF7C3AED).withValues(alpha: 0.3) : Neon.surfaceHi,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: !isBorder ? const Color(0xFFC084FC) : Colors.white12,
+                        width: !isBorder ? 2 : 1,
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        Icon(Icons.format_paint, color: !isBorder ? const Color(0xFFC084FC) : Neon.textDim, size: 22),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Fundo Roxo',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: !isBorder ? Colors.white : Neon.textDim,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        const Text(
+                          '(Padrão)',
+                          style: TextStyle(color: Neon.textDim, fontSize: 10),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: InkWell(
+                  onTap: () {
+                    final updated = _s.copyWith(unwantedLocationEffect: 'purple_border');
+                    setState(() => _s = updated);
+                    Native.saveSettings(updated);
+                  },
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: isBorder ? const Color(0xFF7C3AED).withValues(alpha: 0.2) : Neon.surfaceHi,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: isBorder ? const Color(0xFFC084FC) : Colors.white12,
+                        width: isBorder ? 2 : 1,
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        Icon(Icons.crop_square_rounded, color: isBorder ? const Color(0xFFC084FC) : Neon.textDim, size: 22),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Contorno Roxo',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: isBorder ? Colors.white : Neon.textDim,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        const Text(
+                          '(Borda grossa 4dp)',
+                          style: TextStyle(color: Neon.textDim, fontSize: 10),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInDrivePickupTimeCard() {
+    final isBorder = _s.inDrivePickupExcessEffect == 'brown_border';
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Expanded(
+                child: Row(
+                  children: [
+                    Icon(Icons.timer_outlined, color: Color(0xFFF59E0B), size: 20),
+                    SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        'Tempo até o Embarque (inDrive)',
+                        style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w800),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF78350F),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFF59E0B)),
+                ),
+                child: Text(
+                  '${_s.inDriveMaxPickupMin} min',
+                  style: const TextStyle(color: Color(0xFFFDE68A), fontSize: 13, fontWeight: FontWeight.w900),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Limite de deslocamento até o passageiro. Ao exceder, a tarja alerta conforme configurado:',
+            style: TextStyle(color: Neon.textDim, fontSize: 12),
+          ),
+          const SizedBox(height: 10),
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              activeTrackColor: const Color(0xFFF59E0B),
+              inactiveTrackColor: Colors.white12,
+              thumbColor: const Color(0xFFF59E0B),
+              overlayColor: const Color(0xFFF59E0B).withValues(alpha: 0.2),
+            ),
+            child: Slider(
+              value: _s.inDriveMaxPickupMin.toDouble().clamp(3.0, 20.0),
+              min: 3.0,
+              max: 20.0,
+              divisions: 17,
+              label: '${_s.inDriveMaxPickupMin} min',
+              onChanged: (val) {
+                final updated = _s.copyWith(inDriveMaxPickupMin: val.round());
+                setState(() => _s = updated);
+                Native.saveSettings(updated);
+              },
+            ),
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: const [
+              Text('3 min', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
+              Flexible(
+                child: Text(
+                  '10 min (Padrão)',
+                  textAlign: TextAlign.center,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: Colors.white70, fontSize: 9.5, fontWeight: FontWeight.bold),
+                ),
+              ),
+              Text('20 min', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
+            ],
+          ),
+          const SizedBox(height: 14),
+          const Text(
+            'Efeito ao Exceder o Tempo de Embarque:',
+            style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  onTap: () {
+                    final updated = _s.copyWith(inDrivePickupExcessEffect: 'brown_bg');
+                    setState(() => _s = updated);
+                    Native.saveSettings(updated);
+                  },
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: !isBorder ? const Color(0xFF78350F).withValues(alpha: 0.6) : Neon.surfaceHi,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: !isBorder ? const Color(0xFFF59E0B) : Colors.white12,
+                        width: !isBorder ? 2 : 1,
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        Icon(Icons.format_paint, color: !isBorder ? const Color(0xFFF59E0B) : Neon.textDim, size: 22),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Fundo Marrom',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: !isBorder ? Colors.white : Neon.textDim,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        const Text(
+                          '(Padrão)',
+                          style: TextStyle(color: Neon.textDim, fontSize: 10),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: InkWell(
+                  onTap: () {
+                    final updated = _s.copyWith(inDrivePickupExcessEffect: 'brown_border');
+                    setState(() => _s = updated);
+                    Native.saveSettings(updated);
+                  },
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: isBorder ? const Color(0xFF78350F).withValues(alpha: 0.3) : Neon.surfaceHi,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: isBorder ? const Color(0xFFF59E0B) : Colors.white12,
+                        width: isBorder ? 2 : 1,
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        Icon(Icons.crop_square_rounded, color: isBorder ? const Color(0xFFF59E0B) : Neon.textDim, size: 22),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Contorno Marrom',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: isBorder ? Colors.white : Neon.textDim,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        const Text(
+                          '(Borda grossa 4dp)',
+                          style: TextStyle(color: Neon.textDim, fontSize: 10),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _triggerChip({
+    required String label,
+    required bool isSelected,
+    required Color color,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return FilterChip(
+      label: Text(label),
+      selected: isSelected,
+      onSelected: onChanged,
+      selectedColor: color.withValues(alpha: 0.25),
+      backgroundColor: Neon.surfaceHi,
+      labelStyle: TextStyle(
+        color: isSelected ? Colors.white : Neon.textDim,
+        fontSize: 12,
+        fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+      ),
+      side: BorderSide(color: isSelected ? color : Colors.white12, width: isSelected ? 1.5 : 1.0),
+      checkmarkColor: color,
     );
   }
 

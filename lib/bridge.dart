@@ -82,6 +82,12 @@ class AppSettings {
     this.zoneMapsJson,
     this.geminiApiKey,
     this.geminiModel = 'gemini-2.5-flash',
+    this.redTriggers = const ['km', 'hour'],
+    this.yellowTriggers = const ['km', 'hour', 'rating'],
+    this.greenTriggers = const ['km', 'hour'],
+    this.unwantedLocationEffect = 'purple_bg',
+    this.inDriveMaxPickupMin = 10,
+    this.inDrivePickupExcessEffect = 'brown_bg',
   });
 
   final bool overlayEnabled;
@@ -102,6 +108,12 @@ class AppSettings {
   final String? zoneMapsJson;
   final String? geminiApiKey;
   final String geminiModel;
+  final List<String> redTriggers;
+  final List<String> yellowTriggers;
+  final List<String> greenTriggers;
+  final String unwantedLocationEffect; // 'purple_bg' ou 'purple_border'
+  final int inDriveMaxPickupMin; // minutos máximos até o embarque no inDrive
+  final String inDrivePickupExcessEffect; // 'brown_bg' ou 'brown_border'
 
   // Compatibilidade com código legado
   double get minPerKm => global.kmBom;
@@ -147,6 +159,12 @@ class AppSettings {
     String? zoneMapsJson,
     String? geminiApiKey,
     String? geminiModel,
+    List<String>? redTriggers,
+    List<String>? yellowTriggers,
+    List<String>? greenTriggers,
+    String? unwantedLocationEffect,
+    int? inDriveMaxPickupMin,
+    String? inDrivePickupExcessEffect,
   }) {
     return AppSettings(
       overlayEnabled: overlayEnabled ?? this.overlayEnabled,
@@ -167,6 +185,12 @@ class AppSettings {
       zoneMapsJson: zoneMapsJson ?? this.zoneMapsJson,
       geminiApiKey: geminiApiKey ?? this.geminiApiKey,
       geminiModel: geminiModel ?? this.geminiModel,
+      redTriggers: redTriggers ?? this.redTriggers,
+      yellowTriggers: yellowTriggers ?? this.yellowTriggers,
+      greenTriggers: greenTriggers ?? this.greenTriggers,
+      unwantedLocationEffect: unwantedLocationEffect ?? this.unwantedLocationEffect,
+      inDriveMaxPickupMin: inDriveMaxPickupMin ?? this.inDriveMaxPickupMin,
+      inDrivePickupExcessEffect: inDrivePickupExcessEffect ?? this.inDrivePickupExcessEffect,
     );
   }
 
@@ -189,6 +213,12 @@ class AppSettings {
         'zoneMapsJson': zoneMapsJson,
         'geminiApiKey': geminiApiKey,
         'geminiModel': geminiModel,
+        'redTriggers': redTriggers,
+        'yellowTriggers': yellowTriggers,
+        'greenTriggers': greenTriggers,
+        'unwantedLocationEffect': unwantedLocationEffect,
+        'inDriveMaxPickupMin': inDriveMaxPickupMin,
+        'inDrivePickupExcessEffect': inDrivePickupExcessEffect,
       };
 
   factory AppSettings.fromMap(Map<dynamic, dynamic> m) {
@@ -214,6 +244,12 @@ class AppSettings {
       zoneMapsJson: m['zoneMapsJson'] as String?,
       geminiApiKey: m['geminiApiKey'] as String?,
       geminiModel: (m['geminiModel'] as String?) ?? 'gemini-2.5-flash',
+      redTriggers: (m['redTriggers'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? const ['km', 'hour'],
+      yellowTriggers: (m['yellowTriggers'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? const ['km', 'hour', 'rating'],
+      greenTriggers: (m['greenTriggers'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? const ['km', 'hour'],
+      unwantedLocationEffect: (m['unwantedLocationEffect'] as String?) ?? 'purple_bg',
+      inDriveMaxPickupMin: ((m['inDriveMaxPickupMin'] as num?)?.toInt() ?? 10).clamp(1, 60),
+      inDrivePickupExcessEffect: (m['inDrivePickupExcessEffect'] as String?) ?? 'brown_bg',
     );
   }
 }

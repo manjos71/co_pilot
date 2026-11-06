@@ -89,19 +89,35 @@ class OverlayController(private val context: Context) {
                 posY = dp(56)
             }
 
-            // Cor de fundo dinâmica do Semáforo (Roxo / Vermelho / Amarelo / Verde)
-            val isPurple = e.overallStatus == SemaforoStatus.PURPLE
-            val isYellow = e.overallStatus == SemaforoStatus.REGULAR
-            val bgColor = when (e.overallStatus) {
-                SemaforoStatus.PURPLE -> Color.parseColor("#7C3AED")  // Roxo vibrante (Endereço Indesejado)
-                SemaforoStatus.BAD -> Color.parseColor("#991B1B")     // Vermelho intenso e sóbrio
-                SemaforoStatus.REGULAR -> Color.parseColor("#FFCC00") // Amarelo (#FFCC00) conforme solicitado
-                SemaforoStatus.GOOD -> Color.parseColor("#15803D")    // Verde floresta (bom)
+            // Cor de fundo dinâmica do Filtro (Roxo / Marrom / Vermelho / Amarelo / Verde)
+            val isPurpleBg = e.hasUnwantedLocation && e.unwantedLocationEffect.equals("purple_bg", ignoreCase = true)
+            val isBrownBg = !isPurpleBg && e.isPickupExcessive && e.inDrivePickupExcessEffect.equals("brown_bg", ignoreCase = true)
+            val isPurpleBorder = e.hasUnwantedLocation && e.unwantedLocationEffect.equals("purple_border", ignoreCase = true)
+            val isBrownBorder = !isPurpleBorder && e.isPickupExcessive && e.inDrivePickupExcessEffect.equals("brown_border", ignoreCase = true)
+
+            val isYellow = e.overallStatus == SemaforoStatus.REGULAR && !isPurpleBg && !isBrownBg
+            val bgColor = when {
+                isPurpleBg -> Color.parseColor("#7C3AED") // Roxo vibrante (Endereço Indesejado)
+                isBrownBg -> Color.parseColor("#78350F")  // Marrom intenso (Embarque Longo inDrive)
+                e.overallStatus == SemaforoStatus.BAD -> Color.parseColor("#991B1B")     // Vermelho intenso e sóbrio
+                e.overallStatus == SemaforoStatus.REGULAR -> Color.parseColor("#FFCC00") // Amarelo (#FFCC00)
+                e.overallStatus == SemaforoStatus.GOOD -> Color.parseColor("#15803D")    // Verde floresta (bom)
+                else -> Color.parseColor("#1F2937")
             }
             val fgColor = if (isYellow) Color.parseColor("#111827") else Color.WHITE
             val strokeColor = if (isYellow) Color.parseColor("#111827") else Color.WHITE
             val boxBgColor = if (isYellow) Color.parseColor("#14000000") else Color.parseColor("#1FFFFFFF")
-            val cardStroke = if (isYellow) Color.parseColor("#33000000") else Color.parseColor("#44FFFFFF")
+
+            val cardStrokeWidth = when {
+                isPurpleBorder || isBrownBorder -> dp(4)
+                else -> dp(1)
+            }
+            val cardStroke = when {
+                isPurpleBorder -> Color.parseColor("#C084FC") // Contorno grosso roxo vibrante
+                isBrownBorder -> Color.parseColor("#F59E0B")  // Contorno grosso âmbar/marrom vibrante
+                isYellow -> Color.parseColor("#33000000")
+                else -> Color.parseColor("#44FFFFFF")
+            }
 
             val card = object : LinearLayout(context) {
                 override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
@@ -141,7 +157,7 @@ class OverlayController(private val context: Context) {
                 background = GradientDrawable().apply {
                     setColor(bgColor)
                     cornerRadius = dp(14).toFloat()
-                    setStroke(dp(1), cardStroke)
+                    setStroke(cardStrokeWidth, cardStroke)
                 }
                 elevation = dp(10).toFloat()
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -182,7 +198,7 @@ class OverlayController(private val context: Context) {
             headerRow.addView(appBadge)
 
             // Badge de Local Indesejado (se aplicável)
-            if (isPurple) {
+            if (e.hasUnwantedLocation) {
                 val warnBadge = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -190,7 +206,7 @@ class OverlayController(private val context: Context) {
                     background = GradientDrawable().apply {
                         setColor(Color.parseColor("#4C1D95")) // Roxo escuro
                         cornerRadius = dp(8).toFloat()
-                        setStroke(dp(1), Color.WHITE)
+                        setStroke(dp(1), Color.parseColor("#C084FC"))
                     }
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -208,6 +224,34 @@ class OverlayController(private val context: Context) {
                 }
                 warnBadge.addView(warnTv)
                 headerRow.addView(warnBadge)
+            }
+
+            // Badge de Embarque Longo (se aplicável para inDrive)
+            if (e.isPickupExcessive) {
+                val pickupBadge = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(6), dp(2), dp(6), dp(2))
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#451A03")) // Marrom bem escuro
+                        cornerRadius = dp(8).toFloat()
+                        setStroke(dp(1), Color.parseColor("#F59E0B"))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        marginStart = dp(if (isCompact) 4 else 6)
+                    }
+                }
+                val pickupTv = TextView(context).apply {
+                    text = "⏳ EMBARQUE ${e.inDrivePickupMin} MIN"
+                    setTextColor(Color.parseColor("#FDE68A"))
+                    textSize = if (isCompact) 11f else 12f
+                    typeface = Typeface.DEFAULT_BOLD
+                }
+                pickupBadge.addView(pickupTv)
+                headerRow.addView(pickupBadge)
             }
 
             // Distância Total e Tempo Estimado: "26.8km - 1h13m" ou "10.2km - 23min"
@@ -253,6 +297,7 @@ class OverlayController(private val context: Context) {
                                 SemaforoStatus.REGULAR -> Color.parseColor("#78350F")
                                 SemaforoStatus.GOOD -> Color.parseColor("#14532D")
                                 SemaforoStatus.PURPLE -> Color.parseColor("#581C87")
+                                SemaforoStatus.BROWN -> Color.parseColor("#78350F")
                             }
                         }
                         val stroke = if (isYellow) Color.parseColor("#FFCC00") else Color.parseColor("#55FFFFFF")

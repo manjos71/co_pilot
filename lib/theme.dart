@@ -39,6 +39,8 @@ class Neon {
     switch (status.toUpperCase()) {
       case 'PURPLE':
         return const Color(0xFF9333EA); // Roxo (Local Indesejado)
+      case 'BROWN':
+        return const Color(0xFFD97706); // Marrom / Âmbar (Embarque Longo)
       case 'GOOD':
         return const Color(0xFF22C55E); // Verde
       case 'REGULAR':
@@ -53,6 +55,8 @@ class Neon {
     switch (status.toUpperCase()) {
       case 'PURPLE':
         return const Color(0xFF7C3AED); // Roxo vibrante da tarja
+      case 'BROWN':
+        return const Color(0xFF78350F); // Marrom intenso da tarja
       case 'GOOD':
         return const Color(0xFF15803D);
       case 'REGULAR':
@@ -67,6 +71,8 @@ class Neon {
     switch (status.toUpperCase()) {
       case 'PURPLE':
         return 'LOCAL INDESEJADO';
+      case 'BROWN':
+        return 'EMBARQUE LONGO';
       case 'GOOD':
         return 'BOM';
       case 'REGULAR':

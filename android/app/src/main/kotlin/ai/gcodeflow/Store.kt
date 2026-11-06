@@ -69,6 +69,12 @@ data class Settings(
     val zoneMapsJson: String? = null,
     val geminiApiKey: String? = null,
     val geminiModel: String = "gemini-1.5-flash",
+    val redTriggers: List<String> = listOf("km", "hour"),
+    val yellowTriggers: List<String> = listOf("km", "hour", "rating"),
+    val greenTriggers: List<String> = listOf("km", "hour"),
+    val unwantedLocationEffect: String = "purple_bg",
+    val inDriveMaxPickupMin: Int = 10,
+    val inDrivePickupExcessEffect: String = "brown_bg",
 ) {
     fun getThresholdsFor(source: String): SemaforoThresholds {
         val base = when (source.lowercase().trim()) {
@@ -103,6 +109,12 @@ data class Settings(
         "zoneMapsJson" to zoneMapsJson,
         "geminiApiKey" to geminiApiKey,
         "geminiModel" to geminiModel,
+        "redTriggers" to redTriggers,
+        "yellowTriggers" to yellowTriggers,
+        "greenTriggers" to greenTriggers,
+        "unwantedLocationEffect" to unwantedLocationEffect,
+        "inDriveMaxPickupMin" to inDriveMaxPickupMin,
+        "inDrivePickupExcessEffect" to inDrivePickupExcessEffect,
         // Retrocompatibilidade
         "minPerKm" to global.kmBom,
         "minPerHour" to global.horaBom,
@@ -112,6 +124,15 @@ data class Settings(
     fun toJson(): String {
         val blacklistedArr = JSONArray()
         for (addr in blacklistedAddresses) blacklistedArr.put(addr)
+
+        val redArr = JSONArray()
+        for (t in redTriggers) redArr.put(t)
+
+        val yellowArr = JSONArray()
+        for (t in yellowTriggers) yellowArr.put(t)
+
+        val greenArr = JSONArray()
+        for (t in greenTriggers) greenArr.put(t)
 
         val o = JSONObject()
             .put("overlayEnabled", overlayEnabled)
@@ -132,6 +153,12 @@ data class Settings(
             .put("zoneMapsJson", zoneMapsJson ?: JSONObject.NULL)
             .put("geminiApiKey", geminiApiKey ?: JSONObject.NULL)
             .put("geminiModel", geminiModel)
+            .put("redTriggers", redArr)
+            .put("yellowTriggers", yellowArr)
+            .put("greenTriggers", greenArr)
+            .put("unwantedLocationEffect", unwantedLocationEffect)
+            .put("inDriveMaxPickupMin", inDriveMaxPickupMin)
+            .put("inDrivePickupExcessEffect", inDrivePickupExcessEffect)
         return o.toString()
     }
 
@@ -157,6 +184,12 @@ data class Settings(
                 zoneMapsJson = m["zoneMapsJson"] as? String,
                 geminiApiKey = m["geminiApiKey"] as? String,
                 geminiModel = (m["geminiModel"] as? String) ?: "gemini-1.5-flash",
+                redTriggers = (m["redTriggers"] as? List<*>)?.mapNotNull { it?.toString() } ?: listOf("km", "hour"),
+                yellowTriggers = (m["yellowTriggers"] as? List<*>)?.mapNotNull { it?.toString() } ?: listOf("km", "hour", "rating"),
+                greenTriggers = (m["greenTriggers"] as? List<*>)?.mapNotNull { it?.toString() } ?: listOf("km", "hour"),
+                unwantedLocationEffect = (m["unwantedLocationEffect"] as? String) ?: "purple_bg",
+                inDriveMaxPickupMin = ((m["inDriveMaxPickupMin"] as? Number)?.toInt() ?: 10).coerceIn(1, 60),
+                inDrivePickupExcessEffect = (m["inDrivePickupExcessEffect"] as? String) ?: "brown_bg",
             )
         }
 
@@ -167,6 +200,18 @@ data class Settings(
                 val blacklistedList = o.optJSONArray("blacklistedAddresses")?.let { arr ->
                     (0 until arr.length()).mapNotNull { i -> arr.optString(i) }
                 } ?: emptyList()
+
+                val redList = o.optJSONArray("redTriggers")?.let { arr ->
+                    (0 until arr.length()).mapNotNull { i -> arr.optString(i) }
+                } ?: listOf("km", "hour")
+
+                val yellowList = o.optJSONArray("yellowTriggers")?.let { arr ->
+                    (0 until arr.length()).mapNotNull { i -> arr.optString(i) }
+                } ?: listOf("km", "hour", "rating")
+
+                val greenList = o.optJSONArray("greenTriggers")?.let { arr ->
+                    (0 until arr.length()).mapNotNull { i -> arr.optString(i) }
+                } ?: listOf("km", "hour")
 
                 Settings(
                     overlayEnabled = o.optBoolean("overlayEnabled", true),
@@ -187,6 +232,12 @@ data class Settings(
                     zoneMapsJson = if (o.isNull("zoneMapsJson")) null else o.optString("zoneMapsJson"),
                     geminiApiKey = if (o.isNull("geminiApiKey")) null else o.optString("geminiApiKey"),
                     geminiModel = o.optString("geminiModel", "gemini-1.5-flash"),
+                    redTriggers = redList,
+                    yellowTriggers = yellowList,
+                    greenTriggers = greenList,
+                    unwantedLocationEffect = o.optString("unwantedLocationEffect", "purple_bg"),
+                    inDriveMaxPickupMin = o.optInt("inDriveMaxPickupMin", 10).coerceIn(1, 60),
+                    inDrivePickupExcessEffect = o.optString("inDrivePickupExcessEffect", "brown_bg"),
                 )
             } catch (_: Exception) {
                 Settings()

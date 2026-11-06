@@ -16,16 +16,18 @@ void main() {
     systemNavigationBarColor: Neon.surface,
     systemNavigationBarIconBrightness: Brightness.light,
   ));
-  runApp(const CoPilotApp());
+  runApp(const SmartDriverApp());
 }
 
-class CoPilotApp extends StatelessWidget {
-  const CoPilotApp({super.key});
+typedef CoPilotApp = SmartDriverApp;
+
+class SmartDriverApp extends StatelessWidget {
+  const SmartDriverApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Co Pilot',
+      title: 'Smart Driver',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       home: const Shell(),
@@ -60,7 +62,11 @@ class _ShellState extends State<Shell> {
         destinations: const [
           NavigationDestination(icon: Icon(Icons.radar), label: 'Painel'),
           NavigationDestination(icon: Icon(Icons.history), label: 'Histórico'),
-          NavigationDestination(icon: Icon(Icons.traffic), label: 'Semáforo'),
+          NavigationDestination(
+            icon: Icon(Icons.tune_rounded),
+            selectedIcon: Icon(Icons.tune),
+            label: 'Filtro',
+          ),
           NavigationDestination(
             icon: Icon(Icons.map_outlined),
             selectedIcon: Icon(Icons.map),

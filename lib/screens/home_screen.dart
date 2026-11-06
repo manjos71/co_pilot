@@ -492,7 +492,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Copiloto (Tarja na Tela)',
+                        'Smart Driver (Tarja na Tela)',
                         style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                       ),
                       Text(
@@ -892,7 +892,7 @@ class _Header extends StatelessWidget {
                 runSpacing: 4,
                 children: [
                   const Text(
-                    'CO PILOT',
+                    'SMART DRIVER',
                     style: TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.w900,
@@ -921,7 +921,7 @@ class _Header extends StatelessWidget {
                     ),
                 ],
               ),
-              const Text('Semáforo inteligente para motoristas', style: TextStyle(color: Neon.textDim, fontSize: 12)),
+              const Text('Filtro inteligente para motoristas', style: TextStyle(color: Neon.textDim, fontSize: 12)),
             ],
           ),
         ),
@@ -951,14 +951,14 @@ class _StatusCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  on ? 'Leitura ativa (Semáforo ON)' : 'Leitura desligada',
+                  on ? 'Leitura ativa (Filtro ON)' : 'Leitura desligada',
                   style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 15),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   on
                       ? 'Lendo ofertas em segundo plano sobre os apps.'
-                      : 'Ative o Co Pilot em Acessibilidade para ler as corridas.',
+                      : 'Ative o Smart Driver em Acessibilidade para ler as corridas.',
                   style: const TextStyle(color: Neon.textDim, fontSize: 12),
                 ),
               ],

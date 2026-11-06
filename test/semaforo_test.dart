@@ -506,5 +506,81 @@ void main() {
       expect(widget.ratingStatus, equals('GOOD'));
       expect(widget.overallStatus, equals('BAD'));
     });
+
+    test('AppSettings serializes and deserializes new overlay trigger and inDrive pickup settings', () {
+      const original = AppSettings(
+        redTriggers: ['km', 'rating'],
+        yellowTriggers: ['km', 'hour'],
+        greenTriggers: ['km', 'hour', 'rating'],
+        unwantedLocationEffect: 'purple_border',
+        inDriveMaxPickupMin: 12,
+        inDrivePickupExcessEffect: 'brown_border',
+      );
+
+      final map = original.toMap();
+      expect(map['redTriggers'], equals(['km', 'rating']));
+      expect(map['yellowTriggers'], equals(['km', 'hour']));
+      expect(map['greenTriggers'], equals(['km', 'hour', 'rating']));
+      expect(map['unwantedLocationEffect'], equals('purple_border'));
+      expect(map['inDriveMaxPickupMin'], equals(12));
+      expect(map['inDrivePickupExcessEffect'], equals('brown_border'));
+
+      final parsed = AppSettings.fromMap(map);
+      expect(parsed.redTriggers, equals(['km', 'rating']));
+      expect(parsed.yellowTriggers, equals(['km', 'hour']));
+      expect(parsed.greenTriggers, equals(['km', 'hour', 'rating']));
+      expect(parsed.unwantedLocationEffect, equals('purple_border'));
+      expect(parsed.inDriveMaxPickupMin, equals(12));
+      expect(parsed.inDrivePickupExcessEffect, equals('brown_border'));
+    });
+
+    test('History filter categorizes items correctly', () {
+      const base = OfferRecord(
+        time: 1000,
+        source: 'Uber',
+        price: 20.0,
+        pickupKm: 1.0,
+        pickupMin: 5,
+        tripKm: 5.0,
+        tripMin: 15,
+        totalKm: 6.0,
+        totalMin: 20,
+        rating: 4.9,
+        perKm: 3.33,
+        perHour: 60.0,
+        score: 80,
+        verdict: 'ACCEPT',
+        overallStatus: 'GOOD',
+        kmStatus: 'GOOD',
+        hourStatus: 'GOOD',
+        ratingStatus: 'GOOD',
+      );
+
+      final items = [
+        base.copyWith(time: 1001, overallStatus: 'GOOD', accepted: true),
+        base.copyWith(time: 1002, overallStatus: 'REGULAR', accepted: false),
+        base.copyWith(time: 1003, overallStatus: 'BAD', badReason: 'R\$/Km', accepted: false),
+        base.copyWith(time: 1004, overallStatus: 'PURPLE', matchedBlacklist: 'Rua Perigosa', accepted: false),
+        base.copyWith(time: 1005, overallStatus: 'BROWN', badReason: 'Embarque Distante (14 min > 10 min)', accepted: false),
+      ];
+
+      final good = items.where((o) => o.overallStatus == 'GOOD').toList();
+      final regular = items.where((o) => o.overallStatus == 'REGULAR').toList();
+      final bad = items.where((o) => o.overallStatus == 'BAD').toList();
+      final unwanted = items.where((o) =>
+          o.overallStatus == 'PURPLE' ||
+          (o.matchedBlacklist != null && o.matchedBlacklist!.isNotEmpty)).toList();
+      final longPickup = items.where((o) =>
+          o.overallStatus == 'BROWN' ||
+          (o.badReason != null && o.badReason!.contains('Embarque Distante'))).toList();
+      final accepted = items.where((o) => o.accepted).toList();
+
+      expect(good.length, equals(1));
+      expect(regular.length, equals(1));
+      expect(bad.length, equals(1));
+      expect(unwanted.length, equals(1));
+      expect(longPickup.length, equals(1));
+      expect(accepted.length, equals(1));
+    });
   });
 }

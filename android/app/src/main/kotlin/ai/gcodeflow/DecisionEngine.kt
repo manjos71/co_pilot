@@ -9,6 +9,7 @@ enum class SemaforoStatus {
     REGULAR,  // Regular / Atenção -> Amarelo
     GOOD,     // Bom -> Verde
     PURPLE,   // Endereço Indesejado -> Roxo
+    BROWN,    // Tempo de Embarque Excessivo (inDrive) -> Marrom
 }
 
 data class Evaluation(
@@ -28,6 +29,11 @@ data class Evaluation(
     val inDriveIdealOffer: Double? = null,
     val inDriveMinPerKm: Double? = null,
     val inDriveIdealPerKm: Double? = null,
+    val hasUnwantedLocation: Boolean = false,
+    val unwantedLocationEffect: String = "purple_bg",
+    val isPickupExcessive: Boolean = false,
+    val inDrivePickupExcessEffect: String = "brown_bg",
+    val inDrivePickupMin: Int = 0,
 )
 
 object DecisionEngine {
@@ -119,42 +125,67 @@ object DecisionEngine {
             SemaforoStatus.REGULAR
         }
 
-        // 5. Motivo detalhado da corrida ser ruim
-        val kmIsBad = kmStatus == SemaforoStatus.BAD
-        val hourIsBad = hourStatus == SemaforoStatus.BAD
+        // 5. Avaliação de Gatilhos Customizados de Cor pelo Usuário
+        val hasUnwantedLocation = matchedBlacklist != null
+        val isInDrive = offer.source.equals("inDrive", ignoreCase = true)
+        val isPickupExcessive = isInDrive && offer.pickupMin > settings.inDriveMaxPickupMin
 
-        val badReason: String? = when {
-            matchedBlacklist != null -> "Local Indesejado ($matchedBlacklist)"
-            kmIsBad && hourIsBad -> "R$/Hora e R$/Km"
-            hourIsBad -> "R$/Hora"
-            kmIsBad -> "R$/Km"
-            else -> null
-        }
+        // Gatilhos para Fundo Vermelho (BAD)
+        val redByKm = settings.redTriggers.contains("km") && kmStatus == SemaforoStatus.BAD
+        val redByHour = settings.redTriggers.contains("hour") && hourStatus == SemaforoStatus.BAD
+        val redByRating = settings.redTriggers.contains("rating") && ratingStatus == SemaforoStatus.BAD
+        val isRed = redByKm || redByHour || redByRating
 
-        // 6. Status Geral da Tarja (Semáforo Principal)
-        // Regras:
-        // - Se bater com endereço indesejado: ROXO (PURPLE)
-        // - Se Valor/Km OU Valor/Hora estiverem abaixo do mínimo: VERMELHO (BAD)
-        // - Se ambos forem Bom: VERDE (GOOD)
-        // - Caso contrário: AMARELO (REGULAR)
-        val overallStatus = when {
-            matchedBlacklist != null -> SemaforoStatus.PURPLE
-            kmIsBad || hourIsBad -> SemaforoStatus.BAD
-            kmStatus == SemaforoStatus.GOOD && hourStatus == SemaforoStatus.GOOD -> SemaforoStatus.GOOD
+        // Critérios para Fundo Verde (GOOD)
+        val greenByKm = !settings.greenTriggers.contains("km") || kmStatus == SemaforoStatus.GOOD
+        val greenByHour = !settings.greenTriggers.contains("hour") || hourStatus == SemaforoStatus.GOOD
+        val greenByRating = !settings.greenTriggers.contains("rating") || (offer.rating == null || ratingStatus == SemaforoStatus.GOOD)
+        val isGreen = !isRed && settings.greenTriggers.isNotEmpty() && greenByKm && greenByHour && greenByRating
+
+        // Status base derivado das métricas
+        val baseMetricsStatus = when {
+            isRed -> SemaforoStatus.BAD
+            isGreen -> SemaforoStatus.GOOD
             else -> SemaforoStatus.REGULAR
         }
+
+        // 6. Status Geral da Tarja (considera efeito de fundo Roxo / Marrom / Cores Base)
+        val overallStatus = when {
+            hasUnwantedLocation && settings.unwantedLocationEffect.equals("purple_bg", ignoreCase = true) -> SemaforoStatus.PURPLE
+            isPickupExcessive && settings.inDrivePickupExcessEffect.equals("brown_bg", ignoreCase = true) -> SemaforoStatus.BROWN
+            else -> baseMetricsStatus
+        }
+
+        // 7. Motivos detalhados da avaliação
+        val reasons = mutableListOf<String>()
+        if (hasUnwantedLocation) {
+            reasons.add("Local Indesejado ($matchedBlacklist)")
+        }
+        if (isPickupExcessive) {
+            reasons.add("Embarque Distante (${offer.pickupMin} min > ${settings.inDriveMaxPickupMin} min)")
+        }
+        if (redByHour && redByKm) {
+            reasons.add("R$/Hora e R$/Km")
+        } else if (redByHour) {
+            reasons.add("R$/Hora")
+        } else if (redByKm) {
+            reasons.add("R$/Km")
+        }
+        if (redByRating && offer.rating != null) {
+            reasons.add("Nota Baixa (★ %.2f)".format(offer.rating))
+        }
+        val badReason = if (reasons.isNotEmpty()) reasons.joinToString(" • ") else null
 
         val verdict = when (overallStatus) {
             SemaforoStatus.GOOD -> Verdict.ACCEPT
             SemaforoStatus.REGULAR -> Verdict.MAYBE
-            SemaforoStatus.BAD, SemaforoStatus.PURPLE -> Verdict.REJECT
+            SemaforoStatus.BAD, SemaforoStatus.PURPLE, SemaforoStatus.BROWN -> Verdict.REJECT
         }
 
         val sKm = (perKm / cfg.kmBom * 60.0).coerceIn(0.0, 100.0)
         val sHour = (perHour / cfg.horaBom * 60.0).coerceIn(0.0, 100.0)
         val score = (0.5 * sKm + 0.5 * sHour).toInt().coerceIn(0, 100)
 
-        val isInDrive = offer.source.equals("inDrive", ignoreCase = true)
         val totalHours = totalMin / 60.0
         val inDriveMinOffer = if (isInDrive) (cfg.horaRuim * totalHours) else null
         val inDriveIdealOffer = if (isInDrive) (cfg.horaBom * totalHours) else null
@@ -178,6 +209,11 @@ object DecisionEngine {
             inDriveIdealOffer = inDriveIdealOffer,
             inDriveMinPerKm = inDriveMinPerKm,
             inDriveIdealPerKm = inDriveIdealPerKm,
+            hasUnwantedLocation = hasUnwantedLocation,
+            unwantedLocationEffect = settings.unwantedLocationEffect,
+            isPickupExcessive = isPickupExcessive,
+            inDrivePickupExcessEffect = settings.inDrivePickupExcessEffect,
+            inDrivePickupMin = offer.pickupMin,
         )
     }
 }
