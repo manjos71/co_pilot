@@ -796,9 +796,16 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     val t = line.text.trim()
                                                     if (t.isEmpty()) continue
 
+                                                    val lineBox = line.boundingBox
+                                                    // Em modo tela dividida (Split-Screen), filtra textos que pertencem ao outro app (ex: Uber ao lado)
+                                                    if (bounds != null && !bounds.isEmpty && lineBox != null) {
+                                                        if (!Rect.intersects(bounds, lineBox)) {
+                                                            continue
+                                                        }
+                                                    }
+
                                                     // Filtra pílula de saldo no topo da tela (ex: "R$ 25,96" na barra superior)
                                                     // para não contaminar o valor da oferta de corrida:
-                                                    val lineBox = line.boundingBox
                                                     val isTopBar = lineBox != null && lineBox.top < (bitmapHeight * 0.12)
                                                     val isPriceOnly = t.startsWith("R$") || t.startsWith("R\$") || Regex("""^\d+([.,]\d{2})?$""").matches(t)
                                                     if (isTopBar && isPriceOnly && !t.lowercase().contains("pop") && !t.lowercase().contains("plus") && !t.lowercase().contains("km")) {
