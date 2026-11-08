@@ -47,7 +47,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     setState(() => _isSyncing = true);
     try {
       final s = await Native.getSettings();
-      final res = await Native.syncHistory(method: s.syncMethod);
+      final res = await Native.syncHistory(method: s.syncMethod, peerIp: s.peerSyncIp);
       final ok = (res['success'] as bool?) ?? false;
       final msg = (res['message'] as String?) ?? (ok ? 'Sincronizado!' : 'Falha na sincronização.');
       await _load();

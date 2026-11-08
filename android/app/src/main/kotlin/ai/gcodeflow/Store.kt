@@ -76,6 +76,7 @@ data class Settings(
     val inDriveMaxPickupMin: Int = 10,
     val inDrivePickupExcessEffect: String = "brown_bg",
     val syncMethod: String = "bluetooth",
+    val peerSyncIp: String? = null,
 ) {
     fun getThresholdsFor(source: String): SemaforoThresholds {
         val base = when (source.lowercase().trim()) {
@@ -117,6 +118,7 @@ data class Settings(
         "inDriveMaxPickupMin" to inDriveMaxPickupMin,
         "inDrivePickupExcessEffect" to inDrivePickupExcessEffect,
         "syncMethod" to syncMethod,
+        "peerSyncIp" to peerSyncIp,
         // Retrocompatibilidade
         "minPerKm" to global.kmBom,
         "minPerHour" to global.horaBom,
@@ -162,12 +164,26 @@ data class Settings(
             .put("inDriveMaxPickupMin", inDriveMaxPickupMin)
             .put("inDrivePickupExcessEffect", inDrivePickupExcessEffect)
             .put("syncMethod", syncMethod)
+            .put("peerSyncIp", peerSyncIp)
         return o.toString()
     }
 
     companion object {
         fun fromMap(m: Map<*, *>?): Settings {
             if (m == null) return Settings()
+            val rawBlacklist = (m["blacklistedAddresses"] as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+            val zoneMapsRaw = m["zoneMapsJson"] as? String
+            val mapNames = try {
+                if (!zoneMapsRaw.isNullOrEmpty()) {
+                    val arr = JSONArray(zoneMapsRaw)
+                    (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.optString("name")?.trim()?.lowercase() }.toSet()
+                } else emptySet()
+            } catch (_: Exception) { emptySet() }
+            val cleanBlacklist = rawBlacklist.filter { item ->
+                val norm = item.trim().lowercase()
+                norm !in mapNames && norm != "morros"
+            }
+
             return Settings(
                 overlayEnabled = (m["overlayEnabled"] as? Boolean) ?: true,
                 overlayDurationSeconds = ((m["overlayDurationSeconds"] as? Number)?.toInt() ?: 5).coerceIn(2, 8),
@@ -183,7 +199,7 @@ data class Settings(
                 uberEnabled = (m["uberEnabled"] as? Boolean) ?: true,
                 app99Enabled = (m["app99Enabled"] as? Boolean) ?: true,
                 inDriveEnabled = (m["inDriveEnabled"] as? Boolean) ?: true,
-                blacklistedAddresses = (m["blacklistedAddresses"] as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList(),
+                blacklistedAddresses = cleanBlacklist,
                 zoneMapsJson = m["zoneMapsJson"] as? String,
                 geminiApiKey = m["geminiApiKey"] as? String,
                 geminiModel = (m["geminiModel"] as? String) ?: "gemini-1.5-flash",
@@ -194,6 +210,7 @@ data class Settings(
                 inDriveMaxPickupMin = ((m["inDriveMaxPickupMin"] as? Number)?.toInt() ?: 10).coerceIn(1, 60),
                 inDrivePickupExcessEffect = (m["inDrivePickupExcessEffect"] as? String) ?: "brown_bg",
                 syncMethod = (m["syncMethod"] as? String) ?: "bluetooth",
+                peerSyncIp = (m["peerSyncIp"] as? String)?.takeIf { it.isNotBlank() },
             )
         }
 
@@ -201,9 +218,24 @@ data class Settings(
             if (jsonStr.isNullOrEmpty()) return Settings()
             return try {
                 val o = JSONObject(jsonStr)
-                val blacklistedList = o.optJSONArray("blacklistedAddresses")?.let { arr ->
+                val rawBlacklist = o.optJSONArray("blacklistedAddresses")?.let { arr ->
                     (0 until arr.length()).mapNotNull { i -> arr.optString(i) }
                 } ?: emptyList()
+
+                val zoneMapsRaw = if (o.isNull("zoneMapsJson")) null else o.optString("zoneMapsJson")
+                val mapNames = try {
+                    if (!zoneMapsRaw.isNullOrEmpty()) {
+                        val arr = JSONArray(zoneMapsRaw)
+                        (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.optString("name")?.trim()?.lowercase() }.toSet()
+                    } else emptySet()
+                } catch (_: Exception) { emptySet() }
+
+                // Remove da blacklist qualquer entrada que seja apenas o nome de uma aba de mapa (ex: "Morros")
+                // ou o termo residual "morros" isolado
+                val blacklistedList = rawBlacklist.filter { item ->
+                    val norm = item.trim().lowercase()
+                    norm !in mapNames && norm != "morros"
+                }
 
                 val redList = o.optJSONArray("redTriggers")?.let { arr ->
                     (0 until arr.length()).mapNotNull { i -> arr.optString(i) }
@@ -243,6 +275,7 @@ data class Settings(
                     inDriveMaxPickupMin = o.optInt("inDriveMaxPickupMin", 10).coerceIn(1, 60),
                     inDrivePickupExcessEffect = o.optString("inDrivePickupExcessEffect", "brown_bg"),
                     syncMethod = o.optString("syncMethod", "bluetooth"),
+                    peerSyncIp = if (o.isNull("peerSyncIp")) null else o.optString("peerSyncIp").takeIf { it.isNotBlank() },
                 )
             } catch (_: Exception) {
                 Settings()

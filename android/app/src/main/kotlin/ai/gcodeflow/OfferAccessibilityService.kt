@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
@@ -91,13 +92,15 @@ class OfferAccessibilityService : AccessibilityService() {
                     rawTexts.add(matchedBlacklist)
                 }
 
+                val pKm = (extras?.get("pickupKm") as? Number)?.toDouble() ?: 1.2
+                val pMin = (extras?.get("pickupMin") as? Number)?.toInt() ?: 4
                 val offer = Offer(
                     source = source,
                     price = price,
-                    pickupKm = 1.2,
-                    pickupMin = 4,
-                    tripKm = (totalKm - 1.2).coerceAtLeast(0.1),
-                    tripMin = (totalMin - 4).coerceAtLeast(1),
+                    pickupKm = pKm,
+                    pickupMin = pMin,
+                    tripKm = (totalKm - pKm).coerceAtLeast(0.1),
+                    tripMin = (totalMin - pMin).coerceAtLeast(1),
                     rating = rating,
                     rawTexts = rawTexts,
                 )
@@ -669,6 +672,60 @@ class OfferAccessibilityService : AccessibilityService() {
         }
     }
 
+    private enum class InDriveBubbleType { BLUE_PICKUP, LIME_TRIP, UNKNOWN }
+
+    /**
+     * Detecta se um balão do mapa no inDrive é o balão azul de Embarque (Ponto A)
+     * ou o balão verde-limão de Viagem (Ponto B), amostrando pixels do fundo.
+     */
+    private fun detectBubbleType(bitmap: Bitmap, box: Rect?): InDriveBubbleType {
+        if (box == null || bitmap.isRecycled) return InDriveBubbleType.UNKNOWN
+
+        val pad = 12
+        val left = (box.left - pad).coerceIn(0, bitmap.width - 1)
+        val right = (box.right + pad).coerceIn(0, bitmap.width - 1)
+        val top = (box.top - pad).coerceIn(0, bitmap.height - 1)
+        val bottom = (box.bottom + pad).coerceIn(0, bitmap.height - 1)
+
+        if (right <= left || bottom <= top) return InDriveBubbleType.UNKNOWN
+
+        var blueVotes = 0
+        var limeVotes = 0
+        val hsv = FloatArray(3)
+
+        val stepX = ((right - left) / 12).coerceAtLeast(1)
+        val stepY = ((bottom - top) / 12).coerceAtLeast(1)
+
+        for (x in left..right step stepX) {
+            for (y in top..bottom step stepY) {
+                val pixel = bitmap.getPixel(x, y)
+                val r = Color.red(pixel)
+                val g = Color.green(pixel)
+                val b = Color.blue(pixel)
+
+                Color.colorToHSV(pixel, hsv)
+                val hue = hsv[0]
+                val sat = hsv[1]
+                val value = hsv[2]
+
+                // Balão Azul (Ponto A - Embarque)
+                if ((hue in 190f..255f && sat >= 0.30f && value >= 0.30f) || (b >= 120 && b > r * 1.25 && b > g)) {
+                    blueVotes++
+                }
+                // Balão Verde-Limão (Ponto B - Viagem)
+                else if ((hue in 60f..135f && sat >= 0.30f && value >= 0.30f) || (g >= 120 && r >= 90 && b < 120 && g > b * 1.3)) {
+                    limeVotes++
+                }
+            }
+        }
+
+        return when {
+            blueVotes >= 4 && blueVotes > limeVotes * 1.5 -> InDriveBubbleType.BLUE_PICKUP
+            limeVotes >= 4 && limeVotes > blueVotes * 1.5 -> InDriveBubbleType.LIME_TRIP
+            else -> InDriveBubbleType.UNKNOWN
+        }
+    }
+
     private fun scanInDriveViaOcr(bounds: Rect?) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         if (isScanningInDriveOcr) return
@@ -711,9 +768,55 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     if (t.isNotEmpty()) ocrTexts.add(t)
                                                 }
                                             }
+
+                                            // Identificação por cor dos balões do mapa no inDrive:
+                                            // Balão Azul (círculo com ponto A) = Embarque (Pickup)
+                                            // Balão Verde-Limão (círculo com ponto B) = Viagem (Trip)
+                                            var blueLeg: Pair<Double, Int>? = null
+                                            var limeLeg: Pair<Double, Int>? = null
+
+                                            for (block in visionText.textBlocks) {
+                                                val leg = OfferParser.extractLeg(block.text)
+                                                if (leg != null) {
+                                                    val bType = detectBubbleType(softwareBitmap, block.boundingBox)
+                                                    if (bType == InDriveBubbleType.BLUE_PICKUP && blueLeg == null) {
+                                                        blueLeg = leg
+                                                    } else if (bType == InDriveBubbleType.LIME_TRIP && limeLeg == null) {
+                                                        limeLeg = leg
+                                                    }
+                                                }
+                                            }
+
+                                            if (blueLeg == null || limeLeg == null) {
+                                                for (block in visionText.textBlocks) {
+                                                    for (line in block.lines) {
+                                                        val leg = OfferParser.extractLeg(line.text)
+                                                        if (leg != null) {
+                                                            val bType = detectBubbleType(softwareBitmap, line.boundingBox)
+                                                            if (bType == InDriveBubbleType.BLUE_PICKUP && blueLeg == null) {
+                                                                blueLeg = leg
+                                                            } else if (bType == InDriveBubbleType.LIME_TRIP && limeLeg == null) {
+                                                                limeLeg = leg
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            if (blueLeg != null && limeLeg != null) {
+                                                android.util.Log.i("CoPilot", "🎨 Balões do mapa inDrive detectados: Azul (Embarque A)=${blueLeg.first}km/${blueLeg.second}min | Verde-Limão (Viagem B)=${limeLeg.first}km/${limeLeg.second}min")
+                                            }
+
                                             if (ocrTexts.isNotEmpty()) {
                                                 android.util.Log.i("CoPilot", "🔍 inDrive OCR (${ocrTexts.size} textos): ${ocrTexts.take(15)}")
-                                                val parsedOffer = OfferParser.parse(ocrTexts, "inDrive")
+                                                val parsedOffer = OfferParser.parse(
+                                                    texts = ocrTexts,
+                                                    source = "inDrive",
+                                                    explicitPickupKm = blueLeg?.first,
+                                                    explicitPickupMin = blueLeg?.second,
+                                                    explicitTripKm = limeLeg?.first,
+                                                    explicitTripMin = limeLeg?.second,
+                                                )
                                                 if (parsedOffer != null) {
                                                     android.util.Log.i("CoPilot", "✅ Oferta inDrive lida via OCR com sucesso: R$ ${parsedOffer.price}, ${(parsedOffer.pickupKm + parsedOffer.tripKm)}km, ${(parsedOffer.pickupMin + parsedOffer.tripMin)}min")
                                                     val settings = store.settings()

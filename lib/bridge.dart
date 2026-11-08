@@ -89,6 +89,7 @@ class AppSettings {
     this.inDriveMaxPickupMin = 10,
     this.inDrivePickupExcessEffect = 'brown_bg',
     this.syncMethod = 'bluetooth',
+    this.peerSyncIp,
   });
 
   final bool overlayEnabled;
@@ -116,6 +117,7 @@ class AppSettings {
   final int inDriveMaxPickupMin; // minutos máximos até o embarque no inDrive
   final String inDrivePickupExcessEffect; // 'brown_bg' ou 'brown_border'
   final String syncMethod; // 'bluetooth' ou 'wifi'
+  final String? peerSyncIp; // IP opcional do outro aparelho no Wi-Fi Local (ex: 192.168.15.103)
 
   // Compatibilidade com código legado
   double get minPerKm => global.kmBom;
@@ -168,6 +170,7 @@ class AppSettings {
     int? inDriveMaxPickupMin,
     String? inDrivePickupExcessEffect,
     String? syncMethod,
+    String? peerSyncIp,
   }) {
     return AppSettings(
       overlayEnabled: overlayEnabled ?? this.overlayEnabled,
@@ -195,6 +198,7 @@ class AppSettings {
       inDriveMaxPickupMin: inDriveMaxPickupMin ?? this.inDriveMaxPickupMin,
       inDrivePickupExcessEffect: inDrivePickupExcessEffect ?? this.inDrivePickupExcessEffect,
       syncMethod: syncMethod ?? this.syncMethod,
+      peerSyncIp: peerSyncIp ?? this.peerSyncIp,
     );
   }
 
@@ -224,6 +228,7 @@ class AppSettings {
         'inDriveMaxPickupMin': inDriveMaxPickupMin,
         'inDrivePickupExcessEffect': inDrivePickupExcessEffect,
         'syncMethod': syncMethod,
+        'peerSyncIp': peerSyncIp,
       };
 
   factory AppSettings.fromMap(Map<dynamic, dynamic> m) {
@@ -256,6 +261,7 @@ class AppSettings {
       inDriveMaxPickupMin: ((m['inDriveMaxPickupMin'] as num?)?.toInt() ?? 10).clamp(1, 60),
       inDrivePickupExcessEffect: (m['inDrivePickupExcessEffect'] as String?) ?? 'brown_bg',
       syncMethod: (m['syncMethod'] as String?) ?? 'bluetooth',
+      peerSyncIp: m['peerSyncIp'] as String?,
     );
   }
 }
@@ -553,10 +559,20 @@ class Native {
     return {'success': false, 'message': 'Operação cancelada.'};
   }
 
-  static Future<Map<String, dynamic>> syncHistory({String? method}) async {
+  static Future<String?> getLocalIp() async {
+    try {
+      final res = await _channel.invokeMethod<String>('getLocalIp');
+      return res;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<Map<String, dynamic>> syncHistory({String? method, String? peerIp}) async {
     try {
       final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('syncHistory', {
         if (method != null) 'method': method,
+        if (peerIp != null) 'peerIp': peerIp,
       });
       if (res != null) {
         return res.map((k, v) => MapEntry(k.toString(), v));

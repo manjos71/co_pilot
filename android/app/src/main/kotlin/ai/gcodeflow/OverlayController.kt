@@ -197,6 +197,51 @@ class OverlayController(private val context: Context) {
             val appBadge = createAppBadge(offer.source)
             headerRow.addView(appBadge)
 
+            // Badge da Nota do Passageiro (se detectada) - posicionado logo ao lado do logo do app
+            if (offer.rating != null) {
+                val ratingBadge = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(6), dp(2), dp(6), dp(2))
+                    background = GradientDrawable().apply {
+                        val ratingColor = if (isYellow) {
+                            Color.parseColor("#111827")
+                        } else {
+                            when (e.ratingStatus) {
+                                SemaforoStatus.BAD -> Color.parseColor("#7F1D1D")
+                                SemaforoStatus.REGULAR -> Color.parseColor("#78350F")
+                                SemaforoStatus.GOOD -> Color.parseColor("#14532D")
+                                SemaforoStatus.PURPLE -> Color.parseColor("#581C87")
+                                SemaforoStatus.BROWN -> Color.parseColor("#78350F")
+                            }
+                        }
+                        val stroke = if (isYellow) Color.parseColor("#FFCC00") else Color.parseColor("#55FFFFFF")
+                        setColor(ratingColor)
+                        cornerRadius = dp(8).toFloat()
+                        setStroke(dp(1), stroke)
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        marginStart = dp(if (isCompact) 4 else 6)
+                    }
+                }
+                val ratingFormatted = if (offer.rating % 1.0 == 0.0) {
+                    "%.1f".format(offer.rating)
+                } else {
+                    "%.2f".format(offer.rating)
+                }
+                val ratingText = TextView(context).apply {
+                    text = "★ $ratingFormatted"
+                    setTextColor(if (isYellow) Color.parseColor("#FFCC00") else Color.WHITE)
+                    textSize = if (isCompact) 11.5f else 13f
+                    typeface = Typeface.DEFAULT_BOLD
+                }
+                ratingBadge.addView(ratingText)
+                headerRow.addView(ratingBadge)
+            }
+
             // Badge de Local Indesejado (se aplicável)
             if (e.hasUnwantedLocation) {
                 val warnBadge = LinearLayout(context).apply {
@@ -254,74 +299,7 @@ class OverlayController(private val context: Context) {
                 headerRow.addView(pickupBadge)
             }
 
-            // Distância Total e Tempo Estimado: "26.8km - 1h13m" ou "10.2km - 23min"
-            val timeDisplay = if (e.totalMin >= 60) {
-                "${e.totalMin / 60}h${(e.totalMin % 60).toString().padStart(2, '0')}m"
-            } else {
-                "${e.totalMin}min"
-            }
-            val isInDrive = source.equals("inDrive", ignoreCase = true)
-            val infoText = TextView(context).apply {
-                val baseInfo = "${"%.1f".format(e.totalKm)}km - $timeDisplay"
-                text = if (isInDrive) {
-                    val pOffer = if (offer.price % 1.0 == 0.0) offer.price.toInt().toString() else "%.1f".format(offer.price).replace(',', '.')
-                    "$baseInfo (Oferta R$ $pOffer • ${"%.2f".format(e.perKm).replace(',', '.')}/km)"
-                } else {
-                    baseInfo
-                }
-                setTextColor(fgColor)
-                textSize = if (isCompact) 12.5f else 14.5f
-                typeface = Typeface.DEFAULT_BOLD
-                layoutParams = LinearLayout.LayoutParams(
-                    0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    1f,
-                ).apply {
-                    marginStart = dp(if (isCompact) 6 else 8)
-                }
-            }
-            headerRow.addView(infoText)
-
-            // Badge da Nota do Passageiro (se detectada)
-            if (offer.rating != null) {
-                val ratingBadge = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(6), dp(2), dp(6), dp(2))
-                    background = GradientDrawable().apply {
-                        val ratingColor = if (isYellow) {
-                            Color.parseColor("#111827")
-                        } else {
-                            when (e.ratingStatus) {
-                                SemaforoStatus.BAD -> Color.parseColor("#7F1D1D")
-                                SemaforoStatus.REGULAR -> Color.parseColor("#78350F")
-                                SemaforoStatus.GOOD -> Color.parseColor("#14532D")
-                                SemaforoStatus.PURPLE -> Color.parseColor("#581C87")
-                                SemaforoStatus.BROWN -> Color.parseColor("#78350F")
-                            }
-                        }
-                        val stroke = if (isYellow) Color.parseColor("#FFCC00") else Color.parseColor("#55FFFFFF")
-                        setColor(ratingColor)
-                        cornerRadius = dp(8).toFloat()
-                        setStroke(dp(1), stroke)
-                    }
-                }
-                val ratingFormatted = if (offer.rating % 1.0 == 0.0) {
-                    "%.1f".format(offer.rating)
-                } else {
-                    "%.2f".format(offer.rating)
-                }
-                val ratingText = TextView(context).apply {
-                    text = "★ $ratingFormatted"
-                    setTextColor(if (isYellow) Color.parseColor("#FFCC00") else Color.WHITE)
-                    textSize = if (isCompact) 11.5f else 13f
-                    typeface = Typeface.DEFAULT_BOLD
-                }
-                ratingBadge.addView(ratingText)
-                headerRow.addView(ratingBadge)
-            }
-
-            // Espaçador flexível para empurrar o botão de fechar para o canto direito
+            // Espaçador flexível único para empurrar o botão de fechar para o canto direito
             val headerSpacer = View(context).apply {
                 layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
             }
@@ -350,6 +328,35 @@ class OverlayController(private val context: Context) {
             headerRow.addView(closeBtn)
 
             card.addView(headerRow)
+
+            // --- 2. Linha Intermediária: Informações da Corrida (Largura Total sem quebra vertical) ---
+            val timeDisplay = if (e.totalMin >= 60) {
+                "${e.totalMin / 60}h${(e.totalMin % 60).toString().padStart(2, '0')}m"
+            } else {
+                "${e.totalMin}min"
+            }
+            val isInDrive = source.equals("inDrive", ignoreCase = true)
+            val infoText = TextView(context).apply {
+                val routeStr = "${"%.1f".format(e.totalKm).replace(',', '.')} km • $timeDisplay"
+                text = if (isInDrive) {
+                    val pOffer = if (offer.price % 1.0 == 0.0) offer.price.toInt().toString() else "%.1f".format(offer.price).replace(',', '.')
+                    "$routeStr  (Oferta R$ $pOffer • ${"%.2f".format(e.perKm).replace(',', '.')}/km)"
+                } else {
+                    routeStr
+                }
+                setTextColor(fgColor)
+                textSize = if (isCompact) 13f else 15f
+                typeface = Typeface.DEFAULT_BOLD
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    bottomMargin = dp(if (isCompact) 6 else 8)
+                }
+            }
+            card.addView(infoText)
 
             // --- 2. Linha Inferior: Caixas de Métricas ($/Km e $/Hora ou InDrive: $/Km, Oferta Mínima e Valor Ideal) ---
             val metricsRow = LinearLayout(context).apply {

@@ -17,17 +17,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _isSaving = false;
   bool _isSyncingNow = false;
   String _versionDisplay = '';
+  String? _localIp;
+  late final TextEditingController _peerIpController;
 
   @override
   void initState() {
     super.initState();
+    _peerIpController = TextEditingController();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _peerIpController.dispose();
+    super.dispose();
   }
 
   Future<void> _triggerSync() async {
     setState(() => _isSyncingNow = true);
     try {
-      final res = await Native.syncHistory(method: _s.syncMethod);
+      final res = await Native.syncHistory(
+        method: _s.syncMethod,
+        peerIp: _peerIpController.text.trim().isNotEmpty ? _peerIpController.text.trim() : null,
+      );
       final ok = (res['success'] as bool?) ?? false;
       final msg = (res['message'] as String?) ?? (ok ? 'Sincronizado!' : 'Falha na sincronização.');
       if (mounted) {
@@ -54,10 +66,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       final s = await Native.getSettings();
       final ver = await Native.getAppVersion();
+      final ip = await Native.getLocalIp();
       if (mounted) {
         setState(() {
           _s = s;
           _versionDisplay = (ver['versionDisplay'] ?? '') as String;
+          _localIp = ip;
+          if (s.peerSyncIp != null) {
+            _peerIpController.text = s.peerSyncIp!;
+          }
         });
       }
     } catch (_) {}
@@ -1656,6 +1673,54 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ],
           ),
+          if (!isBt) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.03),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.white10),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.info_outline, size: 14, color: Neon.textDim),
+                      const SizedBox(width: 6),
+                      Text(
+                        _localIp != null ? 'IP deste aparelho: $_localIp' : 'Conecte ao Wi-Fi ou Roteador',
+                        style: const TextStyle(color: Neon.cyan, fontSize: 11.5, fontWeight: FontWeight.w700),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: _peerIpController,
+                    style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                    keyboardType: TextInputType.datetime,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      hintText: 'IP do outro aparelho (ex: 192.168.15.103)',
+                      hintStyle: const TextStyle(color: Neon.textDim, fontSize: 11.5),
+                      filled: true,
+                      fillColor: Colors.black26,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: const BorderSide(color: Colors.white24)),
+                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: const BorderSide(color: Colors.white24)),
+                      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: const BorderSide(color: Neon.cyan)),
+                    ),
+                    onChanged: (val) {
+                      final updated = _s.copyWith(peerSyncIp: val.trim().isEmpty ? null : val.trim());
+                      _s = updated;
+                      Native.saveSettings(updated);
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,

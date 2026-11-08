@@ -57,9 +57,6 @@ object DecisionEngine {
         // 1. Verificação do Banco de Dados de Endereços Indesejados e Mapas Delimitados
         var matchedBlacklist: String? = null
         val activeRules = mutableListOf<AddressRule>()
-        if (settings.blacklistedAddresses.isNotEmpty()) {
-            activeRules.addAll(settings.blacklistedAddresses.map { AddressRule.parse(it) })
-        }
         if (!settings.zoneMapsJson.isNullOrBlank()) {
             try {
                 val mapsArr = org.json.JSONArray(settings.zoneMapsJson)
@@ -67,10 +64,6 @@ object DecisionEngine {
                     val mapObj = mapsArr.optJSONObject(i) ?: continue
                     val enabled = mapObj.optBoolean("enabled", true)
                     if (!enabled) continue
-                    val mapName = mapObj.optString("name", "").trim()
-                    if (mapName.isNotEmpty() && !mapName.startsWith("Mapa ", ignoreCase = true)) {
-                        activeRules.add(AddressRule(street = mapName))
-                    }
                     val rulesArr = mapObj.optJSONArray("rules")
                     if (rulesArr != null) {
                         for (j in 0 until rulesArr.length()) {
@@ -89,6 +82,8 @@ object DecisionEngine {
                     }
                 }
             } catch (_: Exception) {}
+        } else if (settings.blacklistedAddresses.isNotEmpty()) {
+            activeRules.addAll(settings.blacklistedAddresses.map { AddressRule.parse(it) })
         }
 
         if (activeRules.isNotEmpty() && offer.rawTexts.isNotEmpty()) {

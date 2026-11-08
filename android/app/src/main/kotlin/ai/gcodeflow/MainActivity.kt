@@ -227,6 +227,10 @@ class MainActivity : FlutterActivity() {
 
                 "getHistory" -> result.success(store.history())
 
+                "getLocalIp" -> {
+                    result.success(DeviceSyncManager.getLocalIpAddress())
+                }
+
                 "clearHistory" -> {
                     store.clearHistory()
                     result.success(null)
@@ -234,6 +238,7 @@ class MainActivity : FlutterActivity() {
 
                 "syncHistory" -> {
                     val method = call.argument<String>("method") ?: store.settings().syncMethod
+                    val peerIp = call.argument<String>("peerIp") ?: store.settings().peerSyncIp
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && method == "bluetooth") {
                         val hasConnect = checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) == android.content.pm.PackageManager.PERMISSION_GRANTED
                         if (!hasConnect) {
@@ -253,7 +258,7 @@ class MainActivity : FlutterActivity() {
                             return@setMethodCallHandler
                         }
                     }
-                    DeviceSyncManager.sync(this, store, method) { res ->
+                    DeviceSyncManager.sync(this, store, method, peerIp) { res ->
                         runOnUiThread {
                             result.success(res)
                         }

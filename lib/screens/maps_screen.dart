@@ -399,6 +399,22 @@ class _MapsScreenState extends State<MapsScreen> {
         ];
       }
 
+      // Garante que a blacklist salva contenha APENAS as regras dos mapas habilitados,
+      // limpando resíduos antigos ou nomes de abas (como "Morros") que possam ter ficado em memória.
+      final activeAddresses = <String>{};
+      for (final m in loadedMaps) {
+        if (m.enabled) {
+          activeAddresses.addAll(m.addresses);
+        }
+      }
+      final cleanBlacklist = activeAddresses.toList();
+      if (s.blacklistedAddresses.length != cleanBlacklist.length ||
+          !s.blacklistedAddresses.toSet().containsAll(cleanBlacklist)) {
+        final updatedSettings = s.copyWith(blacklistedAddresses: cleanBlacklist);
+        await Native.saveSettings(updatedSettings);
+        _settings = updatedSettings;
+      }
+
       if (mounted) {
         setState(() {
           _maps = loadedMaps;
@@ -417,9 +433,8 @@ class _MapsScreenState extends State<MapsScreen> {
     final activeAddresses = <String>{};
     for (final m in _maps) {
       if (m.enabled) {
-        if (!m.name.startsWith('Mapa ') && m.name.trim().length >= 3) {
-          activeAddresses.add(m.name.trim());
-        }
+        // Apenas os endereços das regras entram na blacklist.
+        // O nome da tab (ex: "Morros") é apenas um rótulo e NÃO deve entrar na blacklist.
         activeAddresses.addAll(m.addresses);
       }
     }

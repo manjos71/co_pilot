@@ -100,6 +100,12 @@ object OfferParser {
         RegexOption.IGNORE_CASE,
     )
 
+    // Distância de busca/embarque informada explicitamente no card do inDrive (ex: "R$ 1,4/km ~2,7 km" ou "~2,7 km")
+    private val inDriveCardPickupKmRe = Regex(
+        """(?:R\$\s*[\d.,]+(?:\s*/\s*km)?\s*)~?\s*(\d+(?:[.,]\d+)?)\s*km|\b~?\s*(\d+(?:[.,]\d+)?)\s*km\b[^\n\r]*\b(?:aceitar|pix|dinheiro)""",
+        RegexOption.IGNORE_CASE
+    )
+
     // Formatos de avaliação do passageiro: "4.76 (42)", "★ 4.95", "4.95 ★", "4,94 395 corridas", "4,90 +999 corridas"
     private val ratingWithCountRe = Regex("""\b([345][.,]\d{1,2})\s*(?:\(\d+\)|\+?\d+\s*corridas)""")
     private val ratingWithStarRe = Regex("""(?:★|⭐)\s*([345][.,]\d{1,2})|([345][.,]\d{1,2})\s*(?:★|⭐)""")
@@ -148,7 +154,14 @@ object OfferParser {
         return true
     }
 
-    fun parse(texts: List<String>, source: String): Offer? {
+    fun parse(
+        texts: List<String>,
+        source: String,
+        explicitPickupKm: Double? = null,
+        explicitPickupMin: Int? = null,
+        explicitTripKm: Double? = null,
+        explicitTripMin: Int? = null,
+    ): Offer? {
         if (texts.isEmpty()) return null
         val joined = texts.joinToString(" | ")
 
@@ -193,8 +206,17 @@ object OfferParser {
         // 3. Extração da Nota do Passageiro
         val rating = parseRating(joined)
 
-        // 4. Extração de Distância e Tempo (considerando pinos, trechos e fallback do inDrive)
-        val dt = parseDistanceAndTime(joined, source, price) ?: return null
+        // 4. Extração de Distância e Tempo (considerando balões do mapa, trechos e fallback do inDrive)
+        val dt = if (explicitPickupKm != null && explicitTripKm != null) {
+            DistanceTimeResult(
+                explicitPickupKm,
+                explicitPickupMin ?: 0,
+                explicitTripKm,
+                explicitTripMin ?: 0
+            )
+        } else {
+            parseDistanceAndTime(joined, source, price, explicitPickupKm, explicitTripKm)
+        } ?: return null
         val totalKm = dt.pickupKm + dt.tripKm
         val totalMin = dt.pickupMin + dt.tripMin
         if (totalKm <= 0.1 || totalMin <= 0) return null
@@ -459,7 +481,7 @@ object OfferParser {
         return s
     }
 
-    private fun extractMinutes(
+    fun extractMinutes(
         hAndM_H: String?, hAndM_M: String?,
         onlyH: String?,
         onlyM: String?
@@ -479,7 +501,51 @@ object OfferParser {
         return null
     }
 
-    private fun parseDistanceAndTime(text: String, source: String, price: Double): DistanceTimeResult? {
+    fun toDouble(s: String): Double? = s.replace(" ", "").replace(',', '.').toDoubleOrNull()
+
+    fun extractLeg(text: String): Pair<Double, Int>? {
+        val ocrFixed = sanitizeOcrText(text)
+        for (m in durationThenKmRe.findAll(ocrFixed)) {
+            val minVal = extractMinutes(m.groupValues[1], m.groupValues[2], m.groupValues[3], m.groupValues[4]) ?: continue
+            val numVal = toDouble(m.groupValues[5]) ?: continue
+            val unit = m.groupValues[6].lowercase()
+            var kmVal = if (unit == "m") numVal / 1000.0 else numVal
+            // Correção para quando o ponto decimal é omitido pelo OCR por corte de borda (ex: "225 km" -> 22.5 km)
+            if (kmVal in 60.0..999.0 && !m.groupValues[5].contains('.') && !m.groupValues[5].contains(',')) {
+                kmVal /= 10.0
+            }
+            return Pair(kmVal, minVal)
+        }
+        for (m in kmThenDurationRe.findAll(ocrFixed)) {
+            val numVal = toDouble(m.groupValues[1]) ?: continue
+            val unit = m.groupValues[2].lowercase()
+            var kmVal = if (unit == "m") numVal / 1000.0 else numVal
+            if (kmVal in 60.0..999.0 && !m.groupValues[1].contains('.') && !m.groupValues[1].contains(',')) {
+                kmVal /= 10.0
+            }
+            val minVal = extractMinutes(m.groupValues[3], m.groupValues[4], m.groupValues[5], m.groupValues[6]) ?: continue
+            return Pair(kmVal, minVal)
+        }
+        val kmMatch = kmRe.find(ocrFixed)
+        val minMatch = standaloneDurationRe.find(ocrFixed)
+        if (kmMatch != null && minMatch != null) {
+            var kmVal = toDouble(kmMatch.groupValues[1]) ?: return null
+            if (kmVal in 60.0..999.0 && !kmMatch.groupValues[1].contains('.') && !kmMatch.groupValues[1].contains(',')) {
+                kmVal /= 10.0
+            }
+            val minVal = extractMinutes(minMatch.groupValues[1], minMatch.groupValues[2], minMatch.groupValues[3], minMatch.groupValues[4]) ?: return null
+            return Pair(kmVal, minVal)
+        }
+        return null
+    }
+
+    private fun parseDistanceAndTime(
+        text: String,
+        source: String,
+        price: Double,
+        explicitPickupKm: Double? = null,
+        explicitTripKm: Double? = null
+    ): DistanceTimeResult? {
         val ocrFixed = sanitizeOcrText(text)
         val normalizedNewlines = ocrFixed.replace(Regex("""\r?\n"""), " | ")
         // Mascara o timer de espera do passageiro EXCLUSIVAMENTE no inDrive (ex: "★ 4.76 (42) | 2 min.")
@@ -573,6 +639,31 @@ object OfferParser {
 
         // Caso de 2 ou mais trechos combinados encontrados diretamente (Embarque + Viagem):
         if (legs.size >= 2) {
+            if (source.equals("inDrive", ignoreCase = true)) {
+                if (explicitPickupKm != null) {
+                    val targetKm: Double = explicitPickupKm
+                    val pIdx = legs.indices.minByOrNull { i: Int -> abs(legs[i].first - targetKm) } ?: 0
+                    val tIdx = if (pIdx == 0) 1 else 0
+                    return DistanceTimeResult(legs[pIdx].first, legs[pIdx].second, legs[tIdx].first, legs[tIdx].second)
+                }
+                if (explicitTripKm != null) {
+                    val targetKm: Double = explicitTripKm
+                    val tIdx = legs.indices.minByOrNull { i: Int -> abs(legs[i].first - targetKm) } ?: 1
+                    val pIdx = if (tIdx == 0) 1 else 0
+                    return DistanceTimeResult(legs[pIdx].first, legs[pIdx].second, legs[tIdx].first, legs[tIdx].second)
+                }
+                val cardMatch = inDriveCardPickupKmRe.find(sanitizedText)
+                val cardKm: Double? = cardMatch?.let { m ->
+                    val g = m.groupValues[1].ifEmpty { m.groupValues[2] }
+                    toDouble(g)
+                }
+                if (cardKm != null) {
+                    val targetKm: Double = cardKm
+                    val pIdx = legs.indices.minByOrNull { i: Int -> abs(legs[i].first - targetKm) } ?: 0
+                    val tIdx = if (pIdx == 0) 1 else 0
+                    return DistanceTimeResult(legs[pIdx].first, legs[pIdx].second, legs[tIdx].first, legs[tIdx].second)
+                }
+            }
             val pKm = legs[0].first
             val pMin = legs[0].second
             val tKm = legs[1].first
@@ -588,7 +679,14 @@ object OfferParser {
             if (prefix.contains("/") || prefix.contains("por")) {
                 continue
             }
-            toDouble(m.groupValues[1])?.let { validKms.add(it) }
+            val rawKmStr = m.groupValues[1]
+            var km = toDouble(rawKmStr) ?: continue
+            if (source.equals("inDrive", ignoreCase = true) && km in 60.0..999.0 && !rawKmStr.contains('.') && !rawKmStr.contains(',')) {
+                if (price > 0 && price / km < 0.40) {
+                    km /= 10.0
+                }
+            }
+            validKms.add(km)
         }
         for (m in metersRe.findAll(sanitizedText)) {
             val meters = m.groupValues[1].toDoubleOrNull() ?: continue
@@ -620,6 +718,21 @@ object OfferParser {
 
         // Quando há pelo menos 2 distâncias e 2 minutagens na tela:
         if (distinctKms.size >= 2 && distinctMins.size >= 2) {
+            if (source.equals("inDrive", ignoreCase = true)) {
+                val cardMatch = inDriveCardPickupKmRe.find(sanitizedText)
+                val cardKm: Double? = cardMatch?.let { m ->
+                    val g = m.groupValues[1].ifEmpty { m.groupValues[2] }
+                    toDouble(g)
+                }
+                if (cardKm != null) {
+                    val targetKm: Double = cardKm
+                    val pKmIdx = distinctKms.indices.minByOrNull { i: Int -> abs(distinctKms[i] - targetKm) } ?: 0
+                    val tKmIdx = if (pKmIdx == 0) 1 else 0
+                    val pMin = distinctMins[pKmIdx.coerceAtMost(distinctMins.size - 1)]
+                    val tMin = distinctMins[tKmIdx.coerceAtMost(distinctMins.size - 1)]
+                    return DistanceTimeResult(distinctKms[pKmIdx], pMin, distinctKms[tKmIdx], tMin)
+                }
+            }
             val pKm = distinctKms[0]
             val tKm = distinctKms[1]
             val pMin = distinctMins[0]
@@ -670,8 +783,6 @@ object OfferParser {
 
         return null
     }
-
-    private fun toDouble(s: String): Double? = s.replace(" ", "").replace(',', '.').toDoubleOrNull()
 
     private data class DistanceTimeResult(
         val pickupKm: Double,
