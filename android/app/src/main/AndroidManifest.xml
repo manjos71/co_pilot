@@ -3,6 +3,7 @@
 
     <!-- Permissão para exibir a tarja flutuante (Semáforo) sobre os apps de corrida -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <!-- Permissão de microfone para comandos de voz no Assistente IA -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />

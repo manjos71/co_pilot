@@ -12,9 +12,11 @@ data class Offer(
     val tripMin: Int,
     val rating: Double?,
     val rawTexts: List<String> = emptyList(),
+    val pickupAddress: String? = null,
+    val dropoffAddress: String? = null,
 ) {
     /** Assinatura usada para ignorar a mesma oferta lida repetidas vezes seguidas. */
-    fun signature(): String = "$source|$price|$pickupKm|$pickupMin|$tripKm|$tripMin|${rating ?: 0.0}"
+    fun signature(): String = "$source|$price|$pickupKm|$pickupMin|$tripKm|$tripMin|${rating ?: 0.0}|${pickupAddress ?: ""}|${dropoffAddress ?: ""}"
 }
 
 /**
@@ -276,6 +278,9 @@ object OfferParser {
             return null
         }
 
+        // Extrai endereços de embarque e destino para notificações estilo Zeca e Street View
+        val (pickupAddr, dropoffAddr) = extractAddresses(texts, source)
+
         return Offer(
             source = source,
             price = price,
@@ -285,7 +290,85 @@ object OfferParser {
             tripMin = dt.tripMin,
             rating = rating,
             rawTexts = texts,
+            pickupAddress = pickupAddr,
+            dropoffAddress = dropoffAddr,
         )
+    }
+
+    fun isLikelyAddress(text: String): Boolean {
+        val t = text.trim()
+        if (t.length < 5) return false
+        val lower = t.lowercase()
+        val badWords = listOf(
+            "aceitar", "recusar", "pular", "rejeitar", "navegar", "iniciar",
+            "uberx", "comfort", "black", "flash", "radar", "exclusivo", "99pop",
+            "99moto", "99comfort", "preço justo", "preco justo", "oferta", "pedido de viagem",
+            "online", "offline", "demanda", "desempenho", "ganhos", "saldo", "hoje",
+            "est. de", "carteira", "pix", "dinheiro", "ofereça sua tarifa", "ofereca sua tarifa"
+        )
+        if (badWords.any { lower == it || lower.startsWith("$it ") || lower.startsWith("$it:") }) return false
+        if (lower.startsWith("r$") || lower.startsWith("$")) return false
+        if (lower.endsWith("min") || lower.endsWith("min.") || lower.endsWith("km") || lower.endsWith("km/h")) return false
+
+        val streetPrefixes = listOf(
+            "rua", "r.", "av.", "av ", "avenida", "estrada", "estr.", "rodovia", "rod.",
+            "travessa", "tv.", "alameda", "al.", "praça", "praca", "pç.", "viela",
+            "jardim", "jd.", "vila", "vl.", "parque", "pq.", "bairro", "centro",
+            "condomínio", "condominio", "shopping", "aeroporto", "estação", "estacao",
+            "terminal", "hospital", "morros", "guarulhos", "são paulo", "sao paulo", "sp"
+        )
+        if (streetPrefixes.any { lower.contains(it) }) return true
+        if (Regex("""\b\d{1,5}\b""").containsMatchIn(t) && (t.contains(",") || t.contains("-"))) return true
+
+        return false
+    }
+
+    fun cleanAddress(text: String): String {
+        var s = text.trim()
+        s = s.replace(Regex("""^[AaBb]\s*[-–•·]?\s*"""), "")
+        s = s.replace(Regex("""\s*(?:Tenho\s*interesse|parada\s+.*|Aceitar\s*por.*|Pular|PIX|Dinheiro|Agora\s*mesmo|\d+\s*seg\.?).*$""", RegexOption.IGNORE_CASE), "")
+        return s.trim()
+    }
+
+    fun extractAddresses(texts: List<String>, source: String): Pair<String?, String?> {
+        val src = source.lowercase().trim()
+        if (src == "indrive") {
+            var pickup: String? = null
+            var dropoff: String? = null
+            for (i in texts.indices) {
+                val t = texts[i].trim()
+                val aMatch = Regex("""^[Aa]\s+[-–•·]?\s*(.+)""").find(t)
+                val bMatch = Regex("""^[Bb]\s+[-–•·]?\s*(.+)""").find(t)
+                if (aMatch != null && pickup == null && isLikelyAddress(aMatch.groupValues[1])) {
+                    pickup = cleanAddress(aMatch.groupValues[1])
+                } else if (bMatch != null && dropoff == null && isLikelyAddress(bMatch.groupValues[1])) {
+                    dropoff = cleanAddress(bMatch.groupValues[1])
+                } else if ((t.equals("A", ignoreCase = true) || t.contains("PointA", ignoreCase = true)) && i + 1 < texts.size) {
+                    val next = texts[i + 1].trim()
+                    if (pickup == null && isLikelyAddress(next)) {
+                        pickup = cleanAddress(next)
+                    }
+                } else if ((t.equals("B", ignoreCase = true) || t.contains("PointB", ignoreCase = true)) && i + 1 < texts.size) {
+                    val next = texts[i + 1].trim()
+                    if (dropoff == null && isLikelyAddress(next)) {
+                        dropoff = cleanAddress(next)
+                    }
+                }
+            }
+            return Pair(pickup, dropoff)
+        }
+
+        // Para Uber e 99:
+        val candidates = mutableListOf<String>()
+        for (t in texts) {
+            val c = cleanAddress(t)
+            if (isLikelyAddress(c) && !candidates.contains(c)) {
+                candidates.add(c)
+            }
+        }
+        val pickup = candidates.getOrNull(0)
+        val dropoff = candidates.getOrNull(1)
+        return Pair(pickup, dropoff)
     }
 
     // Expressão para identificar saldo, carteira e ganhos diários do motorista ("Hoje R$ 7,00", "Saldo", "Ganhos")

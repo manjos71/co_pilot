@@ -32,6 +32,7 @@ import java.util.concurrent.Executors
 class OfferAccessibilityService : AccessibilityService() {
     private lateinit var store: Store
     private lateinit var overlay: OverlayController
+    private lateinit var notificationController: OfferNotificationController
 
     private var lastScanAt = 0L
     private var lastWindowScanAt = 0L
@@ -79,21 +80,24 @@ class OfferAccessibilityService : AccessibilityService() {
 
     private val testReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == "ai.gcodeflow.TEST_OVERLAY" || intent?.action == "ai.gcodeflow.copilot.TEST_OVERLAY") {
+            if (intent?.action == "ai.gcodeflow.TEST_OVERLAY" || intent?.action == "ai.gcodeflow.copilot.TEST_OVERLAY" || intent?.action == "ai.gcodeflow.TEST_NOTIFICATION") {
                 val source = intent.getStringExtra("source") ?: "Uber"
                 val extras = intent.extras
-                val price = (extras?.get("price") as? Number)?.toDouble() ?: 19.41
-                val totalKm = (extras?.get("totalKm") as? Number)?.toDouble() ?: 8.7
-                val totalMin = (extras?.get("totalMin") as? Number)?.toInt() ?: 26
-                val rating = if (extras?.containsKey("rating") == true) (extras.get("rating") as? Number)?.toDouble() else 4.89
+                val price = (extras?.get("price") as? Number)?.toDouble() ?: 15.21
+                val totalKm = (extras?.get("totalKm") as? Number)?.toDouble() ?: 7.10
+                val totalMin = (extras?.get("totalMin") as? Number)?.toInt() ?: 25
+                val rating = if (extras?.containsKey("rating") == true) (extras.get("rating") as? Number)?.toDouble() else 4.90
                 val matchedBlacklist = extras?.getString("matchedBlacklist")
                 val rawTexts = extras?.getStringArrayList("rawTexts") ?: (extras?.getString("address")?.let { arrayListOf(it) } ?: arrayListOf())
                 if (matchedBlacklist != null && !rawTexts.contains(matchedBlacklist)) {
                     rawTexts.add(matchedBlacklist)
                 }
 
-                val pKm = (extras?.get("pickupKm") as? Number)?.toDouble() ?: 1.2
-                val pMin = (extras?.get("pickupMin") as? Number)?.toInt() ?: 4
+                val pKm = (extras?.get("pickupKm") as? Number)?.toDouble() ?: 1.8
+                val pMin = (extras?.get("pickupMin") as? Number)?.toInt() ?: 5
+                val pAddr = extras?.getString("pickupAddress") ?: OfferParser.extractAddresses(rawTexts, source).first ?: "Av. Silvestre Pires de Freitas, Taboão, Guarulhos | parada M cal"
+                val dAddr = extras?.getString("dropoffAddress") ?: OfferParser.extractAddresses(rawTexts, source).second ?: "Avenida Palmira Rossi, 3606, Cabuçu, Guarulhos Tenho interesse TOTA IHA"
+
                 val offer = Offer(
                     source = source,
                     price = price,
@@ -103,6 +107,8 @@ class OfferAccessibilityService : AccessibilityService() {
                     tripMin = (totalMin - pMin).coerceAtLeast(1),
                     rating = rating,
                     rawTexts = rawTexts,
+                    pickupAddress = pAddr,
+                    dropoffAddress = dAddr,
                 )
                 val settings = store.settings()
                 val baseEval = DecisionEngine.evaluate(offer, settings)
@@ -116,16 +122,23 @@ class OfferAccessibilityService : AccessibilityService() {
                 } else {
                     baseEval
                 }
-                val windowBounds = findPlatformWindowBounds(source)
-                android.util.Log.i("CoPilot", "Disparando teste de tarja via Broadcast: $source R$$price, bounds=$windowBounds, status=${evaluation.overallStatus}")
-                overlay.show(
-                    source = source,
-                    offer = offer,
-                    e = evaluation,
-                    windowBounds = windowBounds,
-                    durationSeconds = settings.overlayDurationSeconds,
-                ) {
-                    android.util.Log.i("CoPilot", "Tarja de teste destruída ao toque do motorista.")
+
+                if (::notificationController.isInitialized) {
+                    notificationController.show(offer, evaluation)
+                }
+
+                if (intent.action != "ai.gcodeflow.TEST_NOTIFICATION") {
+                    val windowBounds = findPlatformWindowBounds(source)
+                    android.util.Log.i("CoPilot", "Disparando teste de tarja via Broadcast: $source R$$price, bounds=$windowBounds, status=${evaluation.overallStatus}")
+                    overlay.show(
+                        source = source,
+                        offer = offer,
+                        e = evaluation,
+                        windowBounds = windowBounds,
+                        durationSeconds = settings.overlayDurationSeconds,
+                    ) {
+                        android.util.Log.i("CoPilot", "Tarja de teste destruída ao toque do motorista.")
+                    }
                 }
             }
         }
@@ -135,12 +148,14 @@ class OfferAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         store = Store(this)
         overlay = OverlayController(this)
+        notificationController = OfferNotificationController(this)
         instance = this
 
         try {
             val filter = IntentFilter().apply {
                 addAction("ai.gcodeflow.TEST_OVERLAY")
                 addAction("ai.gcodeflow.copilot.TEST_OVERLAY")
+                addAction("ai.gcodeflow.TEST_NOTIFICATION")
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerReceiver(testReceiver, filter, Context.RECEIVER_EXPORTED)
@@ -512,6 +527,9 @@ class OfferAccessibilityService : AccessibilityService() {
                 if (::overlay.isInitialized && overlay.isShowing(source)) {
                     overlay.hide(source)
                     lastSignatures.remove(platformKey)
+                }
+                if (::notificationController.isInitialized) {
+                    notificationController.cancel()
                 }
             }
 
@@ -959,6 +977,11 @@ class OfferAccessibilityService : AccessibilityService() {
                 dismissedUntil[platformKey] = dismissTime + dismissDuration
                 android.util.Log.i("CoPilot", "Tarja de $source destruída ao toque do motorista. Bloqueando reabertura por ${dismissDuration}ms.")
             }
+        }
+
+        // 4.1 Exibe a notificação instantânea estilo Zeca (com botões para Google Maps e Street View)
+        if (::notificationController.isInitialized) {
+            notificationController.show(offer, evaluation)
         }
 
         // 5. Salva histórico em segundo plano (ioExecutor) para não travar a UI!
@@ -1562,6 +1585,7 @@ class OfferAccessibilityService : AccessibilityService() {
         uberPendingScanRunnable?.let { mainHandler.removeCallbacks(it) }
         uberPendingScanRunnable = null
         if (::overlay.isInitialized) overlay.hideAll()
+        if (::notificationController.isInitialized) notificationController.cancel()
         if (instance === this) instance = null
         lastSignatures.clear()
         nullScansCount.clear()
