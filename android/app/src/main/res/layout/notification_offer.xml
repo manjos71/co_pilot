@@ -32,7 +32,7 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- 2. Rótulos das Métricas ($/Km | $/Hora | $/Min | Nota) -->
+    <!-- 2. Rótulos das Métricas ($/Km | $/Hora | Nota) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -56,17 +56,6 @@
             android:layout_weight="1"
             android:gravity="center"
             android:text="$/Hora"
-            android:textColor="#D1D5DB"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/label_min"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:text="$/Min"
             android:textColor="#D1D5DB"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -125,26 +114,6 @@
                 android:layout_height="match_parent"
                 android:gravity="center"
                 android:text="36,51"
-                android:textColor="#FFFFFF"
-                android:textSize="13sp"
-                android:textStyle="bold" />
-        </FrameLayout>
-
-        <!-- $/Min Box -->
-        <FrameLayout
-            android:id="@+id/box_min"
-            android:layout_width="0dp"
-            android:layout_height="30dp"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_metric_box">
-
-            <TextView
-                android:id="@+id/val_min"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:gravity="center"
-                android:text="0,61"
                 android:textColor="#FFFFFF"
                 android:textSize="13sp"
                 android:textStyle="bold" />
@@ -269,3 +238,4 @@
             android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>
+

@@ -76,12 +76,6 @@ class OfferNotificationController(private val context: Context) {
             remoteViews.setTextViewText(R.id.val_hour, hourValStr)
             remoteViews.setInt(R.id.box_hour, "setBackgroundColor", getStatusColor(e.hourStatus))
 
-            // $/Min
-            val perMin = offer.price / e.totalMin.toDouble().coerceAtLeast(1.0)
-            val minValStr = "%.2f".format(perMin).replace('.', ',')
-            remoteViews.setTextViewText(R.id.val_min, minValStr)
-            remoteViews.setInt(R.id.box_min, "setBackgroundColor", getStatusColor(e.hourStatus))
-
             // Nota do Passageiro
             val ratingStr = if (offer.rating != null) {
                 if (offer.rating % 1.0 == 0.0) "%.1f".format(offer.rating) else "%.2f".format(offer.rating)
@@ -183,3 +177,4 @@ class OfferNotificationController(private val context: Context) {
         }
     }
 }
+
