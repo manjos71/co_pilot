@@ -283,6 +283,235 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _showItemOptionsHome(OfferRecord item) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Neon.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              ListTile(
+                leading: Icon(
+                  item.accepted ? Icons.check_circle : Icons.check_circle_outline,
+                  color: const Color(0xFF22C55E),
+                  size: 24,
+                ),
+                title: Text(
+                  item.accepted ? 'Desmarcar Corrida Aceita' : 'Marcar como Corrida Aceita',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                ),
+                subtitle: Text(
+                  item.accepted ? 'Remover status de aceita' : 'Registrar que esta corrida foi realizada',
+                  style: const TextStyle(color: Neon.textDim, fontSize: 12),
+                ),
+                onTap: () => Navigator.pop(ctx, 'toggle'),
+              ),
+              const Divider(color: Colors.white12),
+              ListTile(
+                leading: const Icon(Icons.delete_outline, color: Neon.red, size: 24),
+                title: const Text(
+                  'Excluir Corrida do Histórico',
+                  style: TextStyle(color: Neon.red, fontWeight: FontWeight.bold, fontSize: 14),
+                ),
+                subtitle: const Text(
+                  'Remover esta corrida permanentemente do histórico',
+                  style: TextStyle(color: Neon.textDim, fontSize: 12),
+                ),
+                onTap: () => Navigator.pop(ctx, 'delete'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (action == 'toggle') {
+      await _toggleAcceptedHome(item);
+    } else if (action == 'delete') {
+      await Native.deleteHistoryItem(item.time);
+      await _refresh();
+      if (mounted) {
+        ScaffoldMessenger.of(context).clearSnackBars();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            duration: Duration(seconds: 2),
+            backgroundColor: Color(0xFF991B1B),
+            content: Row(
+              children: [
+                Icon(Icons.delete_sweep_outlined, color: Colors.white, size: 20),
+                SizedBox(width: 10),
+                Text('✓ Corrida excluída!', style: TextStyle(fontWeight: FontWeight.bold)),
+              ],
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  void _showWhatsNewDialog(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Neon.surfaceHi,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: Neon.cyan, width: 1.5),
+        ),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: Neon.cyan.withValues(alpha: 0.15),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.new_releases_rounded, color: Neon.cyan, size: 24),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'O Que Há de Novo',
+                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 18),
+                  ),
+                  Text(
+                    'Novidades e melhorias do CoPilot',
+                    style: TextStyle(color: Neon.textDim, fontSize: 11.5),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _whatsNewItem(
+                  icon: Icons.streetview_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Street View nas Notificações (Estilo Zeca)',
+                  description:
+                      'Botões MAPA EMB. e MAPA DEST. que abrem diretamente a visão panorâmica de 360° no Google Maps para ver o local da corrida.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
+                  icon: Icons.compare_arrows_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Duração Real vs. Previsto com Setas',
+                  description:
+                      'Compara automaticamente o tempo previsto com o tempo real da corrida:\n• Seta Verde (▲): corrida mais rápida que o previsto.\n• Seta Vermelha (▼): corrida demorou mais que o previsto.\n• Filtros rápidos "Mais Rápidas (▲)" e "Mais Lentas (▼)" no Histórico.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
+                  icon: Icons.touch_app_rounded,
+                  iconColor: const Color(0xFFA855F7),
+                  title: 'Ações por Toque Longo nos Cards',
+                  description:
+                      'Pressione e segure qualquer corrida do histórico para escolher se deseja marcar como corrida aceita ou excluí-la permanentemente.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
+                  icon: Icons.splitscreen_rounded,
+                  iconColor: const Color(0xFF38BDF8),
+                  title: 'Detecção em Navegação e Modo Tablet',
+                  description:
+                      'Novas ofertas e corridas encadeadas agora geram o overlay normalmente, mesmo com o GPS ou mapas em tela cheia.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
+                  icon: Icons.touch_app_outlined,
+                  iconColor: const Color(0xFFF59E0B),
+                  title: 'Fechar Overlay ao Toque',
+                  description:
+                      'O banner flutuante fecha instantaneamente com um toque na tela e não congela mais a contagem regressiva.',
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Neon.cyan,
+              foregroundColor: Colors.black,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+            child: const Text('ENTENDI', style: TextStyle(fontWeight: FontWeight.w900)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static Widget _whatsNewItem({
+    required IconData icon,
+    required Color iconColor,
+    required String title,
+    required String description,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Neon.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: iconColor.withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(icon, color: iconColor, size: 20),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  description,
+                  style: const TextStyle(color: Neon.textDim, fontSize: 11.5, height: 1.3),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _analyzeScreenshot() async {
     try {
       final res = await Native.analyzeScreenshot();
@@ -472,7 +701,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
         children: [
-          _Header(versionText: _versionDisplay),
+          _Header(
+            versionText: _versionDisplay,
+            onHelp: () => _showWhatsNewDialog(context),
+          ),
           const SizedBox(height: 18),
 
           // Status do Serviço de Acessibilidade
@@ -853,7 +1085,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             OfferTile(
               offer: _history.first,
               big: false,
-              onLongPress: () => _toggleAcceptedHome(_history.first),
+              onLongPress: () => _showItemOptionsHome(_history.first),
             ),
           ],
         ],
@@ -863,9 +1095,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({this.versionText});
+  const _Header({this.versionText, this.onHelp});
 
   final String? versionText;
+  final VoidCallback? onHelp;
 
   @override
   Widget build(BuildContext context) {
@@ -925,6 +1158,21 @@ class _Header extends StatelessWidget {
             ],
           ),
         ),
+        if (onHelp != null)
+          IconButton(
+            onPressed: onHelp,
+            tooltip: 'Novidades da Versão',
+            icon: Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Neon.surfaceHi,
+                border: Border.all(color: Neon.cyan.withValues(alpha: 0.5), width: 1.5),
+                boxShadow: Neon.glow(Neon.cyan),
+              ),
+              child: const Icon(Icons.help_outline_rounded, color: Neon.cyan, size: 20),
+            ),
+          ),
       ],
     );
   }
@@ -1185,6 +1433,74 @@ class OfferTile extends StatelessWidget {
             '${offer.pickupKm > 0 ? ' (Busca: ${offer.pickupKm.toStringAsFixed(1)}km, Viagem: ${offer.tripKm.toStringAsFixed(1)}km)' : ''}',
             style: const TextStyle(color: Neon.textDim, fontSize: 12),
           ),
+          if (offer.actualDurationMin != null) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: (offer.durationArrow == 'UP'
+                        ? const Color(0xFF22C55E)
+                        : (offer.durationArrow == 'DOWN' ? const Color(0xFFEF4444) : Colors.white24))
+                    .withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: offer.durationArrow == 'UP'
+                      ? const Color(0xFF22C55E)
+                      : (offer.durationArrow == 'DOWN' ? const Color(0xFFEF4444) : Colors.white30),
+                  width: 1,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    offer.durationArrow == 'UP'
+                        ? Icons.arrow_upward_rounded
+                        : (offer.durationArrow == 'DOWN'
+                            ? Icons.arrow_downward_rounded
+                            : Icons.compare_arrows_rounded),
+                    size: 15,
+                    color: offer.durationArrow == 'UP'
+                        ? const Color(0xFF4ADE80)
+                        : (offer.durationArrow == 'DOWN' ? const Color(0xFFF87171) : Colors.white70),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    'Previsto: ${offer.totalMin} min · Real: ${offer.actualDurationMin} min'
+                    '${offer.durationDiffMin != null && offer.durationDiffMin != 0 ? " (${offer.durationDiffMin! > 0 ? "+${offer.durationDiffMin}" : "${offer.durationDiffMin}"} min)" : ""}',
+                    style: TextStyle(
+                      color: offer.durationArrow == 'UP'
+                          ? const Color(0xFF4ADE80)
+                          : (offer.durationArrow == 'DOWN' ? const Color(0xFFF87171) : Colors.white70),
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ] else if (offer.tripStartedAt != null && offer.tripEndedAt == null) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: Neon.cyan.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: Neon.cyan.withValues(alpha: 0.4)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.navigation_rounded, size: 14, color: Neon.cyan),
+                  const SizedBox(width: 5),
+                  Text(
+                    'Corrida em andamento (iniciada às ${_formatTime(offer.tripStartedAt!)})',
+                    style: const TextStyle(color: Neon.cyan, fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
+                ],
+              ),
+            ),
+          ],
           if (offer.overallStatus == 'PURPLE' || offer.overallStatus == 'BAD' || offer.badReason != null) ...[
             const SizedBox(height: 8),
             Container(

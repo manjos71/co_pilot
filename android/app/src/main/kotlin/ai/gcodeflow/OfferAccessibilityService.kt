@@ -524,6 +524,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 if (lastPrice != null && lastPrice > 0.0) {
                     store.markLastOfferAccepted(source, lastPrice)
                 }
+                store.markTripStarted(source)
                 if (::overlay.isInitialized && overlay.isShowing(source)) {
                     overlay.hide(source)
                     lastSignatures.remove(platformKey)
@@ -531,6 +532,8 @@ class OfferAccessibilityService : AccessibilityService() {
                 if (::notificationController.isInitialized) {
                     notificationController.cancel()
                 }
+            } else if (isTripEndedScreen(texts)) {
+                store.markTripEnded(source)
             }
 
             val count = (nullScansCount[platformKey] ?: 0) + 1
@@ -1098,10 +1101,13 @@ class OfferAccessibilityService : AccessibilityService() {
                                                         if (lastPrice != null && lastPrice > 0.0) {
                                                             store.markLastOfferAccepted("99", lastPrice)
                                                         }
+                                                        store.markTripStarted("99")
                                                         if (::overlay.isInitialized && overlay.isShowing("99")) {
                                                             overlay.hide("99")
                                                             lastSignatures.remove("99")
                                                         }
+                                                    } else if (isTripEndedScreen(ocrTexts)) {
+                                                        store.markTripEnded("99")
                                                     } else {
                                                         // GARANTIA DE PRINT RESIDUAL DA 99:
                                                         // Se o parser ainda não extraiu todos os campos (ex: animação parcial do card ou OCR truncado),
@@ -1322,8 +1328,31 @@ class OfferAccessibilityService : AccessibilityService() {
         return false
     }
 
+    private fun hasOfferCard(texts: List<String>): Boolean {
+        var hasPrice = false
+        var hasActionOrLeg = false
+        for (t in texts) {
+            val s = t.lowercase().trim()
+            if (s.contains("r$") || Regex("""\b\d+[.,]\d{2}\b""").containsMatchIn(s)) {
+                hasPrice = true
+            }
+            if (s.contains("aceitar") ||
+                s.contains("tenho interesse") ||
+                s.contains("pedido de viagem") ||
+                s.contains("preço justo") ||
+                s.contains("oferta") ||
+                s.contains("km") ||
+                s.contains("min")) {
+                hasActionOrLeg = true
+            }
+        }
+        return hasPrice && hasActionOrLeg
+    }
+
     private fun isTripActiveScreen(texts: List<String>): Boolean {
         if (isReservaScreen(texts)) return false
+        // Se a tela contém um card com preço de nova oferta, NÃO é apenas navegação: é uma corrida encadeada/nova oferta!
+        if (hasOfferCard(texts)) return false
         for (t in texts) {
             val s = t.lowercase().trim()
             if (s.contains("a caminho") ||
@@ -1339,6 +1368,24 @@ class OfferAccessibilityService : AccessibilityService() {
                 s.startsWith("iniciar viagem") ||
                 s.startsWith("iniciar corrida") ||
                 s.contains("para embarque")) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun isTripEndedScreen(texts: List<String>): Boolean {
+        for (t in texts) {
+            val s = t.lowercase().trim()
+            if (s.contains("viagem concluída") ||
+                s.contains("viagem concluida") ||
+                s.contains("corrida finalizada") ||
+                s.contains("finalizar viagem") ||
+                s.contains("finalizar corrida") ||
+                s.contains("avaliar passageir") ||
+                s.contains("recibo da viagem") ||
+                s.contains("ganhos da viagem") ||
+                s.contains("receber pagamento")) {
                 return true
             }
         }

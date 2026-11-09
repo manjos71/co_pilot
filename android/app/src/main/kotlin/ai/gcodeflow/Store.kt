@@ -410,6 +410,95 @@ class Store(context: Context) {
             .put("badReason", e.badReason ?: JSONObject.NULL)
             .put("matchedBlacklist", e.matchedBlacklist ?: JSONObject.NULL)
             .put("accepted", accepted)
+            .put("tripStartedAt", JSONObject.NULL)
+            .put("tripEndedAt", JSONObject.NULL)
+            .put("actualDurationMin", JSONObject.NULL)
+            .put("durationDiffMin", JSONObject.NULL)
+            .put("durationArrow", JSONObject.NULL)
+    }
+
+    @Synchronized
+    fun deleteHistoryItem(time: Long): Boolean {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        val out = JSONArray()
+        var removed = false
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (o.optLong("time", 0L) == time) {
+                removed = true
+                android.util.Log.i("CoPilot", "Item do histórico excluído: time=$time")
+            } else {
+                out.put(o)
+            }
+        }
+        if (removed) {
+            prefs.edit().putString("history", out.toString()).apply()
+        }
+        return removed
+    }
+
+    @Synchronized
+    fun markTripStarted(source: String): Boolean {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        val now = System.currentTimeMillis()
+        var changed = false
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val oTime = o.optLong("time", 0L)
+            val oSource = o.optString("source", "")
+            // Procura corrida recente (últimas 3h) da mesma plataforma que ainda não iniciou ou que foi aceita
+            if (now - oTime < 3 * 3600_000L && oSource.equals(source, ignoreCase = true)) {
+                if (o.isNull("tripStartedAt") || o.optLong("tripStartedAt", 0L) == 0L) {
+                    o.put("tripStartedAt", now)
+                    o.put("accepted", true)
+                    changed = true
+                    android.util.Log.i("CoPilot", "Início de corrida registrado no histórico: $source às $now")
+                    break
+                }
+            }
+        }
+        if (changed) {
+            prefs.edit().putString("history", arr.toString()).apply()
+        }
+        return changed
+    }
+
+    @Synchronized
+    fun markTripEnded(source: String): Boolean {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        val now = System.currentTimeMillis()
+        var changed = false
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val oTime = o.optLong("time", 0L)
+            val oSource = o.optString("source", "")
+            if (now - oTime < 3 * 3600_000L && oSource.equals(source, ignoreCase = true)) {
+                // Corrida que ainda não foi marcada como finalizada
+                if (o.isNull("tripEndedAt") || o.optLong("tripEndedAt", 0L) == 0L) {
+                    val start = if (!o.isNull("tripStartedAt")) o.optLong("tripStartedAt", oTime) else oTime
+                    val elapsedMin = ((now - start) / 60000L).toInt().coerceAtLeast(1)
+                    val totalMin = o.optInt("totalMin", 0)
+                    val diff = elapsedMin - totalMin
+                    val arrow = when {
+                        elapsedMin < totalMin -> "UP"
+                        elapsedMin > totalMin -> "DOWN"
+                        else -> "EQUAL"
+                    }
+                    o.put("tripEndedAt", now)
+                    o.put("actualDurationMin", elapsedMin)
+                    o.put("durationDiffMin", diff)
+                    o.put("durationArrow", arrow)
+                    o.put("accepted", true)
+                    changed = true
+                    android.util.Log.i("CoPilot", "Fim de corrida registrado no histórico: $source duração real=${elapsedMin}min (previsto=${totalMin}min, diff=${diff}min, seta=$arrow)")
+                    break
+                }
+            }
+        }
+        if (changed) {
+            prefs.edit().putString("history", arr.toString()).apply()
+        }
+        return changed
     }
 
     @Synchronized
@@ -489,6 +578,11 @@ class Store(context: Context) {
                 "badReason" to if (o.isNull("badReason")) null else o.optString("badReason"),
                 "matchedBlacklist" to if (o.isNull("matchedBlacklist")) null else o.optString("matchedBlacklist"),
                 "accepted" to o.optBoolean("accepted", false),
+                "tripStartedAt" to if (o.isNull("tripStartedAt")) null else o.optLong("tripStartedAt"),
+                "tripEndedAt" to if (o.isNull("tripEndedAt")) null else o.optLong("tripEndedAt"),
+                "actualDurationMin" to if (o.isNull("actualDurationMin")) null else o.optInt("actualDurationMin"),
+                "durationDiffMin" to if (o.isNull("durationDiffMin")) null else o.optInt("durationDiffMin"),
+                "durationArrow" to if (o.isNull("durationArrow")) null else o.optString("durationArrow"),
             )
         }
     }

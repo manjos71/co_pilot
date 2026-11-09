@@ -93,6 +93,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
             (o.badReason != null && o.badReason!.toLowerCase().contains('embarque distante'));
       case 'accepted':
         return o.accepted;
+      case 'faster':
+        return o.durationArrow == 'UP';
+      case 'slower':
+        return o.durationArrow == 'DOWN';
       default:
         return true;
     }
@@ -312,6 +316,95 @@ class _HistoryScreenState extends State<HistoryScreen> {
     } catch (_) {}
   }
 
+  Future<void> _showItemOptions(OfferRecord item) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Neon.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              ListTile(
+                leading: Icon(
+                  item.accepted ? Icons.check_circle : Icons.check_circle_outline,
+                  color: const Color(0xFF22C55E),
+                  size: 24,
+                ),
+                title: Text(
+                  item.accepted ? 'Desmarcar Corrida Aceita' : 'Marcar como Corrida Aceita',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                ),
+                subtitle: Text(
+                  item.accepted ? 'Remover status de aceita' : 'Registrar que esta corrida foi realizada',
+                  style: const TextStyle(color: Neon.textDim, fontSize: 12),
+                ),
+                onTap: () => Navigator.pop(ctx, 'toggle'),
+              ),
+              const Divider(color: Colors.white12),
+              ListTile(
+                leading: const Icon(Icons.delete_outline, color: Neon.red, size: 24),
+                title: const Text(
+                  'Excluir Corrida do Histórico',
+                  style: TextStyle(color: Neon.red, fontWeight: FontWeight.bold, fontSize: 14),
+                ),
+                subtitle: const Text(
+                  'Remover esta corrida permanentemente do histórico',
+                  style: TextStyle(color: Neon.textDim, fontSize: 12),
+                ),
+                onTap: () => Navigator.pop(ctx, 'delete'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (action == 'toggle') {
+      await _toggleAccepted(item);
+    } else if (action == 'delete') {
+      await _deleteItem(item);
+    }
+  }
+
+  Future<void> _deleteItem(OfferRecord item) async {
+    try {
+      await Native.deleteHistoryItem(item.time);
+      if (mounted) {
+        setState(() {
+          _items.removeWhere((o) => o.time == item.time);
+        });
+        ScaffoldMessenger.of(context).clearSnackBars();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            duration: Duration(seconds: 2),
+            backgroundColor: Color(0xFF991B1B),
+            content: Row(
+              children: [
+                Icon(Icons.delete_sweep_outlined, color: Colors.white, size: 20),
+                SizedBox(width: 10),
+                Text('✓ Corrida excluída do histórico!', style: TextStyle(fontWeight: FontWeight.bold)),
+              ],
+            ),
+          ),
+        );
+      }
+    } catch (_) {}
+  }
+
   @override
   Widget build(BuildContext context) {
     final filtered = _filteredItems;
@@ -451,6 +544,20 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   activeColor: Neon.lime,
                   icon: Icons.check_box_rounded,
                 ),
+                _buildFilterChip(
+                  id: 'faster',
+                  label: 'Mais Rápidas (▲)',
+                  count: _countForStatus('faster'),
+                  activeColor: const Color(0xFF22C55E),
+                  icon: Icons.arrow_upward_rounded,
+                ),
+                _buildFilterChip(
+                  id: 'slower',
+                  label: 'Mais Lentas (▼)',
+                  count: _countForStatus('slower'),
+                  activeColor: const Color(0xFFEF4444),
+                  icon: Icons.arrow_downward_rounded,
+                ),
               ],
             ),
           ),
@@ -469,7 +576,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      'Toque longo no card para marcar ou desmarcar como corrida aceita.',
+                      'Toque longo no card para marcar corrida aceita ou excluir.',
                       style: TextStyle(color: Neon.textDim, fontSize: 11.5),
                     ),
                   ),
@@ -509,7 +616,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       separatorBuilder: (_, __) => const SizedBox(height: 10),
                       itemBuilder: (_, i) => OfferTile(
                         offer: filtered[i],
-                        onLongPress: () => _toggleAccepted(filtered[i]),
+                        onLongPress: () => _showItemOptions(filtered[i]),
                       ),
                     )),
         ),

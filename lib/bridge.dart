@@ -289,6 +289,11 @@ class OfferRecord {
     this.badReason,
     this.matchedBlacklist,
     this.accepted = false,
+    this.tripStartedAt,
+    this.tripEndedAt,
+    this.actualDurationMin,
+    this.durationDiffMin,
+    this.durationArrow,
   });
 
   final int time;
@@ -312,6 +317,11 @@ class OfferRecord {
   final String? badReason;
   final String? matchedBlacklist;
   final bool accepted;
+  final int? tripStartedAt;
+  final int? tripEndedAt;
+  final int? actualDurationMin;
+  final int? durationDiffMin;
+  final String? durationArrow; // UP (mais rápida) | DOWN (mais lenta) | EQUAL
 
   OfferRecord copyWith({
     int? time,
@@ -335,6 +345,11 @@ class OfferRecord {
     String? badReason,
     String? matchedBlacklist,
     bool? accepted,
+    int? tripStartedAt,
+    int? tripEndedAt,
+    int? actualDurationMin,
+    int? durationDiffMin,
+    String? durationArrow,
   }) {
     return OfferRecord(
       time: time ?? this.time,
@@ -358,6 +373,11 @@ class OfferRecord {
       badReason: badReason ?? this.badReason,
       matchedBlacklist: matchedBlacklist ?? this.matchedBlacklist,
       accepted: accepted ?? this.accepted,
+      tripStartedAt: tripStartedAt ?? this.tripStartedAt,
+      tripEndedAt: tripEndedAt ?? this.tripEndedAt,
+      actualDurationMin: actualDurationMin ?? this.actualDurationMin,
+      durationDiffMin: durationDiffMin ?? this.durationDiffMin,
+      durationArrow: durationArrow ?? this.durationArrow,
     );
   }
 
@@ -385,6 +405,11 @@ class OfferRecord {
         badReason: m['badReason'] as String?,
         matchedBlacklist: m['matchedBlacklist'] as String?,
         accepted: (m['accepted'] as bool?) ?? false,
+        tripStartedAt: (m['tripStartedAt'] as num?)?.toInt(),
+        tripEndedAt: (m['tripEndedAt'] as num?)?.toInt(),
+        actualDurationMin: (m['actualDurationMin'] as num?)?.toInt(),
+        durationDiffMin: (m['durationDiffMin'] as num?)?.toInt(),
+        durationArrow: m['durationArrow'] as String?,
       );
 }
 
@@ -399,6 +424,11 @@ class Native {
 
   static Future<bool> toggleAccepted(int time) async {
     final res = await _channel.invokeMethod<bool>('toggleAccepted', {'time': time});
+    return res ?? false;
+  }
+
+  static Future<bool> deleteHistoryItem(int time) async {
+    final res = await _channel.invokeMethod<bool>('deleteHistoryItem', {'time': time});
     return res ?? false;
   }
 

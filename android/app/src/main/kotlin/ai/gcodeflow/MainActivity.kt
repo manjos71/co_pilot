@@ -271,6 +271,12 @@ class MainActivity : FlutterActivity() {
                     result.success(newStatus)
                 }
 
+                "deleteHistoryItem" -> {
+                    val time = (call.argument<Number>("time"))?.toLong() ?: 0L
+                    val deleted = store.deleteHistoryItem(time)
+                    result.success(deleted)
+                }
+
                 "getSavedPrompts" -> result.success(store.getSavedPrompts())
 
                 "savePrompt" -> {

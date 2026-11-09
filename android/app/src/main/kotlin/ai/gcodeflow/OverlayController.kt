@@ -30,6 +30,7 @@ class OverlayController(private val context: Context) {
     private val activeViews = ConcurrentHashMap<String, View>()
     private val hideRunnables = ConcurrentHashMap<String, Runnable>()
     private val dismissCallbacks = ConcurrentHashMap<String, () -> Unit>()
+    private val bannerExpireAt = ConcurrentHashMap<String, Long>()
 
     fun isShowing(source: String? = null): Boolean {
         return if (source != null) {
@@ -460,7 +461,15 @@ class OverlayController(private val context: Context) {
                 windowAnimations = 0
             }
 
-            val displayMs = (durationSeconds.coerceIn(3, 10)) * 1000L
+            val nowMs = System.currentTimeMillis()
+            val existingExpire = bannerExpireAt[platformKey]
+            val displayMs = if (existingExpire != null && existingExpire > nowMs) {
+                (existingExpire - nowMs).coerceAtLeast(1000L)
+            } else {
+                val fullDuration = (durationSeconds.coerceIn(3, 10)) * 1000L
+                bannerExpireAt[platformKey] = nowMs + fullDuration
+                fullDuration
+            }
 
             try {
                 wm.addView(card, params)
@@ -526,6 +535,7 @@ class OverlayController(private val context: Context) {
         }
         hideRunnables.remove(platformKey)?.let { handler.removeCallbacks(it) }
         dismissCallbacks.remove(platformKey)
+        bannerExpireAt.remove(platformKey)
         activeViews.remove(platformKey)?.let { v ->
             try {
                 v.visibility = View.GONE
