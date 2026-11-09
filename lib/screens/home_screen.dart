@@ -393,7 +393,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 18),
                   ),
                   Text(
-                    'Novidades e melhorias do CoPilot',
+                    'Novidades e melhorias do Amigão',
                     style: TextStyle(color: Neon.textDim, fontSize: 11.5),
                   ),
                 ],
@@ -724,7 +724,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Smart Driver (Tarja na Tela)',
+                        'Amigão (Tarja na Tela)',
                         style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                       ),
                       Text(
@@ -1125,7 +1125,7 @@ class _Header extends StatelessWidget {
                 runSpacing: 4,
                 children: [
                   const Text(
-                    'SMART DRIVER',
+                    'AMIGÃO',
                     style: TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.w900,
@@ -1206,7 +1206,7 @@ class _StatusCard extends StatelessWidget {
                 Text(
                   on
                       ? 'Lendo ofertas em segundo plano sobre os apps.'
-                      : 'Ative o Smart Driver em Acessibilidade para ler as corridas.',
+                      : 'Ative o Amigão em Acessibilidade para ler as corridas.',
                   style: const TextStyle(color: Neon.textDim, fontSize: 12),
                 ),
               ],

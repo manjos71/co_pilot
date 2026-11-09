@@ -221,7 +221,7 @@ object DeviceSyncManager {
                         callback(
                             mapOf(
                                 "success" to false,
-                                "message" to "Tempo esgotado. Verifique se o outro aparelho também abriu o Smart Driver e tocou em Sincronizar."
+                                "message" to "Tempo esgotado. Verifique se o outro aparelho também abriu o Amigão e tocou em Sincronizar."
                             )
                         )
                     }
@@ -402,7 +402,7 @@ object DeviceSyncManager {
             dis.readFully(magicBytes)
             val remoteMagic = String(magicBytes, Charsets.UTF_8)
             if (remoteMagic != MAGIC_HEADER) {
-                throw java.io.IOException("Dispositivo remoto não é compatível com o Smart Driver.")
+                throw java.io.IOException("Dispositivo remoto não é compatível com o Amigão.")
             }
 
             // Lê o tamanho remoto com verificação estrita de segurança (máx 5 MB)

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'screens/splash_screen.dart';
 import 'screens/assistant_screen.dart';
 import 'screens/history_screen.dart';
 import 'screens/home_screen.dart';
@@ -16,21 +17,22 @@ void main() {
     systemNavigationBarColor: Neon.surface,
     systemNavigationBarIconBrightness: Brightness.light,
   ));
-  runApp(const SmartDriverApp());
+  runApp(const AmigaoApp());
 }
 
-typedef CoPilotApp = SmartDriverApp;
+typedef CoPilotApp = AmigaoApp;
+typedef SmartDriverApp = AmigaoApp;
 
-class SmartDriverApp extends StatelessWidget {
-  const SmartDriverApp({super.key});
+class AmigaoApp extends StatelessWidget {
+  const AmigaoApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Smart Driver',
+      title: 'Amigão',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
-      home: const Shell(),
+      home: const SplashScreen(),
     );
   }
 }

@@ -268,6 +268,16 @@ class MainActivity : FlutterActivity() {
                 "toggleAccepted" -> {
                     val time = (call.argument<Number>("time"))?.toLong() ?: 0L
                     val newStatus = store.toggleAccepted(time)
+                    if (newStatus) {
+                        sendBroadcast(Intent("ai.gcodeflow.NOTIFY_ACCEPTED_ITEM").apply {
+                            putExtra("time", time)
+                            setPackage(packageName)
+                        })
+                    } else {
+                        sendBroadcast(Intent("ai.gcodeflow.CANCEL_NOTIFICATION").apply {
+                            setPackage(packageName)
+                        })
+                    }
                     result.success(newStatus)
                 }
 

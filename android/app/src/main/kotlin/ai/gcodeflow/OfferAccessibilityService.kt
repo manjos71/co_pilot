@@ -43,7 +43,9 @@ class OfferAccessibilityService : AccessibilityService() {
     private val nullScansCount = ConcurrentHashMap<String, Int>()
     private val lastPrices = ConcurrentHashMap<String, Double>()
     private val lastOffers = ConcurrentHashMap<String, Offer>()
+    private val lastEvaluations = ConcurrentHashMap<String, Evaluation>()
     private val lastOfferTimes = ConcurrentHashMap<String, Long>()
+    private val lastNotifiedOfferTime = ConcurrentHashMap<String, Long>()
 
     private val windowBoundsCache = ConcurrentHashMap<String, Rect>()
     private val windowBoundsCacheTime = ConcurrentHashMap<String, Long>()
@@ -80,7 +82,21 @@ class OfferAccessibilityService : AccessibilityService() {
 
     private val testReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == "ai.gcodeflow.TEST_OVERLAY" || intent?.action == "ai.gcodeflow.copilot.TEST_OVERLAY" || intent?.action == "ai.gcodeflow.TEST_NOTIFICATION") {
+            val action = intent?.action ?: return
+            if (action == "ai.gcodeflow.NOTIFY_ACCEPTED_ITEM") {
+                val time = intent.getLongExtra("time", 0L)
+                if (time > 0L) {
+                    notifyAcceptedFromHistory(time)
+                }
+                return
+            } else if (action == "ai.gcodeflow.CANCEL_NOTIFICATION") {
+                if (::notificationController.isInitialized) {
+                    notificationController.cancel()
+                }
+                return
+            }
+
+            if (action == "ai.gcodeflow.TEST_OVERLAY" || action == "ai.gcodeflow.copilot.TEST_OVERLAY" || action == "ai.gcodeflow.TEST_NOTIFICATION") {
                 val source = intent.getStringExtra("source") ?: "Uber"
                 val extras = intent.extras
                 val price = (extras?.get("price") as? Number)?.toDouble() ?: 15.21
@@ -123,13 +139,15 @@ class OfferAccessibilityService : AccessibilityService() {
                     baseEval
                 }
 
-                if (::notificationController.isInitialized) {
-                    notificationController.show(offer, evaluation)
+                if (action == "ai.gcodeflow.TEST_NOTIFICATION") {
+                    if (::notificationController.isInitialized) {
+                        notificationController.show(offer, evaluation)
+                    }
                 }
 
-                if (intent.action != "ai.gcodeflow.TEST_NOTIFICATION") {
+                if (action != "ai.gcodeflow.TEST_NOTIFICATION") {
                     val windowBounds = findPlatformWindowBounds(source)
-                    android.util.Log.i("CoPilot", "Disparando teste de tarja via Broadcast: $source R$$price, bounds=$windowBounds, status=${evaluation.overallStatus}")
+                    android.util.Log.i("Amigão", "Disparando teste de tarja via Broadcast: $source R$$price, bounds=$windowBounds, status=${evaluation.overallStatus}")
                     overlay.show(
                         source = source,
                         offer = offer,
@@ -137,7 +155,7 @@ class OfferAccessibilityService : AccessibilityService() {
                         windowBounds = windowBounds,
                         durationSeconds = settings.overlayDurationSeconds,
                     ) {
-                        android.util.Log.i("CoPilot", "Tarja de teste destruída ao toque do motorista.")
+                        android.util.Log.i("Amigão", "Tarja de teste destruída ao toque do motorista.")
                     }
                 }
             }
@@ -156,6 +174,8 @@ class OfferAccessibilityService : AccessibilityService() {
                 addAction("ai.gcodeflow.TEST_OVERLAY")
                 addAction("ai.gcodeflow.copilot.TEST_OVERLAY")
                 addAction("ai.gcodeflow.TEST_NOTIFICATION")
+                addAction("ai.gcodeflow.NOTIFY_ACCEPTED_ITEM")
+                addAction("ai.gcodeflow.CANCEL_NOTIFICATION")
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerReceiver(testReceiver, filter, Context.RECEIVER_EXPORTED)
@@ -254,6 +274,8 @@ class OfferAccessibilityService : AccessibilityService() {
                         android.util.Log.i("CoPilot", "Clique de aceite detectado em tela/evento com 'reserva'/'reserve'. Não registrando no histórico!")
                     } else {
                         store.markLastOfferAccepted(source, lastPrices[platformKey])
+                        store.markTripStarted(source)
+                        notifyAcceptedRide(platformKey, source)
                     }
                 }
                 if (source.equals("inDrive", ignoreCase = true)) {
@@ -529,11 +551,14 @@ class OfferAccessibilityService : AccessibilityService() {
                     overlay.hide(source)
                     lastSignatures.remove(platformKey)
                 }
+                // Dispara a notificação da corrida aceita (com botões de Street View)
+                notifyAcceptedRide(platformKey, source)
+            } else if (isTripEndedScreen(texts)) {
+                store.markTripEnded(source)
                 if (::notificationController.isInitialized) {
                     notificationController.cancel()
                 }
-            } else if (isTripEndedScreen(texts)) {
-                store.markTripEnded(source)
+                lastNotifiedOfferTime.remove(platformKey)
             }
 
             val count = (nullScansCount[platformKey] ?: 0) + 1
@@ -955,6 +980,7 @@ class OfferAccessibilityService : AccessibilityService() {
         lastScanAt = now
 
         val evaluation = DecisionEngine.evaluate(offer, settings)
+        lastEvaluations[platformKey] = evaluation
 
         // 3. Obtém com precisão absoluta as coordenadas da janela da aplicação ofertante (suporte a tela dividida)
         if (detectedBounds != null) {
@@ -978,13 +1004,8 @@ class OfferAccessibilityService : AccessibilityService() {
                 dismissedSignatures[platformKey] = sig
                 dismissedPrices[platformKey] = offer.price
                 dismissedUntil[platformKey] = dismissTime + dismissDuration
-                android.util.Log.i("CoPilot", "Tarja de $source destruída ao toque do motorista. Bloqueando reabertura por ${dismissDuration}ms.")
+                android.util.Log.i("Amigão", "Tarja de $source destruída ao toque do motorista. Bloqueando reabertura por ${dismissDuration}ms.")
             }
-        }
-
-        // 4.1 Exibe a notificação instantânea estilo Zeca (com botões para Google Maps e Street View)
-        if (::notificationController.isInitialized) {
-            notificationController.show(offer, evaluation)
         }
 
         // 5. Salva histórico em segundo plano (ioExecutor) para não travar a UI!
@@ -1106,8 +1127,13 @@ class OfferAccessibilityService : AccessibilityService() {
                                                             overlay.hide("99")
                                                             lastSignatures.remove("99")
                                                         }
+                                                        notifyAcceptedRide("99", "99")
                                                     } else if (isTripEndedScreen(ocrTexts)) {
                                                         store.markTripEnded("99")
+                                                        if (::notificationController.isInitialized) {
+                                                            notificationController.cancel()
+                                                        }
+                                                        lastNotifiedOfferTime.remove("99")
                                                     } else {
                                                         // GARANTIA DE PRINT RESIDUAL DA 99:
                                                         // Se o parser ainda não extraiu todos os campos (ex: animação parcial do card ou OCR truncado),
@@ -1390,6 +1416,84 @@ class OfferAccessibilityService : AccessibilityService() {
             }
         }
         return false
+    }
+
+    private fun notifyAcceptedRide(platformKey: String, source: String) {
+        var offer = lastOffers[platformKey]
+        var eval = lastEvaluations[platformKey]
+        if (offer == null || eval == null) {
+            val recents = store.history().filter { (it["source"] as? String)?.equals(source, ignoreCase = true) == true }
+            val lastItem = recents.firstOrNull()
+            if (lastItem != null) {
+                val price = (lastItem["price"] as? Double) ?: 0.0
+                val pKm = (lastItem["pickupKm"] as? Double) ?: 0.0
+                val pMin = (lastItem["pickupMin"] as? Int) ?: 0
+                val tKm = (lastItem["tripKm"] as? Double) ?: 0.0
+                val tMin = (lastItem["tripMin"] as? Int) ?: 0
+                val rating = lastItem["rating"] as? Double
+                val pickup = lastItem["pickupAddress"] as? String
+                val dropoff = lastItem["dropoffAddress"] as? String
+                offer = Offer(
+                    source = source,
+                    price = price,
+                    pickupKm = pKm,
+                    pickupMin = pMin,
+                    tripKm = tKm,
+                    tripMin = tMin,
+                    rating = rating,
+                    pickupAddress = pickup,
+                    dropoffAddress = dropoff,
+                    rawTexts = emptyList(),
+                )
+                eval = DecisionEngine.evaluate(offer, store.settings())
+            }
+        }
+
+        if (offer != null && eval != null && ::notificationController.isInitialized) {
+            val lastNotified = lastNotifiedOfferTime[platformKey] ?: 0L
+            val offerTime = lastOfferTimes[platformKey] ?: 0L
+            if (offerTime != lastNotified || System.currentTimeMillis() - lastNotified > 60_000L) {
+                lastNotifiedOfferTime[platformKey] = if (offerTime > 0L) offerTime else System.currentTimeMillis()
+                mainHandler.post {
+                    notificationController.show(offer, eval)
+                    android.util.Log.i("Amigão", "🔔 Notificação de corrida aceita exibida: $source R$ ${offer.price}")
+                }
+            }
+        }
+    }
+
+    private fun notifyAcceptedFromHistory(time: Long) {
+        val historyList = store.history()
+        val item = historyList.firstOrNull { (it["time"] as? Long) == time } ?: return
+        val source = (item["source"] as? String) ?: "Uber"
+        val price = (item["price"] as? Double) ?: 0.0
+        val pKm = (item["pickupKm"] as? Double) ?: 0.0
+        val pMin = (item["pickupMin"] as? Int) ?: 0
+        val tKm = (item["tripKm"] as? Double) ?: 0.0
+        val tMin = (item["tripMin"] as? Int) ?: 0
+        val rating = item["rating"] as? Double
+        val pickup = item["pickupAddress"] as? String
+        val dropoff = item["dropoffAddress"] as? String
+
+        val offer = Offer(
+            source = source,
+            price = price,
+            pickupKm = pKm,
+            pickupMin = pMin,
+            tripKm = tKm,
+            tripMin = tMin,
+            rating = rating,
+            pickupAddress = pickup,
+            dropoffAddress = dropoff,
+            rawTexts = emptyList(),
+        )
+        val eval = DecisionEngine.evaluate(offer, store.settings())
+        if (::notificationController.isInitialized) {
+            mainHandler.post {
+                notificationController.show(offer, eval)
+                android.util.Log.i("Amigão", "🔔 Notificação exibida para corrida aceita manualmente: $source R$ $price")
+            }
+        }
     }
 
     private fun findPlatformWindowBounds(source: String): Rect {

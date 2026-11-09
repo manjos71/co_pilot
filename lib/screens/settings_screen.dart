@@ -604,7 +604,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 24),
           Center(
             child: Text(
-              'Smart Driver • $_versionDisplay',
+              'Amigão • $_versionDisplay',
               style: const TextStyle(
                 color: Neon.textDim,
                 fontSize: 12,

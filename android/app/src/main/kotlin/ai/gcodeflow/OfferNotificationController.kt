@@ -29,10 +29,10 @@ class OfferNotificationController(private val context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Ofertas de Corrida",
+                "Corridas Aceitas",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Notificações de corridas no estilo Zeca com botões para Google Maps e Street View"
+                description = "Notificações de corridas aceitas com botões para Google Maps e Street View"
                 enableLights(true)
                 lightColor = Color.GREEN
                 enableVibration(true)
@@ -63,7 +63,7 @@ class OfferNotificationController(private val context: Context) {
             }
             val timeStr = "${e.totalMin}min"
             val kmStr = "%.2fkm".format(e.totalKm).replace('.', ',')
-            remoteViews.setTextViewText(R.id.notif_title, "$priceStr • $timeStr • $kmStr")
+            remoteViews.setTextViewText(R.id.notif_title, "✓ Corrida Aceita • $priceStr • $timeStr • $kmStr")
 
             // 3. Valores das Métricas e Cores do Semáforo
             // $/Km

@@ -577,6 +577,8 @@ class Store(context: Context) {
                 "ratingStatus" to o.optString("ratingStatus", "REGULAR"),
                 "badReason" to if (o.isNull("badReason")) null else o.optString("badReason"),
                 "matchedBlacklist" to if (o.isNull("matchedBlacklist")) null else o.optString("matchedBlacklist"),
+                "pickupAddress" to if (o.isNull("pickupAddress")) null else o.optString("pickupAddress"),
+                "dropoffAddress" to if (o.isNull("dropoffAddress")) null else o.optString("dropoffAddress"),
                 "accepted" to o.optBoolean("accepted", false),
                 "tripStartedAt" to if (o.isNull("tripStartedAt")) null else o.optLong("tripStartedAt"),
                 "tripEndedAt" to if (o.isNull("tripEndedAt")) null else o.optLong("tripEndedAt"),

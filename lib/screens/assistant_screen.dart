@@ -74,7 +74,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
         _ChatMessage(
           isUser: false,
           text:
-              '👋 Olá, motorista! Sou o seu **Assistente Inteligente CoPilot**.\n\n'
+              '👋 Olá, motorista! Sou o **Amigão**, seu assistente inteligente e estratégico.\n\n'
               'Estou conectado ao seu histórico de corridas e às suas metas em tempo real. '
               'Você pode digitar, falar pelo microfone ou anexar prints de corridas!',
           time: DateTime.now(),
@@ -614,7 +614,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
         buffer.writeln('• **Tempo Estimado:** ${totalMin ~/ 60}h ${totalMin % 60}min ($totalMin min)');
         buffer.writeln('• **Ganho por Km:** R\$ ${perKm.toStringAsFixed(2)}/km');
         buffer.writeln('• **Ganho por Hora:** R\$ ${perHour.toStringAsFixed(2)}/h');
-        buffer.writeln('• **Pontuação CoPilot:** $score/100\n');
+        buffer.writeln('• **Pontuação Amigão:** $score/100\n');
 
         if (verdict == 'ACCEPT') {
           buffer.writeln('🔥 **Conclusão:** Vale muito a pena! Esta corrida atinge ou supera seus parâmetros mínimos configurados.');
@@ -856,7 +856,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
 
     // Resposta padrão inteligente contextualizada
     final statusLabel = usingAccepted ? 'corrida(s) ACEITAS' : 'oferta(s) lidas na tela (nenhuma marcada como aceita)';
-    return '🤖 **Análise Inteligente CoPilot:**\n\n'
+    return '🤖 **Análise Inteligente Amigão:**\n\n'
         'Com base no seu histórico de hoje, você tem **$count $statusLabel** somando **R\$ ${totalFaturado.toStringAsFixed(2)}** rodados em **${totalKm.toStringAsFixed(1)} km**.\n\n'
         '• Seu valor/hora atual está em **R\$ ${valorHora.toStringAsFixed(2)}/h**.\n'
         '• Seu valor/km atual está em **R\$ ${valorKm.toStringAsFixed(2)}/km**.\n\n'
