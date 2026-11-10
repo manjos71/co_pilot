@@ -34,6 +34,7 @@ class OfferAccessibilityService : AccessibilityService() {
     private lateinit var overlay: OverlayController
     private lateinit var notificationController: OfferNotificationController
 
+    @Volatile
     private var lastScanAt = 0L
     private var lastWindowScanAt = 0L
     private val lastSignatures = ConcurrentHashMap<String, String>()
@@ -45,12 +46,36 @@ class OfferAccessibilityService : AccessibilityService() {
     private val lastOffers = ConcurrentHashMap<String, Offer>()
     private val lastEvaluations = ConcurrentHashMap<String, Evaluation>()
     private val lastOfferTimes = ConcurrentHashMap<String, Long>()
+    // Última vez que QUALQUER leitura encontrou uma oferta na plataforma (inclusive repetidas/deduplicadas)
+    private val lastOfferSeenAt = ConcurrentHashMap<String, Long>()
     private val lastNotifiedOfferTime = ConcurrentHashMap<String, Long>()
 
     private val windowBoundsCache = ConcurrentHashMap<String, Rect>()
+    // Controle de carga na main thread: throttle por plataforma + varredura final (trailing) agendada
+    private val lastFullScanAt = ConcurrentHashMap<String, Long>()
+    private val pendingTrailingScans = ConcurrentHashMap<String, Runnable>()
+    // Corrida em andamento: última vez que a tela de navegação/embarque foi vista e se a oferta atual chegou durante ela
+    private val lastTripScreenAt = ConcurrentHashMap<String, Long>()
+    private val offerDuringTrip = ConcurrentHashMap<String, Boolean>()
+    private val lastTripEndedHandledAt = ConcurrentHashMap<String, Long>()
+    private val lastTripStartHandledAt = ConcurrentHashMap<String, Long>()
+    // Ofertas (pelo "time" do histórico) que já geraram notificação de corrida aceita
+    private val notifiedAcceptedItems = java.util.Collections.newSetFromMap(ConcurrentHashMap<Long, Boolean>())
+    @Volatile
+    private var tabletModeActive = false
+    @Volatile
+    private var watchdogRunning = false
     private val windowBoundsCacheTime = ConcurrentHashMap<String, Long>()
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    // Thread dedicada às varreduras da árvore de acessibilidade (cada getChild()/getRoot() é IPC com o app
+    // da plataforma e pode levar segundos quando ele está ocupado). Nunca na main thread: lá trava a tarja.
+    private val scanThread = android.os.HandlerThread("CoPilot-Scan").apply { start() }
+    private val scanHandler = Handler(scanThread.looper)
+    private val scanInFlight = ConcurrentHashMap<String, Boolean>()
+    // Ofertas lidas por OCR (inDrive/99) são decididas aqui, sem esperar varreduras lentas na fila do scanHandler
+    private val offerThread = android.os.HandlerThread("CoPilot-Offer").apply { start() }
+    private val offerHandler = Handler(offerThread.looper)
     private val ioExecutor = Executors.newSingleThreadExecutor()
     @Volatile
     private var isCapturingScreenshot = false
@@ -62,6 +87,7 @@ class OfferAccessibilityService : AccessibilityService() {
     private var isScanning99Ocr = false
     @Volatile
     private var hasPending99Scan = false
+    @Volatile
     private var last99OcrScanAt = 0L
     private var last99CapturedSignature = ""
     private var last99CaptureTime = 0L
@@ -69,15 +95,21 @@ class OfferAccessibilityService : AccessibilityService() {
     private var isScanningInDriveOcr = false
     private var lastInDriveOcrScanAt = 0L
     private var lastCapturedSignature: String? = null
+    @Volatile
     private var lastDebugLogAt = 0L
 
     // Controle de espera para ajuste de zoom no inDrive (3 segundos a partir da seleção da corrida)
+    @Volatile
     private var inDriveRideSelectedAt = 0L
+    @Volatile
     private var currentInDriveRideKey: String? = null
+    @Volatile
     private var inDrivePendingScanRunnable: Runnable? = null
 
     // Varredura pós-animação para cards da Uber
+    @Volatile
     private var uberPendingScanRunnable: Runnable? = null
+    @Volatile
     private var lastUberPartialScanAt = 0L
 
     private val testReceiver = object : BroadcastReceiver() {
@@ -146,6 +178,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 }
 
                 if (action != "ai.gcodeflow.TEST_NOTIFICATION") {
+                    scanHandler.post {
                     val windowBounds = findPlatformWindowBounds(source)
                     android.util.Log.i("Amigão", "Disparando teste de tarja via Broadcast: $source R$$price, bounds=$windowBounds, status=${evaluation.overallStatus}")
                     overlay.show(
@@ -156,6 +189,7 @@ class OfferAccessibilityService : AccessibilityService() {
                         durationSeconds = settings.overlayDurationSeconds,
                     ) {
                         android.util.Log.i("Amigão", "Tarja de teste destruída ao toque do motorista.")
+                    }
                     }
                 }
             }
@@ -188,7 +222,8 @@ class OfferAccessibilityService : AccessibilityService() {
 
         try {
             val info = serviceInfo ?: AccessibilityServiceInfo()
-            info.eventTypes = AccessibilityEvent.TYPES_ALL_MASK
+            // Só os eventos usados: foco/seleção/texto fazem o cache do framework buscar nós via IPC na main thread
+            info.eventTypes = SUBSCRIBED_EVENT_TYPES
             info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
             info.flags = info.flags or
                     AccessibilityServiceInfo.DEFAULT or
@@ -197,6 +232,8 @@ class OfferAccessibilityService : AccessibilityService() {
             info.notificationTimeout = 16
             serviceInfo = info
             ScreenshotHelper.ensureFoldersExist(this)
+            startMainThreadWatchdog()
+            overlay.warmUp()
             android.util.Log.i("CoPilot", "Serviço de Acessibilidade do Co-Pilot conectado com sucesso!")
         } catch (_: Exception) {}
     }
@@ -230,6 +267,7 @@ class OfferAccessibilityService : AccessibilityService() {
         if (isOurApp(pkg)) return
 
         val settings = store.settings()
+        tabletModeActive = settings.tabletSplitMode
         // Se a leitura de tarja foi desativada no app pelo motorista, fecha tudo e não processa nada!
         if (!settings.overlayEnabled) {
             if (::overlay.isInitialized && overlay.isShowing()) {
@@ -264,52 +302,24 @@ class OfferAccessibilityService : AccessibilityService() {
         // 1. DETECÇÃO IMEDIATA DE CLIQUE EM "RECUSAR" OU "ACEITAR" ("Tenho interesse", "X", etc):
         // Destrói a tarja no exato instante do toque (0ms) sem esperar o timer de scan!
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
-            val isDecline = isDeclineClick(event)
-            val isAccept = isAcceptClick(event)
-            if (isDecline || isAccept) {
-                val actionName = if (isDecline) "Recusar" else "Aceitar"
-                android.util.Log.i("CoPilot", "Toque em '$actionName' detectado em $source. Destruindo tarja imediatamente!")
-                if (isAccept) {
-                    if (isReservaEventOrWindow(event)) {
-                        android.util.Log.i("CoPilot", "Clique de aceite detectado em tela/evento com 'reserva'/'reserve'. Não registrando no histórico!")
-                    } else {
-                        store.markLastOfferAccepted(source, lastPrices[platformKey])
-                        store.markTripStarted(source)
-                        notifyAcceptedRide(platformKey, source)
-                    }
-                }
-                if (source.equals("inDrive", ignoreCase = true)) {
-                    inDrivePendingScanRunnable?.let { mainHandler.removeCallbacks(it) }
-                    inDrivePendingScanRunnable = null
-                    currentInDriveRideKey = null
-                }
-                val clickTime = System.currentTimeMillis()
-                val dismissDuration = if (source.equals("99", ignoreCase = true)) 2500L else 15000L
-                dismissedUntil[platformKey] = clickTime + dismissDuration
-                lastPrices[platformKey]?.let { dismissedPrices[platformKey] = it }
-                lastSignatures[platformKey]?.let { dismissedSignatures[platformKey] = it }
-                if (::overlay.isInitialized && overlay.isShowing(source)) {
-                    overlay.hide(source)
-                }
-                lastSignatures.remove(platformKey)
-                nullScansCount[platformKey] = 0
-                return
+            // Caminho rápido SEM IPC: só os textos do próprio evento. Some com a tarja no mesmo instante.
+            val clickTexts = ArrayList<String>().apply {
+                event.text.forEach { add(it.toString()) }
+                event.contentDescription?.let { add(it.toString()) }
             }
-
-            // Captura contra-oferta enviada pelo motorista no inDrive ("R$ 22", "R$ 24", etc):
-            if (source.equals("inDrive", ignoreCase = true)) {
-                val clickedTexts = event.text.joinToString(" ")
-                val resId = event.source?.viewIdResourceName?.lowercase() ?: ""
-                if (resId.contains("bid_btn_price") || clickedTexts.contains("R$")) {
-                    Regex("""R\$\s*(\d+(?:[.,]\d+)?)""").find(clickedTexts)?.let { m ->
-                        val bidVal = m.groupValues[1].replace(',', '.').toDoubleOrNull()
-                        if (bidVal != null && bidVal > 0.0) {
-                            lastPrices[platformKey] = bidVal
-                            android.util.Log.i("CoPilot", "Contra-oferta inDrive registrada pelo motorista: R$ $bidVal")
-                        }
-                    }
-                }
+            val fastDecline = clickTexts.any { matchesDecline(it) }
+            val fastAccept = !fastDecline && clickTexts.any { matchesAccept(it) }
+            if ((fastDecline || fastAccept) && ::overlay.isInitialized && overlay.isShowing(source)) {
+                overlay.hide(source)
             }
+            // Verificação completa (nó, filhos, resource-id, tela de reserva) envolve IPC: thread de varredura.
+            val clickCopy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                AccessibilityEvent(event)
+            } else {
+                @Suppress("DEPRECATION") AccessibilityEvent.obtain(event)
+            }
+            scanHandler.post { handleClick(source, platformKey, clickTexts, clickCopy) }
+            if (fastDecline || fastAccept) return
         }
 
         // 2. ARQUITETURA PRINT-FIRST DEDICADA À 99 MOTORISTA:
@@ -322,13 +332,13 @@ class OfferAccessibilityService : AccessibilityService() {
             if (nowOcr >= ocrDismissedUntil) {
                 if (!isScanning99Ocr && (nowOcr - last99OcrScanAt > 350L)) {
                     last99OcrScanAt = nowOcr
-                    scan99ViaOcr(findPlatformWindowBounds("99"))
+                    scanHandler.post { scan99ViaOcr(ocrBoundsFor("99")) }
                     // Se for notificação ou mudança de estado de janela da 99, agenda scan secundário para compensar a animação de subida do card
                     if (event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED ||
                         event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-                        mainHandler.postDelayed({
+                        scanHandler.postDelayed({
                             if (!isScanning99Ocr) {
-                                scan99ViaOcr(findPlatformWindowBounds("99"))
+                                scan99ViaOcr(ocrBoundsFor("99"))
                             } else {
                                 hasPending99Scan = true
                             }
@@ -341,13 +351,64 @@ class OfferAccessibilityService : AccessibilityService() {
             return
         }
 
+        // 2. Varredura com controle de carga da main thread:
+        // - Sem tarja visível: no máximo 1 varredura completa a cada MIN_SCAN_GAP_MS (a 1ª é imediata, 0ms)
+        // - Com tarja visível: no máximo 1 a cada 800ms (evita reiniciar a tarja e libera a UI para o toque)
+        // Eventos descartados pelo throttle geram uma varredura final agendada, para nunca perder o estado final do card.
+        val nowScan = System.currentTimeMillis()
+        val minGap = if (::overlay.isInitialized && overlay.isShowing(source)) 800L else MIN_SCAN_GAP_MS
+        val lastFull = lastFullScanAt[platformKey] ?: 0L
+        if (nowScan - lastFull < minGap || scanInFlight[platformKey] == true) {
+            scheduleTrailingScan(source, pkg, (minGap - (nowScan - lastFull)).coerceAtLeast(MIN_SCAN_GAP_MS))
+            return
+        }
+        lastFullScanAt[platformKey] = nowScan
+        // Cópia do evento: o original é reciclado ao retornar, e event.source é IPC (pode levar >1s)
+        // — por isso o nó é obtido na thread de varredura, nunca aqui na main thread.
+        val eventCopy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            AccessibilityEvent(event)
+        } else {
+            @Suppress("DEPRECATION") AccessibilityEvent.obtain(event)
+        }
+        scanInFlight[platformKey] = true
+        scanHandler.post {
+            try {
+                val eventNode = try { eventCopy.source } catch (_: Exception) { null }
+                performScan(source, pkg, eventNode)
+            } catch (e: Exception) {
+                android.util.Log.w("CoPilot", "Erro na varredura de $source: ${e.message}")
+            } finally {
+                scanInFlight[platformKey] = false
+            }
+        }
+    }
+
+    private fun scheduleTrailingScan(source: String, pkg: String, delayMs: Long) {
+        val platformKey = source.lowercase().trim()
+        if (pendingTrailingScans.containsKey(platformKey)) return
+        val runnable = Runnable {
+            pendingTrailingScans.remove(platformKey)
+            if (!::overlay.isInitialized || !store.settings().overlayEnabled) return@Runnable
+            lastFullScanAt[platformKey] = System.currentTimeMillis()
+            scanInFlight[platformKey] = true
+            try {
+                performScan(source, pkg, null)
+            } catch (e: Exception) {
+                android.util.Log.w("CoPilot", "Erro na varredura agendada de $source: ${e.message}")
+            } finally {
+                scanInFlight[platformKey] = false
+            }
+        }
+        pendingTrailingScans[platformKey] = runnable
+        scanHandler.postDelayed(runnable, delayMs.coerceAtLeast(16L))
+    }
+
+    /** Varredura completa da plataforma (nó do evento -> janela ativa -> todas as janelas do app). */
+    private fun performScan(source: String, pkg: String, eventNode: AccessibilityNodeInfo?) {
+        val settings = store.settings()
+        val platformKey = source.lowercase().trim()
         val isShowing = ::overlay.isInitialized && overlay.isShowing(source)
         val now = System.currentTimeMillis()
-
-        // Se a tarja da plataforma já está visível na tela:
-        // Throttling de 800ms para estabilidade absoluta (evita que múltiplos eventos do mesmo card reiniciem a tarja)
-        // Se a tarja NÃO estiver visível, processa com latência ZERO (0ms) para subir instantaneamente!
-        if (isShowing && (now - lastScanAt < 800L)) return
 
         // 2. Coleta de textos e extração com hierarquia de 3 níveis em cascata:
         var offer: Offer? = null
@@ -355,7 +416,6 @@ class OfferAccessibilityService : AccessibilityService() {
         var detectedBounds: Rect? = null
 
         // Nível 1: Nó raiz do próprio evento (<1ms fast path)
-        val eventNode = event.source
         if (eventNode != null) {
             try {
                 var p: AccessibilityNodeInfo? = eventNode
@@ -410,10 +470,11 @@ class OfferAccessibilityService : AccessibilityService() {
             val allSourceTexts = ArrayList<String>(256)
             var bestBounds: Rect? = null
             try {
+                val minWin = minWindowSizePx()
                 for (window in windows) {
                     val r = Rect()
                     window.getBoundsInScreen(r)
-                    if (r.width() < dp(180) || r.height() < dp(180)) continue
+                    if (r.width() < minWin || r.height() < minWin) continue
 
                     val root = window.root ?: continue
                     val rootPkg = root.packageName?.toString() ?: ""
@@ -484,14 +545,14 @@ class OfferAccessibilityService : AccessibilityService() {
                     inDriveRideSelectedAt = now
                     android.util.Log.i("CoPilot", "Nova corrida inDrive selecionada ($inDriveKey). Aguardando 3s para ajuste do zoom...")
 
-                    inDrivePendingScanRunnable?.let { mainHandler.removeCallbacks(it) }
+                    inDrivePendingScanRunnable?.let { scanHandler.removeCallbacks(it) }
                     val runnable = Runnable {
                         android.util.Log.i("CoPilot", "3s decorridos após seleção da corrida no inDrive. Escaneando com pinos estabilizados...")
                         inDrivePendingScanRunnable = null
                         scanInDriveNow()
                     }
                     inDrivePendingScanRunnable = runnable
-                    mainHandler.postDelayed(runnable, 3000L)
+                    scanHandler.postDelayed(runnable, 3000L)
                 }
 
                 // Se ainda estamos dentro da janela de 3s para o motorista ajustar o zoom:
@@ -502,7 +563,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 // Não está com corrida selecionada (voltou para a lista geral)
                 if (currentInDriveRideKey != null) {
                     currentInDriveRideKey = null
-                    inDrivePendingScanRunnable?.let { mainHandler.removeCallbacks(it) }
+                    inDrivePendingScanRunnable?.let { scanHandler.removeCallbacks(it) }
                     inDrivePendingScanRunnable = null
                     if (isShowing) {
                         overlay.hide("inDrive")
@@ -536,36 +597,26 @@ class OfferAccessibilityService : AccessibilityService() {
                 val ocrDismissedUntil = dismissedUntil["indrive"] ?: 0L
                 if (nowOcr >= ocrDismissedUntil && (nowOcr - inDriveRideSelectedAt >= 3000L) && !isScanningInDriveOcr && (nowOcr - lastInDriveOcrScanAt > 1500L)) {
                     lastInDriveOcrScanAt = nowOcr
-                    scanInDriveViaOcr(detectedBounds ?: findPlatformWindowBounds("inDrive"))
+                    scanInDriveViaOcr(if (tabletModeActive) ocrBoundsFor("inDrive") else (detectedBounds ?: findPlatformWindowBounds("inDrive")))
                 }
             }
 
             // Se a tela atual é a tela de corrida ativa / a caminho / embarque, marca a oferta anterior como aceita
-            if (isTripActiveScreen(texts)) {
-                val lastPrice = lastPrices[platformKey]
-                if (lastPrice != null && lastPrice > 0.0) {
-                    store.markLastOfferAccepted(source, lastPrice)
-                }
-                store.markTripStarted(source)
-                if (::overlay.isInitialized && overlay.isShowing(source)) {
-                    overlay.hide(source)
-                    lastSignatures.remove(platformKey)
-                }
-                // Dispara a notificação da corrida aceita (com botões de Street View)
-                notifyAcceptedRide(platformKey, source)
-            } else if (isTripEndedScreen(texts)) {
-                store.markTripEnded(source)
-                if (::notificationController.isInitialized) {
-                    notificationController.cancel()
-                }
-                lastNotifiedOfferTime.remove(platformKey)
+            if (isTripEndedScreen(texts)) {
+                handleTripEndedScreen(source)
+            } else if (isTripInProgressScreen(texts)) {
+                handleTripInProgressScreen(source)
+            } else if (isTripActiveScreen(texts)) {
+                handleTripActiveScreen(source)
             }
 
             val count = (nullScansCount[platformKey] ?: 0) + 1
             nullScansCount[platformKey] = count
-            // Quando a oferta sumir da tela por 5 scans consecutivos, liberamos lastSignatures
-            // para que caso a mesma oferta reapareça (ex: redispacho da Uber), ela possa ser lida sem travar.
-            if (count >= 5) {
+            // Libera lastSignatures só quando a oferta sumiu da tela por OFFER_GONE_RELEASE_MS seguidos
+            // (ex: redespacho da Uber). Contar leituras falhava: leituras parciais durante a animação do card
+            // somavam 5 em ~0,6s e a mesma oferta piscava/reabria a cada ~2s.
+            val seenAt = lastOfferSeenAt[platformKey] ?: 0L
+            if (count >= 5 && now - seenAt >= OFFER_GONE_RELEASE_MS) {
                 lastSignatures.remove(platformKey)
                 nullScansCount[platformKey] = 0
             }
@@ -577,28 +628,31 @@ class OfferAccessibilityService : AccessibilityService() {
 
     private fun scanInDriveNow() {
         if (!store.settings().overlayEnabled || !store.settings().inDriveEnabled) return
-        val activeRoot = rootInActiveWindow ?: return
-        val rootPkg = activeRoot.packageName?.toString() ?: ""
-        if (!isSameApp(rootPkg, "inDrive")) return
+        // Em tela dividida o inDrive normalmente NÃO é a janela ativa (o foco fica no outro app):
+        // nesse caso segue direto para a busca em todas as janelas, em vez de desistir em silêncio.
+        val activeRoot = rootInActiveWindow
+        val activeIsInDrive = activeRoot != null && isSameApp(activeRoot.packageName?.toString() ?: "", "inDrive")
 
         val texts = ArrayList<String>(128)
-        collect(activeRoot, texts, 0)
-        if (texts.isEmpty()) return
-
         var detectedBounds: Rect? = null
-        var offer = OfferParser.parse(texts, "inDrive")
+        var offer: Offer? = null
+        if (activeIsInDrive) {
+            collect(activeRoot, texts, 0)
+            offer = if (texts.isNotEmpty()) OfferParser.parse(texts, "inDrive") else null
+        }
         if (offer != null) {
             val r = Rect()
-            activeRoot.getBoundsInScreen(r)
+            activeRoot!!.getBoundsInScreen(r)
             if (r.width() >= dp(180) && r.height() >= dp(180)) {
                 detectedBounds = r
             }
         } else {
             val collectedRoots = HashSet<Int>()
+            val minWin = minWindowSizePx()
             for (window in windows) {
                 val r = Rect()
                 window.getBoundsInScreen(r)
-                if (r.width() < dp(180) || r.height() < dp(180)) continue
+                if (r.width() < minWin || r.height() < minWin) continue
                 val root = window.root ?: continue
                 val p = root.packageName?.toString() ?: ""
                 if (!isSameApp(p, "inDrive") || !collectedRoots.add(root.hashCode())) continue
@@ -622,7 +676,7 @@ class OfferAccessibilityService : AccessibilityService() {
             handleDetectedOffer("inDrive", offer, detectedBounds)
         } else {
             android.util.Log.i("CoPilot", "Pinos do inDrive desenhados no canvas do mapa. Acionando OCR na tela...")
-            scanInDriveViaOcr(detectedBounds ?: findPlatformWindowBounds("inDrive"))
+            scanInDriveViaOcr(if (tabletModeActive) ocrBoundsFor("inDrive") else (detectedBounds ?: findPlatformWindowBounds("inDrive")))
         }
     }
 
@@ -636,13 +690,13 @@ class OfferAccessibilityService : AccessibilityService() {
             if (now - lastUberPartialScanAt > 800L) {
                 lastUberPartialScanAt = now
                 android.util.Log.i("CoPilot", "Card Uber em animação/leitura parcial detectado (${texts.size} textos). Agendando varredura rápida em 150ms...")
-                uberPendingScanRunnable?.let { mainHandler.removeCallbacks(it) }
+                uberPendingScanRunnable?.let { scanHandler.removeCallbacks(it) }
                 val runnable = Runnable {
                     uberPendingScanRunnable = null
                     scanUberNow(bounds)
                 }
                 uberPendingScanRunnable = runnable
-                mainHandler.postDelayed(runnable, 150L)
+                scanHandler.postDelayed(runnable, 150L)
             }
         }
     }
@@ -677,10 +731,11 @@ class OfferAccessibilityService : AccessibilityService() {
         if (offer == null) {
             val collectedRoots = HashSet<Int>()
             val allSourceTexts = ArrayList<String>(256)
+            val minWin = minWindowSizePx()
             for (window in windows) {
                 val r = Rect()
                 window.getBoundsInScreen(r)
-                if (r.width() < dp(180) || r.height() < dp(180)) continue
+                if (r.width() < minWin || r.height() < minWin) continue
                 val root = window.root ?: continue
                 val p = root.packageName?.toString() ?: ""
                 if (!isSameApp(p, "Uber") || isOurApp(p) || !collectedRoots.add(root.hashCode())) continue
@@ -806,7 +861,7 @@ class OfferAccessibilityService : AccessibilityService() {
 
                                     val image = InputImage.fromBitmap(softwareBitmap, 0)
                                     textRecognizer.process(image)
-                                        .addOnSuccessListener { visionText ->
+                                        .addOnSuccessListener(ioExecutor) { visionText ->
                                             val ocrTexts = ArrayList<String>()
                                             for (block in visionText.textBlocks) {
                                                 for (line in block.lines) {
@@ -865,6 +920,10 @@ class OfferAccessibilityService : AccessibilityService() {
                                                 )
                                                 if (parsedOffer != null) {
                                                     android.util.Log.i("CoPilot", "✅ Oferta inDrive lida via OCR com sucesso: R$ ${parsedOffer.price}, ${(parsedOffer.pickupKm + parsedOffer.tripKm)}km, ${(parsedOffer.pickupMin + parsedOffer.tripMin)}min")
+                                                    // Tarja primeiro; o print em disco vem depois
+                                                    offerHandler.post {
+                                                        handleDetectedOffer("inDrive", parsedOffer, bounds)
+                                                    }
                                                     val settings = store.settings()
                                                     if (settings.saveScreenshots) {
                                                         try {
@@ -881,17 +940,15 @@ class OfferAccessibilityService : AccessibilityService() {
                                                             android.util.Log.w("CoPilot", "Erro ao salvar screenshot inDrive OCR: ${e.message}")
                                                         }
                                                     }
-                                                    mainHandler.post {
-                                                        handleDetectedOffer("inDrive", parsedOffer, bounds)
-                                                    }
                                                 } else {
                                                     android.util.Log.w("CoPilot", "inDrive OCR: leitura parcial ou incompleta dos 2 pinos")
+                                                    scheduleInDriveOcrRetry()
                                                 }
                                             }
                                             softwareBitmap.recycle()
                                             isScanningInDriveOcr = false
                                         }
-                                        .addOnFailureListener {
+                                        .addOnFailureListener(ioExecutor) {
                                             softwareBitmap.recycle()
                                             isScanningInDriveOcr = false
                                         }
@@ -919,6 +976,35 @@ class OfferAccessibilityService : AccessibilityService() {
         }
     }
 
+    @Volatile
+    private var inDriveOcrRetryKey: String? = null
+    @Volatile
+    private var inDriveOcrRetries = 0
+
+    /**
+     * Leitura parcial dos pinos (mapa ainda desenhando): tenta de novo sozinho, sem depender de novos
+     * eventos do inDrive — com o mapa parado quase não chegam eventos e a tarja demorava ~20s.
+     */
+    private fun scheduleInDriveOcrRetry() {
+        val key = currentInDriveRideKey ?: return
+        if (key != inDriveOcrRetryKey) {
+            inDriveOcrRetryKey = key
+            inDriveOcrRetries = 0
+        }
+        if (inDriveOcrRetries >= INDRIVE_OCR_MAX_RETRIES) return
+        inDriveOcrRetries++
+        val attempt = inDriveOcrRetries
+        scanHandler.postDelayed({
+            if (currentInDriveRideKey != key) return@postDelayed
+            if (System.currentTimeMillis() < (dismissedUntil["indrive"] ?: 0L)) return@postDelayed
+            if (::overlay.isInitialized && overlay.isShowing("inDrive")) return@postDelayed
+            if (isScanningInDriveOcr) return@postDelayed
+            android.util.Log.i("CoPilot", "inDrive OCR: nova tentativa $attempt/$INDRIVE_OCR_MAX_RETRIES")
+            lastInDriveOcrScanAt = System.currentTimeMillis()
+            scanInDriveViaOcr(if (tabletModeActive) ocrBoundsFor("inDrive") else findPlatformWindowBounds("inDrive"))
+        }, INDRIVE_OCR_RETRY_MS)
+    }
+
     private fun extractInDriveRideKey(texts: List<String>): String? {
         val joined = texts.joinToString(" ")
         // Na lista geral de pedidos NÃO há botão "Aceitar por" nem marcadores PointA/PointB:
@@ -927,7 +1013,7 @@ class OfferAccessibilityService : AccessibilityService() {
         if (!hasSelectedIndicators) return null
 
         val name = texts.firstOrNull { it.matches(Regex("""^[A-ZÁÉÍÓÚÂÊÎÔÛÃÕÇ][a-záéíóúâêîôûãõç]{1,15}(?:\s+[A-ZÁÉÍÓÚÂÊÎÔÛÃÕÇ][a-záéíóúâêîôûãõç]{1,15})?$""")) } ?: ""
-        val price = Regex("""R\$\s*(\d+)""").find(joined)?.value ?: ""
+        val price = Regex("""R\$\s*(\d+)(?![\d.,]*\s*/\s*km)""", RegexOption.IGNORE_CASE).find(joined)?.value ?: ""
         val street = texts.firstOrNull { it.contains("Rua", ignoreCase = true) || it.contains("Av", ignoreCase = true) || it.contains("Avenida", ignoreCase = true) || it.contains("Praça", ignoreCase = true) } ?: ""
 
         val key = "${name}_${price}_${street.take(20)}".trim('_')
@@ -940,7 +1026,11 @@ class OfferAccessibilityService : AccessibilityService() {
         val now = System.currentTimeMillis()
 
         nullScansCount[platformKey] = 0
-        val sig = offer.signature()
+        lastOfferSeenAt[platformKey] = now
+        // Assinatura essencial (sem endereços): os textos de endereço variam entre leituras do mesmo card
+        // e faziam a mesma oferta ser reexibida (e re-printada) a cada varredura.
+        val sig = coreSignature(offer)
+        val t0 = android.os.SystemClock.elapsedRealtime()
 
         // VERIFICAÇÃO DE DISPENSAS (Toque para fechar ou botão recusar):
         // Se a oferta foi dispensada pelo motorista tocando na tarja, NÃO reabre a MESMA oferta por 15s!
@@ -974,6 +1064,8 @@ class OfferAccessibilityService : AccessibilityService() {
         }
 
         lastSignatures[platformKey] = sig
+        // Oferta encadeada: chegou com a corrida JÁ em andamento (tela de navegação vista há pouco)
+        offerDuringTrip[platformKey] = now - (lastTripScreenAt[platformKey] ?: 0L) < TRIP_SCREEN_GRACE_MS
         lastPrices[platformKey] = offer.price
         lastOffers[platformKey] = offer
         lastOfferTimes[platformKey] = now
@@ -981,13 +1073,24 @@ class OfferAccessibilityService : AccessibilityService() {
 
         val evaluation = DecisionEngine.evaluate(offer, settings)
         lastEvaluations[platformKey] = evaluation
+        val tEval = android.os.SystemClock.elapsedRealtime()
 
         // 3. Obtém com precisão absoluta as coordenadas da janela da aplicação ofertante (suporte a tela dividida)
-        if (detectedBounds != null) {
+        // No modo Tablet, o card pode estar numa janela flutuante que ultrapassa o painel da plataforma:
+        // a tarja é posicionada no painel principal (maior janela do app) e o print cobre toda a região do app.
+        val tablet = settings.tabletSplitMode
+        if (detectedBounds != null && !tablet) {
             windowBoundsCache[platformKey] = detectedBounds
             windowBoundsCacheTime[platformKey] = now
         }
-        val windowBounds = detectedBounds ?: findPlatformWindowBounds(source)
+        val windowBounds = if (tablet) {
+            findPlatformWindowBounds(source).takeIf { !it.isEmpty } ?: detectedBounds
+        } else {
+            detectedBounds ?: findPlatformWindowBounds(source)
+        }
+
+        val tBounds = android.os.SystemClock.elapsedRealtime()
+        android.util.Log.i("CoPilot", "⏱ handleDetectedOffer $source: evaluate=${tEval - t0}ms, bounds=${tBounds - tEval}ms")
 
         // 4. SOBE A TARJA IMEDIATAMENTE (0ms) no thread principal
         if (settings.overlayEnabled) {
@@ -997,6 +1100,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 e = evaluation,
                 windowBounds = windowBounds,
                 durationSeconds = settings.overlayDurationSeconds,
+                preferAccessibilityOverlay = tablet,
             ) {
                 // Motorista tocou na tarja para fechar: bloqueia reabertura desta oferta por 15s!
                 val dismissTime = System.currentTimeMillis()
@@ -1015,7 +1119,8 @@ class OfferAccessibilityService : AccessibilityService() {
 
         // Salva captura de tela com delay de apenas 200ms para layout estar renderizado (exceto 99 cujo print já foi salvo diretamente pelo pipeline Print-First)!
         if (!source.equals("99", ignoreCase = true) && settings.saveScreenshots && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val cropRect = if (windowBounds != null && !windowBounds.isEmpty) Rect(windowBounds) else null
+            val cropSource = if (tablet) findPlatformRegion(source) else windowBounds
+            val cropRect = if (cropSource != null && !cropSource.isEmpty) Rect(cropSource) else null
             mainHandler.postDelayed({
                 captureScreenshot(source, offer, cropRect)
             }, 200L)
@@ -1056,7 +1161,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                     val softwareBitmap = bitmap.copy(Bitmap.Config.ARGB_8888, false)
                                     val image = InputImage.fromBitmap(softwareBitmap, 0)
                                     textRecognizer.process(image)
-                                        .addOnSuccessListener { visionText ->
+                                        .addOnSuccessListener(ioExecutor) { visionText ->
                                             val ocrTexts = ArrayList<String>()
                                             val bitmapHeight = softwareBitmap.height
                                             for (block in visionText.textBlocks) {
@@ -1089,6 +1194,10 @@ class OfferAccessibilityService : AccessibilityService() {
                                                 if (parsedOffer != null) {
                                                     val now = System.currentTimeMillis()
                                                     val sig = parsedOffer.signature()
+                                                    // ALIMENTAÇÃO DIRETA DO OVERLAY (antes de gravar o print em disco)
+                                                    offerHandler.post {
+                                                        handleDetectedOffer("99", parsedOffer, bounds)
+                                                    }
 
                                                     // GARANTIA DE GERAÇÃO DO PRINT:
                                                     // Todo print de corrida da 99 é gerado e salvo como fonte primária da verdade!
@@ -1111,29 +1220,14 @@ class OfferAccessibilityService : AccessibilityService() {
                                                         }
                                                     }
 
-                                                    // ALIMENTAÇÃO DIRETA DO OVERLAY A PARTIR DAS INFORMAÇÕES DO PRINT
-                                                    mainHandler.post {
-                                                        handleDetectedOffer("99", parsedOffer, bounds)
-                                                    }
                                                 } else {
                                                     // Se não é oferta, verifica se é corrida ativa (a caminho / embarque)
-                                                    if (isTripActiveScreen(ocrTexts)) {
-                                                        val lastPrice = lastPrices["99"]
-                                                        if (lastPrice != null && lastPrice > 0.0) {
-                                                            store.markLastOfferAccepted("99", lastPrice)
-                                                        }
-                                                        store.markTripStarted("99")
-                                                        if (::overlay.isInitialized && overlay.isShowing("99")) {
-                                                            overlay.hide("99")
-                                                            lastSignatures.remove("99")
-                                                        }
-                                                        notifyAcceptedRide("99", "99")
-                                                    } else if (isTripEndedScreen(ocrTexts)) {
-                                                        store.markTripEnded("99")
-                                                        if (::notificationController.isInitialized) {
-                                                            notificationController.cancel()
-                                                        }
-                                                        lastNotifiedOfferTime.remove("99")
+                                                    if (isTripEndedScreen(ocrTexts)) {
+                                                        mainHandler.post { handleTripEndedScreen("99") }
+                                                    } else if (isTripInProgressScreen(ocrTexts)) {
+                                                        mainHandler.post { handleTripInProgressScreen("99") }
+                                                    } else if (isTripActiveScreen(ocrTexts)) {
+                                                        mainHandler.post { handleTripActiveScreen("99") }
                                                     } else {
                                                         // GARANTIA DE PRINT RESIDUAL DA 99:
                                                         // Se o parser ainda não extraiu todos os campos (ex: animação parcial do card ou OCR truncado),
@@ -1176,7 +1270,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                             isScanning99Ocr = false
                                             checkPending99Scan()
                                         }
-                                        .addOnFailureListener {
+                                        .addOnFailureListener(ioExecutor) {
                                             softwareBitmap.recycle()
                                             isScanning99Ocr = false
                                             checkPending99Scan()
@@ -1210,12 +1304,91 @@ class OfferAccessibilityService : AccessibilityService() {
     private fun checkPending99Scan() {
         if (hasPending99Scan) {
             hasPending99Scan = false
-            mainHandler.postDelayed({
+            scanHandler.postDelayed({
                 if (!isScanning99Ocr) {
-                    scan99ViaOcr(findPlatformWindowBounds("99"))
+                    scan99ViaOcr(ocrBoundsFor("99"))
                 }
             }, 300L)
         }
+    }
+
+    /** Tratamento completo de clique (executa na thread de varredura: acessa nós via IPC). */
+    private fun handleClick(source: String, platformKey: String, clickTexts: List<String>, event: AccessibilityEvent) {
+        val clickNode = try { event.source } catch (_: Exception) { null }
+        val isDecline = clickTexts.any { matchesDecline(it) } || (clickNode != null && checkNodeForDecline(clickNode))
+        val isAccept = !isDecline && (clickTexts.any { matchesAccept(it) } || (clickNode != null && checkNodeForAccept(clickNode)))
+        if (isDecline || isAccept) {
+            val actionName = if (isDecline) "Recusar" else "Aceitar"
+            android.util.Log.i("CoPilot", "Toque em '$actionName' detectado em $source. Destruindo tarja imediatamente!")
+            if (isAccept) {
+                if (isReservaEventOrWindow(clickTexts, clickNode)) {
+                    android.util.Log.i("CoPilot", "Clique de aceite detectado em tela/evento com 'reserva'/'reserve'. Não registrando no histórico!")
+                } else {
+                    val acceptedAt = System.currentTimeMillis()
+                    val acceptedItem = store.markAccepted(source, lastPrices[platformKey], acceptedAt, "clique")
+                    // Aceite explícito: a corrida está em andamento (próximas ofertas serão encadeadas)
+                    lastTripScreenAt[platformKey] = acceptedAt
+                    offerDuringTrip[platformKey] = false
+                    // Notificação SOMENTE quando um aceite novo foi de fato registrado
+                    if (acceptedItem != null) notifyAcceptedRide(platformKey, source, acceptedItem)
+                }
+            }
+            if (source.equals("inDrive", ignoreCase = true)) {
+                inDrivePendingScanRunnable?.let { scanHandler.removeCallbacks(it) }
+                inDrivePendingScanRunnable = null
+                currentInDriveRideKey = null
+            }
+            val clickTime = System.currentTimeMillis()
+            val dismissDuration = if (source.equals("99", ignoreCase = true)) 2500L else 15000L
+            dismissedUntil[platformKey] = clickTime + dismissDuration
+            lastPrices[platformKey]?.let { dismissedPrices[platformKey] = it }
+            lastSignatures[platformKey]?.let { dismissedSignatures[platformKey] = it }
+            if (::overlay.isInitialized && overlay.isShowing(source)) {
+                overlay.hide(source)
+            }
+            lastSignatures.remove(platformKey)
+            nullScansCount[platformKey] = 0
+            return
+        }
+
+        // Clique em "Iniciar viagem" (passageiro embarcou): instante exato do INÍCIO da corrida
+        val nodeText = clickNode?.text?.toString()
+        val allClickTexts = if (nodeText != null) clickTexts + nodeText else clickTexts
+        if (allClickTexts.any { matchesTripStart(it) }) {
+            val startedAt = System.currentTimeMillis()
+            lastTripStartHandledAt[platformKey] = startedAt
+            store.markTripStarted(source, startedAt, "clique")
+            return
+        }
+        if (allClickTexts.any { matchesTripEnd(it) }) {
+            handleTripEndedScreen(source)
+            return
+        }
+
+        // Captura contra-oferta enviada pelo motorista no inDrive ("R$ 22", "R$ 24", etc):
+        if (source.equals("inDrive", ignoreCase = true)) {
+            val clickedTexts = clickTexts.joinToString(" ")
+            val resId = clickNode?.viewIdResourceName?.lowercase() ?: ""
+            if (resId.contains("bid_btn_price") || clickedTexts.contains("R$")) {
+                // Ignora o valor por km ("R$ 1,9/km"): não é contra-oferta
+                Regex("""R\$\s*(\d+(?:[.,]\d+)?)(?![\d.,]*\s*/\s*km)""", RegexOption.IGNORE_CASE).find(clickedTexts)?.let { m ->
+                    val bidVal = m.groupValues[1].replace(',', '.').toDoubleOrNull()
+                    if (bidVal != null && bidVal > 0.0) {
+                        lastPrices[platformKey] = bidVal
+                        android.util.Log.i("CoPilot", "Contra-oferta inDrive registrada pelo motorista: R$ $bidVal")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun checkNodeForAccept(node: AccessibilityNodeInfo): Boolean {
+        val text = node.text?.toString()
+        if (text != null && matchesAccept(text)) return true
+        val desc = node.contentDescription?.toString()
+        if (desc != null && matchesAccept(desc)) return true
+        val resId = node.viewIdResourceName?.lowercase() ?: ""
+        return resId.contains("order_button_accept") || resId.contains("btn_accept") || resId.contains("button_accept")
     }
 
     private fun isDeclineClick(event: AccessibilityEvent): Boolean {
@@ -1319,18 +1492,10 @@ class OfferAccessibilityService : AccessibilityService() {
         return OfferParser.isScheduledReservation(texts)
     }
 
-    private fun isReservaEventOrWindow(event: AccessibilityEvent): Boolean {
-        val eventTexts = ArrayList<String>()
-        for (t in event.text) {
-            eventTexts.add(t.toString())
-        }
-        event.contentDescription?.let {
-            eventTexts.add(it.toString())
-        }
+    private fun isReservaEventOrWindow(eventTexts: List<String>, node: AccessibilityNodeInfo?): Boolean {
         if (eventTexts.isNotEmpty() && isReservaScreen(eventTexts)) return true
 
         try {
-            val node = event.source
             if (node != null) {
                 var p: AccessibilityNodeInfo? = node
                 while (p?.parent != null) {
@@ -1406,9 +1571,10 @@ class OfferAccessibilityService : AccessibilityService() {
             if (s.contains("viagem concluída") ||
                 s.contains("viagem concluida") ||
                 s.contains("corrida finalizada") ||
-                s.contains("finalizar viagem") ||
-                s.contains("finalizar corrida") ||
+                s.contains("corrida concluída") ||
+                s.contains("corrida concluida") ||
                 s.contains("avaliar passageir") ||
+                s.contains("avalie o passageir") ||
                 s.contains("recibo da viagem") ||
                 s.contains("ganhos da viagem") ||
                 s.contains("receber pagamento")) {
@@ -1418,12 +1584,58 @@ class OfferAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun notifyAcceptedRide(platformKey: String, source: String) {
-        var offer = lastOffers[platformKey]
-        var eval = lastEvaluations[platformKey]
+    /** Passageiro a bordo: botões/estados que só existem DEPOIS do início da viagem. */
+    private fun isTripInProgressScreen(texts: List<String>): Boolean {
+        if (isReservaScreen(texts) || hasOfferCard(texts)) return false
+        for (t in texts) {
+            val s = t.lowercase().trim()
+            if (s.contains("finalizar viagem") ||
+                s.contains("finalizar corrida") ||
+                s.contains("encerrar viagem") ||
+                s.contains("encerrar corrida") ||
+                s.contains("concluir viagem") ||
+                s.contains("concluir corrida") ||
+                s.contains("deixar passageir") ||
+                s.contains("a caminho do destino") ||
+                s.contains("levando passageir") ||
+                s == "em viagem" ||
+                s.startsWith("em viagem")) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun matchesTripStart(raw: String): Boolean {
+        val s = raw.lowercase().trim()
+        return s.startsWith("iniciar viagem") || s.startsWith("iniciar corrida") ||
+            s.startsWith("começar viagem") || s.startsWith("comecar viagem") ||
+            s.contains("passageiro embarcou") || s.startsWith("embarcar passageiro")
+    }
+
+    private fun matchesTripEnd(raw: String): Boolean {
+        val s = raw.lowercase().trim()
+        return s.startsWith("finalizar viagem") || s.startsWith("finalizar corrida") ||
+            s.startsWith("encerrar viagem") || s.startsWith("encerrar corrida") ||
+            s.startsWith("concluir viagem") || s.startsWith("concluir corrida")
+    }
+
+    /**
+     * Notificação de corrida ACEITA. Chamada apenas quando o histórico registrou um aceite novo
+     * ([acceptedItemTime] = "time" da oferta aceita): os dados exibidos são os DESSA oferta.
+     */
+    private fun notifyAcceptedRide(platformKey: String, source: String, acceptedItemTime: Long) {
+        if (!notifiedAcceptedItems.add(acceptedItemTime)) return
+        var offer: Offer? = null
+        var eval: Evaluation? = null
+        val memOffer = lastOffers[platformKey]
+        val item = store.history().firstOrNull { (it["time"] as? Long) == acceptedItemTime }
+        if (memOffer != null && item != null && kotlin.math.abs(((item["price"] as? Double) ?: -1.0) - memOffer.price) < 0.15) {
+            offer = memOffer
+            eval = lastEvaluations[platformKey]
+        }
         if (offer == null || eval == null) {
-            val recents = store.history().filter { (it["source"] as? String)?.equals(source, ignoreCase = true) == true }
-            val lastItem = recents.firstOrNull()
+            val lastItem = item
             if (lastItem != null) {
                 val price = (lastItem["price"] as? Double) ?: 0.0
                 val pKm = (lastItem["pickupKm"] as? Double) ?: 0.0
@@ -1450,14 +1662,12 @@ class OfferAccessibilityService : AccessibilityService() {
         }
 
         if (offer != null && eval != null && ::notificationController.isInitialized) {
-            val lastNotified = lastNotifiedOfferTime[platformKey] ?: 0L
-            val offerTime = lastOfferTimes[platformKey] ?: 0L
-            if (offerTime != lastNotified || System.currentTimeMillis() - lastNotified > 60_000L) {
-                lastNotifiedOfferTime[platformKey] = if (offerTime > 0L) offerTime else System.currentTimeMillis()
-                mainHandler.post {
-                    notificationController.show(offer, eval)
-                    android.util.Log.i("Amigão", "🔔 Notificação de corrida aceita exibida: $source R$ ${offer.price}")
-                }
+            val o = offer
+            val e = eval
+            lastNotifiedOfferTime[platformKey] = acceptedItemTime
+            mainHandler.post {
+                notificationController.show(o, e)
+                android.util.Log.i("Amigão", "🔔 Notificação de corrida ACEITA exibida: $source R$ ${o.price}")
             }
         }
     }
@@ -1494,6 +1704,153 @@ class OfferAccessibilityService : AccessibilityService() {
                 android.util.Log.i("Amigão", "🔔 Notificação exibida para corrida aceita manualmente: $source R$ $price")
             }
         }
+    }
+
+    /**
+     * Tela de corrida ativa (a caminho / embarque / navegação).
+     * Só infere aceite na TRANSIÇÃO para a corrida, e nunca para uma oferta que chegou com a corrida
+     * já em andamento (oferta encadeada) — essa tarja permanece até o toque, o timer ou o clique em Aceitar/Recusar.
+     * Operações de histórico (parse/gravação de JSON) rodam fora da main thread.
+     */
+    private fun handleTripActiveScreen(source: String) {
+        val platformKey = source.lowercase().trim()
+        val now = System.currentTimeMillis()
+        val prevTripSeen = lastTripScreenAt[platformKey] ?: 0L
+        lastTripScreenAt[platformKey] = now
+
+        val offerTime = lastOfferTimes[platformKey] ?: 0L
+        val chainedOfferActive = offerDuringTrip[platformKey] == true && now - offerTime < CHAINED_OFFER_WINDOW_MS
+        if (chainedOfferActive) return
+
+        if (::overlay.isInitialized && overlay.isShowing(source)) {
+            overlay.hide(source)
+            lastSignatures.remove(platformKey)
+        }
+
+        val isTransition = now - prevTripSeen > TRIP_SCREEN_GRACE_MS
+        if (!isTransition) return
+
+        // Transição para a tela "a caminho do embarque" logo após uma oferta = ACEITE (clique não capturado)
+        val lastPrice = lastPrices[platformKey]
+        val offerIsRecent = offerTime > 0L && now - offerTime < 75_000L
+        if (!offerIsRecent || lastPrice == null || lastPrice <= 0.0) return
+        ioExecutor.execute {
+            try {
+                val acceptedItem = store.markAccepted(source, lastPrice, now, "tela")
+                // Notificação SOMENTE quando um aceite novo foi de fato registrado
+                if (acceptedItem != null) notifyAcceptedRide(platformKey, source, acceptedItem)
+            } catch (e: Exception) {
+                android.util.Log.w("CoPilot", "Erro ao registrar aceite de corrida $source: ${e.message}")
+            }
+        }
+    }
+
+    /**
+     * Tela de corrida EM VIAGEM (passageiro a bordo: "Finalizar viagem", "Encerrar viagem"...).
+     * Registra o INÍCIO caso o clique em "Iniciar viagem" não tenha sido capturado (ex: botão de deslizar).
+     */
+    private fun handleTripInProgressScreen(source: String) {
+        val platformKey = source.lowercase().trim()
+        val now = System.currentTimeMillis()
+        lastTripScreenAt[platformKey] = now
+        val offerTime = lastOfferTimes[platformKey] ?: 0L
+        val chainedOfferActive = offerDuringTrip[platformKey] == true && now - offerTime < CHAINED_OFFER_WINDOW_MS
+        if (!chainedOfferActive && ::overlay.isInitialized && overlay.isShowing(source)) {
+            overlay.hide(source)
+            lastSignatures.remove(platformKey)
+        }
+        if (now - (lastTripStartHandledAt[platformKey] ?: 0L) < 10_000L) return
+        lastTripStartHandledAt[platformKey] = now
+        ioExecutor.execute {
+            try {
+                store.markTripStarted(source, now, "tela")
+            } catch (e: Exception) {
+                android.util.Log.w("CoPilot", "Erro ao registrar início de corrida $source: ${e.message}")
+            }
+        }
+    }
+
+    private fun handleTripEndedScreen(source: String) {
+        val platformKey = source.lowercase().trim()
+        val now = System.currentTimeMillis()
+        lastTripScreenAt.remove(platformKey)
+        offerDuringTrip.remove(platformKey)
+        if (now - (lastTripEndedHandledAt[platformKey] ?: 0L) < 10_000L) return
+        lastTripEndedHandledAt[platformKey] = now
+        ioExecutor.execute {
+            try {
+                store.markTripEnded(source, now)
+            } catch (e: Exception) {
+                android.util.Log.w("CoPilot", "Erro ao registrar fim de corrida $source: ${e.message}")
+            }
+        }
+        if (::notificationController.isInitialized) {
+            notificationController.cancel()
+        }
+        lastNotifiedOfferTime.remove(platformKey)
+    }
+
+    /**
+     * Diagnóstico (somente builds debuggable): registra a pilha da main thread quando ela fica
+     * bloqueada por mais de 700ms — causa de tarja "congelada" (toque e timer não processados).
+     */
+    private fun startMainThreadWatchdog() {
+        val debuggable = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!debuggable || watchdogRunning) return
+        watchdogRunning = true
+        Thread({
+            val mainThread = Looper.getMainLooper().thread
+            while (watchdogRunning) {
+                val answered = java.util.concurrent.atomic.AtomicBoolean(false)
+                val pingAt = android.os.SystemClock.uptimeMillis()
+                mainHandler.post { answered.set(true) }
+                var reported = false
+                while (!answered.get() && watchdogRunning) {
+                    try { Thread.sleep(100) } catch (_: InterruptedException) { return@Thread }
+                    val blockedMs = android.os.SystemClock.uptimeMillis() - pingAt
+                    if (!reported && blockedMs > 700) {
+                        reported = true
+                        val stack = mainThread.stackTrace.take(25).joinToString("\n    at ")
+                        android.util.Log.w("CoPilot", "🐢 MAIN THREAD BLOQUEADA >700ms. Pilha:\n    at $stack")
+                    }
+                }
+                if (reported) {
+                    android.util.Log.w("CoPilot", "🐢 Main thread liberada após ${android.os.SystemClock.uptimeMillis() - pingAt}ms")
+                }
+                try { Thread.sleep(250) } catch (_: InterruptedException) { return@Thread }
+            }
+        }, "CoPilot-Watchdog").apply { isDaemon = true }.start()
+    }
+
+    private fun coreSignature(offer: Offer): String =
+        "${offer.source}|${offer.price}|${offer.pickupKm}|${offer.pickupMin}|${offer.tripKm}|${offer.tripMin}"
+
+    private fun minWindowSizePx(): Int = if (tabletModeActive) dp(64) else dp(180)
+
+    /** Limites usados pelo OCR: no modo Tablet, toda a região do app (painel + cards flutuantes que ultrapassam). */
+    private fun ocrBoundsFor(source: String): Rect =
+        if (tabletModeActive) findPlatformRegion(source) else findPlatformWindowBounds(source)
+
+    /**
+     * União de todas as janelas da plataforma (painel da tela dividida + janelas flutuantes do card de oferta).
+     * Cobre o card que ultrapassa o espaço delimitado do app na tela dividida.
+     */
+    private fun findPlatformRegion(source: String): Rect {
+        val region = Rect()
+        try {
+            for (w in windows) {
+                val r = Rect()
+                w.getBoundsInScreen(r)
+                if (r.width() < dp(64) || r.height() < dp(48)) continue
+                val root = w.root ?: continue
+                val rootPkg = root.packageName?.toString() ?: ""
+                if (isOurApp(rootPkg) || !isSameApp(rootPkg, source)) continue
+                region.union(r)
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("CoPilot", "Erro ao obter região de $source: ${e.message}")
+        }
+        return if (region.isEmpty) findPlatformWindowBounds(source) else region
     }
 
     private fun findPlatformWindowBounds(source: String): Rect {
@@ -1676,7 +2033,9 @@ class OfferAccessibilityService : AccessibilityService() {
         // O card de corrida NUNCA fica no topo da tela (y < 100dp); apenas o saldo diário do motorista fica lá.
         val r = Rect()
         node.getBoundsInScreen(r)
-        val isTopBar = r.top < dp(100) && r.bottom < dp(160)
+        // No modo Tablet, nós recortados/fora da área visível (card que ultrapassa a janela) não são a pílula de saldo
+        val isClipped = tabletModeActive && (r.isEmpty || !node.isVisibleToUser)
+        val isTopBar = !isClipped && r.top < dp(100) && r.bottom < dp(160)
         val isPriceOnly = (txt != null && isStandalonePrice(txt)) || (desc != null && isStandalonePrice(desc))
         if (isTopBar && isPriceOnly) {
             // Ignora o saldo acumulado no topo da tela para não contaminar o valor da corrida
@@ -1730,11 +2089,16 @@ class OfferAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        watchdogRunning = false
         try {
             unregisterReceiver(testReceiver)
         } catch (_: Exception) {}
-        uberPendingScanRunnable?.let { mainHandler.removeCallbacks(it) }
         uberPendingScanRunnable = null
+        pendingTrailingScans.clear()
+        scanHandler.removeCallbacksAndMessages(null)
+        scanThread.quitSafely()
+        offerHandler.removeCallbacksAndMessages(null)
+        offerThread.quitSafely()
         if (::overlay.isInitialized) overlay.hideAll()
         if (::notificationController.isInitialized) notificationController.cancel()
         if (instance === this) instance = null
@@ -1748,6 +2112,19 @@ class OfferAccessibilityService : AccessibilityService() {
         var instance: OfferAccessibilityService? = null
 
         private const val SCAN_INTERVAL_MS = 250L
+        private const val MIN_SCAN_GAP_MS = 120L
+        private const val INDRIVE_OCR_RETRY_MS = 1_200L
+        private const val INDRIVE_OCR_MAX_RETRIES = 6
+        private const val SUBSCRIBED_EVENT_TYPES =
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+                AccessibilityEvent.TYPE_WINDOWS_CHANGED or
+                AccessibilityEvent.TYPE_VIEW_CLICKED or
+                AccessibilityEvent.TYPE_VIEW_SCROLLED or
+                AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
+        private const val OFFER_GONE_RELEASE_MS = 3_000L
+        private const val TRIP_SCREEN_GRACE_MS = 30_000L
+        private const val CHAINED_OFFER_WINDOW_MS = 60_000L
         private const val MAX_DEPTH = 35
         private const val MAX_TEXTS = 400
     }

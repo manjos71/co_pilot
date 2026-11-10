@@ -31,6 +31,8 @@ class OverlayController(private val context: Context) {
     private val hideRunnables = ConcurrentHashMap<String, Runnable>()
     private val dismissCallbacks = ConcurrentHashMap<String, () -> Unit>()
     private val bannerExpireAt = ConcurrentHashMap<String, Long>()
+    // Todas as views já adicionadas ao WindowManager (inclusive substituídas), para nunca deixar tarja órfã na tela
+    private val attachedViews = java.util.Collections.newSetFromMap(ConcurrentHashMap<View, Boolean>())
 
     fun isShowing(source: String? = null): Boolean {
         return if (source != null) {
@@ -46,6 +48,7 @@ class OverlayController(private val context: Context) {
         e: Evaluation,
         windowBounds: Rect? = null,
         durationSeconds: Int = 5,
+        preferAccessibilityOverlay: Boolean = false,
         onDismiss: (() -> Unit)? = null,
     ) {
         val platformKey = source.lowercase().trim()
@@ -73,8 +76,8 @@ class OverlayController(private val context: Context) {
 
             val isCompact = isSplitScreen && windowBounds!!.width() < dp(360)
 
-            val bannerWidth: Int
-            val posX: Int
+            var bannerWidth: Int
+            var posX: Int
             val posY: Int
 
             if (isSplitScreen && windowBounds != null) {
@@ -89,6 +92,10 @@ class OverlayController(private val context: Context) {
                 posX = (screenWidth - bannerWidth) / 2
                 posY = dp(56)
             }
+
+            // Garante que a tarja nunca ultrapasse a tela (bounds de janelas flutuantes podem sair dos limites)
+            bannerWidth = bannerWidth.coerceAtMost(screenWidth - dp(8))
+            posX = posX.coerceIn(0, (screenWidth - bannerWidth).coerceAtLeast(0))
 
             // Cor de fundo dinâmica do Filtro (Roxo / Marrom / Vermelho / Amarelo / Verde)
             val isPurpleBg = e.hasUnwantedLocation && e.unwantedLocationEffect.equals("purple_bg", ignoreCase = true)
@@ -121,34 +128,21 @@ class OverlayController(private val context: Context) {
             }
 
             val card = object : LinearLayout(context) {
+                private var dismissed = false
+
+                // Intercepta QUALQUER toque na tarja (inclusive nos filhos) e destrói imediatamente.
                 override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
-                    if (ev?.action == MotionEvent.ACTION_DOWN) {
-                        android.util.Log.i("CoPilot", "Tarja tocada (dispatchTouchEvent). Destruindo imediatamente!")
-                        dismissCallbacks[platformKey]?.invoke()
-                        hideNow(platformKey)
+                    val action = ev?.actionMasked
+                    if (action == MotionEvent.ACTION_DOWN) {
+                        if (!dismissed) {
+                            dismissed = true
+                            android.util.Log.i("CoPilot", "Tarja de $platformKey tocada. Destruindo imediatamente!")
+                            dismissByTouch(platformKey, this)
+                        }
                         return true
                     }
-                    return super.dispatchTouchEvent(ev)
-                }
-
-                override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean {
-                    if (ev?.action == MotionEvent.ACTION_DOWN) {
-                        android.util.Log.i("CoPilot", "Tarja tocada (onInterceptTouchEvent). Destruindo imediatamente!")
-                        dismissCallbacks[platformKey]?.invoke()
-                        hideNow(platformKey)
-                        return true
-                    }
-                    return super.onInterceptTouchEvent(ev)
-                }
-
-                override fun onTouchEvent(ev: MotionEvent?): Boolean {
-                    if (ev?.action == MotionEvent.ACTION_DOWN) {
-                        android.util.Log.i("CoPilot", "Tarja tocada (onTouchEvent). Destruindo imediatamente!")
-                        dismissCallbacks[platformKey]?.invoke()
-                        hideNow(platformKey)
-                        return true
-                    }
-                    return super.onTouchEvent(ev)
+                    // Consome o restante do gesto (MOVE/UP) para não vazar para a view já removida
+                    return true
                 }
             }.apply {
                 orientation = LinearLayout.VERTICAL
@@ -164,22 +158,6 @@ class OverlayController(private val context: Context) {
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                 isClickable = true
                 isFocusable = false
-
-                // Ao tocar em qualquer lugar da tarja, destrói imediatamente (0ms)
-                setOnTouchListener { _, motionEvent ->
-                    if (motionEvent.action == MotionEvent.ACTION_DOWN) {
-                        android.util.Log.i("CoPilot", "Tarja tocada (setOnTouchListener). Destruindo imediatamente!")
-                        dismissCallbacks[platformKey]?.invoke()
-                        hideNow(platformKey)
-                        true
-                    } else {
-                        false
-                    }
-                }
-                setOnClickListener {
-                    dismissCallbacks[platformKey]?.invoke()
-                    hideNow(platformKey)
-                }
             }
 
             // --- 1. Linha Superior (Header): [Logo] [Distância - Tempo] [Nota ★] ---
@@ -319,12 +297,6 @@ class OverlayController(private val context: Context) {
                     cornerRadius = dp(12).toFloat()
                     setStroke(dp(1), if (isYellow) Color.parseColor("#44000000") else Color.parseColor("#55FFFFFF"))
                 }
-                isClickable = true
-                setOnClickListener {
-                    android.util.Log.i("CoPilot", "Botão [✕] da tarja clicado. Destruindo imediatamente!")
-                    dismissCallbacks[platformKey]?.invoke()
-                    hideNow(platformKey)
-                }
             }
             headerRow.addView(closeBtn)
 
@@ -438,11 +410,14 @@ class OverlayController(private val context: Context) {
 
             card.addView(metricsRow)
 
-            // Prefere TYPE_APPLICATION_OVERLAY para suporte completo e irrestrito a toques no Android/Samsung
-            val preferredType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && android.provider.Settings.canDrawOverlays(context)) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
+            // TYPE_ACCESSIBILITY_OVERLAY fica ACIMA das janelas flutuantes das plataformas (ex: card de oferta
+            // da Uber/99 desenhado por cima da tela dividida) e não é ocultado por HIDE_OVERLAY_WINDOWS.
+            // Sem isso, o toque pode cair no card da plataforma e a tarja parece "travada".
+            val canDrawOverlays = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && android.provider.Settings.canDrawOverlays(context)
+            val preferredType = if (preferAccessibilityOverlay || !canDrawOverlays) {
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+            } else {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             }
 
             // Layout Params para posicionar a janela no WindowManager com aceleração de hardware e 0ms de animação
@@ -471,35 +446,20 @@ class OverlayController(private val context: Context) {
                 fullDuration
             }
 
-            try {
-                wm.addView(card, params)
+            val added = tryAddView(card, params, preferredType)
+            if (added) {
                 activeViews[platformKey] = card
+                // Timer ligado a ESTA view: mesmo que a chave tenha sido substituída, a view é removida.
                 val hideTask = Runnable {
-                    android.util.Log.i("CoPilot", "Duração da tarja de $source expirou (${durationSeconds}s). Fechando automaticamente.")
-                    hide(platformKey)
+                    android.util.Log.i("CoPilot", "Duração da tarja de $source expirou (${displayMs}ms). Fechando automaticamente.")
+                    if (activeViews[platformKey] === card) hideNow(platformKey) else removeViewSafely(card)
                 }
                 hideRunnables[platformKey] = hideTask
-                card.post {
-                    handler.postDelayed(hideTask, displayMs)
-                }
-                android.util.Log.i("CoPilot", "Tarja de $source exibida ($preferredType): bounds=$windowBounds, pos=($posX,$posY), w=$bannerWidth, tempo=${durationSeconds}s")
-            } catch (e1: Exception) {
-                val fallbackType = if (preferredType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY) {
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-                } else {
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                }
-                android.util.Log.w("CoPilot", "Falha com $preferredType: ${e1.message}, tentando fallback $fallbackType...")
-                try {
-                    params.type = fallbackType
-                    wm.addView(card, params)
-                    activeViews[platformKey] = card
-                    val hideTask = Runnable { hide(platformKey) }
-                    hideRunnables[platformKey] = hideTask
-                    handler.postDelayed(hideTask, displayMs)
-                } catch (e2: Exception) {
-                    android.util.Log.e("CoPilot", "Falha fatal ao exibir tarja: ${e2.message}", e2)
-                }
+                handler.postDelayed(hideTask, displayMs)
+                android.util.Log.i("CoPilot", "Tarja de $source exibida (type=${params.type}): bounds=$windowBounds, pos=($posX,$posY), w=$bannerWidth, tempo=${displayMs}ms")
+            } else {
+                dismissCallbacks.remove(platformKey)
+                bannerExpireAt.remove(platformKey)
             }
         }
 
@@ -507,6 +467,57 @@ class OverlayController(private val context: Context) {
             task.run()
         } else {
             handler.post(task)
+        }
+    }
+
+    /**
+     * Aquece o pipeline de renderização (contexto GL, shaders de cantos arredondados/borda/texto)
+     * desenhando uma vez uma janela invisível. Sem isso, a 1ª tarja após o serviço iniciar
+     * bloqueava a main thread por ~1s no primeiro desenho.
+     */
+    fun warmUp() {
+        handler.post {
+            try {
+                val probe = LinearLayout(context).apply {
+                    alpha = 0.01f
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#15803D"))
+                        cornerRadius = dp(14).toFloat()
+                        setStroke(dp(1), Color.WHITE)
+                    }
+                    addView(TextView(context).apply {
+                        text = "R$ 0.00 ★"
+                        textSize = 15f
+                        typeface = Typeface.DEFAULT_BOLD
+                        setTextColor(Color.WHITE)
+                    })
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                }
+                val params = WindowManager.LayoutParams(
+                    dp(40),
+                    dp(20),
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                    PixelFormat.TRANSLUCENT,
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                    x = 0
+                    y = 0
+                    windowAnimations = 0
+                }
+                wm.addView(probe, params)
+                val started = android.os.SystemClock.uptimeMillis()
+                handler.postDelayed({
+                    try {
+                        wm.removeViewImmediate(probe)
+                    } catch (_: Exception) {}
+                    android.util.Log.i("CoPilot", "Renderização da tarja aquecida (${android.os.SystemClock.uptimeMillis() - started}ms)")
+                }, 1500L)
+            } catch (e: Exception) {
+                android.util.Log.w("CoPilot", "Falha ao aquecer renderização da tarja: ${e.message}")
+            }
         }
     }
 
@@ -536,21 +547,75 @@ class OverlayController(private val context: Context) {
         hideRunnables.remove(platformKey)?.let { handler.removeCallbacks(it) }
         dismissCallbacks.remove(platformKey)
         bannerExpireAt.remove(platformKey)
-        activeViews.remove(platformKey)?.let { v ->
+        activeViews.remove(platformKey)?.let { removeViewSafely(it) }
+    }
+
+    /**
+     * Toque na tarja: some visualmente no mesmo frame e a janela é removida fora do
+     * dispatch do próprio evento de toque (remover a janela dentro do dispatch pode travar o input).
+     */
+    private fun dismissByTouch(platformKey: String, view: View) {
+        try {
+            view.visibility = View.INVISIBLE
+        } catch (_: Exception) {}
+        val callback = dismissCallbacks[platformKey]
+        handler.post {
             try {
-                v.visibility = View.GONE
-                if (v.isAttachedToWindow) {
-                    wm.removeView(v)
-                } else {
-                    wm.removeViewImmediate(v)
-                }
-            } catch (_: Exception) {}
+                callback?.invoke()
+            } catch (e: Exception) {
+                android.util.Log.w("CoPilot", "Erro no callback de dismiss da tarja: ${e.message}")
+            }
+            if (activeViews[platformKey] === view) hideNow(platformKey) else removeViewSafely(view)
+        }
+    }
+
+    private fun tryAddView(view: View, params: WindowManager.LayoutParams, preferredType: Int): Boolean {
+        val types = if (preferredType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY) {
+            listOf(preferredType, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        } else {
+            listOf(preferredType, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        }
+        for (type in types) {
+            try {
+                params.type = type
+                wm.addView(view, params)
+                attachedViews.add(view)
+                return true
+            } catch (e: Exception) {
+                android.util.Log.w("CoPilot", "Falha ao exibir tarja com type=$type: ${e.message}")
+            }
+        }
+        android.util.Log.e("CoPilot", "Falha fatal ao exibir tarja: nenhum tipo de janela aceito")
+        return false
+    }
+
+    private fun removeViewSafely(v: View) {
+        if (!attachedViews.remove(v)) return
+        try {
+            v.visibility = View.GONE
+        } catch (_: Exception) {}
+        try {
+            wm.removeViewImmediate(v)
+        } catch (e: Exception) {
+            try {
+                wm.removeView(v)
+            } catch (e2: Exception) {
+                android.util.Log.w("CoPilot", "Falha ao remover tarja: ${e.message} / ${e2.message}")
+            }
         }
     }
 
     fun hideAll() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post { hideAll() }
+            return
+        }
         for (key in activeViews.keys.toList()) {
             hideNow(key)
+        }
+        // Remove qualquer tarja órfã (substituída sem remoção) que tenha ficado presa na tela
+        for (v in attachedViews.toList()) {
+            removeViewSafely(v)
         }
     }
 

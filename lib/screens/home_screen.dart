@@ -1288,6 +1288,48 @@ class OfferTile extends StatelessWidget {
     }
   }
 
+  /// Data e hora completas: dd/MM/yy HH:mm:ss (ex: 10/11/26 14:03:21)
+  static String _formatDateTime(int epochMs) {
+    if (epochMs <= 0) return '';
+    final dt = DateTime.fromMillisecondsSinceEpoch(epochMs);
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(dt.day)}/${two(dt.month)}/${two(dt.year % 100)} '
+        '${two(dt.hour)}:${two(dt.minute)}:${two(dt.second)}';
+  }
+
+  static String _viaLabel(String? via) {
+    switch (via) {
+      case 'clique':
+        return ' (toque)';
+      case 'tela':
+        return ' (tela)';
+      case 'manual':
+        return ' (manual)';
+      default:
+        return '';
+    }
+  }
+
+  /// Linha do ciclo de vida da corrida: Aceite → Início → Fim, com data e hora.
+  Widget _lifecycleRow(IconData icon, String label, int epochMs, String? via, Color color) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 3),
+      child: Row(
+        children: [
+          Icon(icon, size: 13, color: color),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              '$label: ${_formatDateTime(epochMs)}${_viaLabel(via)}',
+              style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w700),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final statusColor = Neon.forSemaforo(offer.overallStatus);
@@ -1433,6 +1475,15 @@ class OfferTile extends StatelessWidget {
             '${offer.pickupKm > 0 ? ' (Busca: ${offer.pickupKm.toStringAsFixed(1)}km, Viagem: ${offer.tripKm.toStringAsFixed(1)}km)' : ''}',
             style: const TextStyle(color: Neon.textDim, fontSize: 12),
           ),
+          if (offer.acceptedAt != null || offer.tripStartedAt != null || offer.tripEndedAt != null) ...[
+            const SizedBox(height: 4),
+            if (offer.acceptedAt != null)
+              _lifecycleRow(Icons.check_circle_rounded, 'Aceita', offer.acceptedAt!, offer.acceptedVia, const Color(0xFF4ADE80)),
+            if (offer.tripStartedAt != null)
+              _lifecycleRow(Icons.play_circle_fill_rounded, 'Início', offer.tripStartedAt!, offer.tripStartedVia, Neon.cyan),
+            if (offer.tripEndedAt != null)
+              _lifecycleRow(Icons.flag_rounded, 'Fim', offer.tripEndedAt!, null, Colors.white70),
+          ],
           if (offer.actualDurationMin != null) ...[
             const SizedBox(height: 6),
             Container(
@@ -1494,7 +1545,7 @@ class OfferTile extends StatelessWidget {
                   const Icon(Icons.navigation_rounded, size: 14, color: Neon.cyan),
                   const SizedBox(width: 5),
                   Text(
-                    'Corrida em andamento (iniciada às ${_formatTime(offer.tripStartedAt!)})',
+                    'Corrida em andamento (iniciada em ${_formatDateTime(offer.tripStartedAt!)})',
                     style: const TextStyle(color: Neon.cyan, fontSize: 11, fontWeight: FontWeight.bold),
                   ),
                 ],

@@ -45,17 +45,15 @@ object DecisionEngine {
         return diacriticsRegex.replace(nfd, "").lowercase().trim()
     }
 
-    fun evaluate(offer: Offer, settings: Settings): Evaluation {
-        val cfg = settings.getThresholdsFor(offer.source)
+    @Volatile private var cachedZoneMapsJson: String? = null
+    @Volatile private var cachedBlacklist: List<String>? = null
+    @Volatile private var cachedRules: List<AddressRule> = emptyList()
 
-        val totalKm = (offer.pickupKm + offer.tripKm).coerceAtLeast(0.1)
-        val totalMin = (offer.pickupMin + offer.tripMin).coerceAtLeast(1)
-
-        val perKm = offer.price / totalKm
-        val perHour = offer.price / (totalMin / 60.0)
-
-        // 1. Verificação do Banco de Dados de Endereços Indesejados e Mapas Delimitados
-        var matchedBlacklist: String? = null
+    /** Regras de endereço só são reconstruídas quando as configurações mudam (antes: a cada oferta). */
+    private fun rulesFor(settings: Settings): List<AddressRule> {
+        if (settings.zoneMapsJson === cachedZoneMapsJson && settings.blacklistedAddresses === cachedBlacklist) {
+            return cachedRules
+        }
         val activeRules = mutableListOf<AddressRule>()
         if (!settings.zoneMapsJson.isNullOrBlank()) {
             try {
@@ -85,10 +83,30 @@ object DecisionEngine {
         } else if (settings.blacklistedAddresses.isNotEmpty()) {
             activeRules.addAll(settings.blacklistedAddresses.map { AddressRule.parse(it) })
         }
+        cachedRules = activeRules
+        cachedZoneMapsJson = settings.zoneMapsJson
+        cachedBlacklist = settings.blacklistedAddresses
+        return activeRules
+    }
+
+    fun evaluate(offer: Offer, settings: Settings): Evaluation {
+        val cfg = settings.getThresholdsFor(offer.source)
+
+        val totalKm = (offer.pickupKm + offer.tripKm).coerceAtLeast(0.1)
+        val totalMin = (offer.pickupMin + offer.tripMin).coerceAtLeast(1)
+
+        val perKm = offer.price / totalKm
+        val perHour = offer.price / (totalMin / 60.0)
+
+        // 1. Verificação do Banco de Dados de Endereços Indesejados e Mapas Delimitados
+        var matchedBlacklist: String? = null
+        val activeRules = rulesFor(settings)
 
         if (activeRules.isNotEmpty() && offer.rawTexts.isNotEmpty()) {
+            // Normaliza os textos UMA vez (antes era refeito para cada regra x texto)
+            val normTexts = offer.rawTexts.map { normalizeForSearch(it) }
             for (rule in activeRules) {
-                if (offer.rawTexts.any { rule.matches(it) }) {
+                if (normTexts.any { rule.matchesNormalized(it) }) {
                     matchedBlacklist = rule.displayDescription()
                     break
                 }
@@ -241,31 +259,40 @@ data class AddressRule(
         return sb.toString()
     }
 
-    fun matches(rawText: String): Boolean {
-        val normRaw = DecisionEngine.normalizeForSearch(rawText)
-        val normStreet = DecisionEngine.normalizeForSearch(street)
+    // Normalização e regex compiladas uma única vez por regra (antes: a cada texto avaliado)
+    private val normStreet: String by lazy { DecisionEngine.normalizeForSearch(street) }
+    private val normCity: String? by lazy { city?.let { DecisionEngine.normalizeForSearch(it) } }
+    private val isExact: Boolean by lazy { matchType.equals("exact", ignoreCase = true) }
+    private val streetPattern: Regex by lazy {
+        if (isExact) {
+            // Exige que o logradouro termine com delimitador comum de endereço (vírgula, número, nº, hífen, parêntese, ou fim de linha)
+            Regex("""(?:\b|^)${Regex.escape(normStreet)}(?:\s*,|\s+\d+|\s+n[ºo°]?\s*|\s*-|\s*\(|\s*$)""", RegexOption.IGNORE_CASE)
+        } else {
+            // Padrão "contém" com limite estrito de palavra (\b) para não confundir "Rua A" com "Rua Anhumas" ou "Rua Arara"
+            wordPattern
+        }
+    }
+    private val wordPattern: Regex by lazy {
+        Regex("""(?:\b|^)${Regex.escape(normStreet)}(?:\b|$)""", RegexOption.IGNORE_CASE)
+    }
+
+    fun matches(rawText: String): Boolean = matchesNormalized(DecisionEngine.normalizeForSearch(rawText))
+
+    fun matchesNormalized(normRaw: String): Boolean {
         if (normStreet.length < 2) {
             return false
         }
-
-        val isExact = matchType.equals("exact", ignoreCase = true)
-        if (isExact) {
-            // Exige que o logradouro termine com delimitador comum de endereço (vírgula, número, nº, hífen, parêntese, ou fim de linha)
-            val exactPattern = Regex("""(?:\b|^)${Regex.escape(normStreet)}(?:\s*,|\s+\d+|\s+n[ºo°]?\s*|\s*-|\s*\(|\s*$)""", RegexOption.IGNORE_CASE)
-            if (!exactPattern.containsMatchIn(normRaw)) {
-                return false
-            }
-        } else {
-            // Padrão "contém" com limite estrito de palavra (\b) para não confundir "Rua A" com "Rua Anhumas" ou "Rua Arara"
-            val wordPattern = Regex("""(?:\b|^)${Regex.escape(normStreet)}(?:\b|$)""", RegexOption.IGNORE_CASE)
-            if (!wordPattern.containsMatchIn(normRaw)) {
-                return false
-            }
+        // Pré-filtro barato antes da regex
+        if (!normRaw.contains(normStreet, ignoreCase = true)) {
+            return false
+        }
+        if (!streetPattern.containsMatchIn(normRaw)) {
+            return false
         }
 
         // Se tiver município definido (&), a oferta bruta deve conter também o município
         if (!city.isNullOrBlank()) {
-            val normCity = DecisionEngine.normalizeForSearch(city)
+            val normCity = this.normCity ?: ""
             if (normCity.length >= 3 && !normRaw.contains(normCity)) {
                 return false
             }
@@ -287,16 +314,16 @@ data class AddressRule(
         }
     }
 
-    private fun extractStreetNumber(rawText: String, streetNorm: String): Int? {
-        val pattern = Regex("""(?:\b|^)${Regex.escape(streetNorm)}(?:\b|$)""", RegexOption.IGNORE_CASE)
-        val match = pattern.find(rawText) ?: return null
+    private fun extractStreetNumber(rawText: String, @Suppress("UNUSED_PARAMETER") streetNorm: String): Int? {
+        val match = wordPattern.find(rawText) ?: return null
         val afterStreet = rawText.substring(match.range.last + 1)
         // Busca padrão de número logo após a rua (ex: ", 2392" ou " 113" ou " nº 450")
-        val numMatch = Regex("""(?:,\s*|\s+n[ºo°]?\s*|\s+)(\d{1,5})""").find(afterStreet)
+        val numMatch = numberAfterStreetRegex.find(afterStreet)
         return numMatch?.groupValues?.get(1)?.toIntOrNull()
     }
 
     companion object {
+        private val numberAfterStreetRegex = Regex("""(?:,\s*|\s+n[ºo°]?\s*|\s+)(\d{1,5})""")
         private val exactTagRegex = Regex("""\[\s*(=|exact|igual)\s*\]""", RegexOption.IGNORE_CASE)
         private val ruleRegex = Regex("""^(.*?)(?:\s*&\s*([^\[]+?))?(?:\s*\[\s*([<>]|<=|>=)\s*(\d+)\s*\])?(?:\s*\[.*\])*$""", RegexOption.IGNORE_CASE)
 

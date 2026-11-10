@@ -77,6 +77,9 @@ data class Settings(
     val inDrivePickupExcessEffect: String = "brown_bg",
     val syncMethod: String = "bluetooth",
     val peerSyncIp: String? = null,
+    // Modo Tablet / Tela Dividida: lê cards que ultrapassam a janela da plataforma
+    // (ex: oferta encadeada durante corrida em andamento) varrendo todas as janelas do app.
+    val tabletSplitMode: Boolean = false,
 ) {
     fun getThresholdsFor(source: String): SemaforoThresholds {
         val base = when (source.lowercase().trim()) {
@@ -119,6 +122,7 @@ data class Settings(
         "inDrivePickupExcessEffect" to inDrivePickupExcessEffect,
         "syncMethod" to syncMethod,
         "peerSyncIp" to peerSyncIp,
+        "tabletSplitMode" to tabletSplitMode,
         // Retrocompatibilidade
         "minPerKm" to global.kmBom,
         "minPerHour" to global.horaBom,
@@ -165,6 +169,7 @@ data class Settings(
             .put("inDrivePickupExcessEffect", inDrivePickupExcessEffect)
             .put("syncMethod", syncMethod)
             .put("peerSyncIp", peerSyncIp)
+            .put("tabletSplitMode", tabletSplitMode)
         return o.toString()
     }
 
@@ -211,6 +216,7 @@ data class Settings(
                 inDrivePickupExcessEffect = (m["inDrivePickupExcessEffect"] as? String) ?: "brown_bg",
                 syncMethod = (m["syncMethod"] as? String) ?: "bluetooth",
                 peerSyncIp = (m["peerSyncIp"] as? String)?.takeIf { it.isNotBlank() },
+                tabletSplitMode = (m["tabletSplitMode"] as? Boolean) ?: false,
             )
         }
 
@@ -276,6 +282,7 @@ data class Settings(
                     inDrivePickupExcessEffect = o.optString("inDrivePickupExcessEffect", "brown_bg"),
                     syncMethod = o.optString("syncMethod", "bluetooth"),
                     peerSyncIp = if (o.isNull("peerSyncIp")) null else o.optString("peerSyncIp").takeIf { it.isNotBlank() },
+                    tabletSplitMode = o.optBoolean("tabletSplitMode", false),
                 )
             } catch (_: Exception) {
                 Settings()
@@ -289,6 +296,12 @@ class Store(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("copilot", Context.MODE_PRIVATE)
 
     companion object {
+        private val dateTimeFormat = java.lang.ThreadLocal.withInitial {
+            java.text.SimpleDateFormat("dd/MM/yy HH:mm:ss", java.util.Locale("pt", "BR"))
+        }
+        /** Data e hora no formato dd/MM/yy HH:mm:ss (ex: 10/11/26 14:03:21). */
+        fun formatDateTime(ms: Long): String = dateTimeFormat.get()!!.format(java.util.Date(ms))
+
         @Volatile
         var sharedCachedSettings: Settings? = null
         private const val MAX_HISTORY = 200
@@ -410,8 +423,14 @@ class Store(context: Context) {
             .put("badReason", e.badReason ?: JSONObject.NULL)
             .put("matchedBlacklist", e.matchedBlacklist ?: JSONObject.NULL)
             .put("accepted", accepted)
+            .put("acceptedAt", JSONObject.NULL)
+            .put("acceptedAtText", JSONObject.NULL)
+            .put("acceptedVia", JSONObject.NULL)
             .put("tripStartedAt", JSONObject.NULL)
+            .put("tripStartedAtText", JSONObject.NULL)
+            .put("tripStartedVia", JSONObject.NULL)
             .put("tripEndedAt", JSONObject.NULL)
+            .put("tripEndedAtText", JSONObject.NULL)
             .put("actualDurationMin", JSONObject.NULL)
             .put("durationDiffMin", JSONObject.NULL)
             .put("durationArrow", JSONObject.NULL)
@@ -437,25 +456,28 @@ class Store(context: Context) {
         return removed
     }
 
+    /**
+     * INÍCIO da corrida (passageiro embarcou / "Iniciar viagem"). Só se aplica à corrida ACEITA mais recente
+     * da plataforma que ainda não iniciou — nunca marca uma oferta recusada como aceita.
+     */
     @Synchronized
-    fun markTripStarted(source: String): Boolean {
+    fun markTripStarted(source: String, atMs: Long = System.currentTimeMillis(), via: String = "tela"): Boolean {
         val arr = JSONArray(prefs.getString("history", "[]"))
-        val now = System.currentTimeMillis()
         var changed = false
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
-            val oTime = o.optLong("time", 0L)
-            val oSource = o.optString("source", "")
-            // Procura corrida recente (últimas 3h) da mesma plataforma que ainda não iniciou ou que foi aceita
-            if (now - oTime < 3 * 3600_000L && oSource.equals(source, ignoreCase = true)) {
-                if (o.isNull("tripStartedAt") || o.optLong("tripStartedAt", 0L) == 0L) {
-                    o.put("tripStartedAt", now)
-                    o.put("accepted", true)
-                    changed = true
-                    android.util.Log.i("CoPilot", "Início de corrida registrado no histórico: $source às $now")
-                    break
-                }
-            }
+            if (!o.optString("source", "").equals(source, ignoreCase = true)) continue
+            if (atMs - o.optLong("time", 0L) > 3 * 3600_000L) break
+            if (!o.optBoolean("accepted", false)) continue
+            // A corrida aceita mais recente decide: se ela já iniciou ou terminou, não há o que marcar
+            if (!o.isNull("tripStartedAt") && o.optLong("tripStartedAt", 0L) > 0L) break
+            if (!o.isNull("tripEndedAt") && o.optLong("tripEndedAt", 0L) > 0L) break
+            o.put("tripStartedAt", atMs)
+            o.put("tripStartedAtText", formatDateTime(atMs))
+            o.put("tripStartedVia", via)
+            changed = true
+            android.util.Log.i("CoPilot", "🚗 INÍCIO da corrida registrado: $source R$ ${o.optDouble("price", 0.0)} em ${formatDateTime(atMs)} (via $via)")
+            break
         }
         if (changed) {
             prefs.edit().putString("history", arr.toString()).apply()
@@ -463,37 +485,42 @@ class Store(context: Context) {
         return changed
     }
 
+    /** FIM da corrida. Só se aplica à corrida ACEITA mais recente ainda não finalizada. */
     @Synchronized
-    fun markTripEnded(source: String): Boolean {
+    fun markTripEnded(source: String, atMs: Long = System.currentTimeMillis()): Boolean {
         val arr = JSONArray(prefs.getString("history", "[]"))
-        val now = System.currentTimeMillis()
         var changed = false
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
+            if (!o.optString("source", "").equals(source, ignoreCase = true)) continue
             val oTime = o.optLong("time", 0L)
-            val oSource = o.optString("source", "")
-            if (now - oTime < 3 * 3600_000L && oSource.equals(source, ignoreCase = true)) {
-                // Corrida que ainda não foi marcada como finalizada
-                if (o.isNull("tripEndedAt") || o.optLong("tripEndedAt", 0L) == 0L) {
-                    val start = if (!o.isNull("tripStartedAt")) o.optLong("tripStartedAt", oTime) else oTime
-                    val elapsedMin = ((now - start) / 60000L).toInt().coerceAtLeast(1)
-                    val totalMin = o.optInt("totalMin", 0)
-                    val diff = elapsedMin - totalMin
-                    val arrow = when {
-                        elapsedMin < totalMin -> "UP"
-                        elapsedMin > totalMin -> "DOWN"
-                        else -> "EQUAL"
-                    }
-                    o.put("tripEndedAt", now)
-                    o.put("actualDurationMin", elapsedMin)
-                    o.put("durationDiffMin", diff)
-                    o.put("durationArrow", arrow)
-                    o.put("accepted", true)
-                    changed = true
-                    android.util.Log.i("CoPilot", "Fim de corrida registrado no histórico: $source duração real=${elapsedMin}min (previsto=${totalMin}min, diff=${diff}min, seta=$arrow)")
-                    break
-                }
+            if (atMs - oTime > 3 * 3600_000L) break
+            if (!o.optBoolean("accepted", false)) continue
+            if (!o.isNull("tripEndedAt") && o.optLong("tripEndedAt", 0L) > 0L) break
+            // Duração real desde o ACEITE (o previsto = busca + viagem também começa no aceite)
+            val acceptedAt = if (!o.isNull("acceptedAt")) o.optLong("acceptedAt", 0L) else 0L
+            val startedAt = if (!o.isNull("tripStartedAt")) o.optLong("tripStartedAt", 0L) else 0L
+            val from = when {
+                acceptedAt > 0L -> acceptedAt
+                startedAt > 0L -> startedAt
+                else -> oTime
             }
+            val elapsedMin = ((atMs - from) / 60000L).toInt().coerceAtLeast(1)
+            val totalMin = o.optInt("totalMin", 0)
+            val diff = elapsedMin - totalMin
+            val arrow = when {
+                elapsedMin < totalMin -> "UP"
+                elapsedMin > totalMin -> "DOWN"
+                else -> "EQUAL"
+            }
+            o.put("tripEndedAt", atMs)
+            o.put("tripEndedAtText", formatDateTime(atMs))
+            o.put("actualDurationMin", elapsedMin)
+            o.put("durationDiffMin", diff)
+            o.put("durationArrow", arrow)
+            changed = true
+            android.util.Log.i("CoPilot", "🏁 FIM da corrida registrado: $source em ${formatDateTime(atMs)} duração real=${elapsedMin}min (previsto=${totalMin}min, diff=${diff}min, seta=$arrow)")
+            break
         }
         if (changed) {
             prefs.edit().putString("history", arr.toString()).apply()
@@ -511,6 +538,18 @@ class Store(context: Context) {
             if (o.optLong("time", 0L) == time) {
                 newStatus = !o.optBoolean("accepted", false)
                 o.put("accepted", newStatus)
+                if (newStatus) {
+                    if (o.isNull("acceptedAt") || o.optLong("acceptedAt", 0L) == 0L) {
+                        val now = System.currentTimeMillis()
+                        o.put("acceptedAt", now)
+                        o.put("acceptedAtText", formatDateTime(now))
+                        o.put("acceptedVia", "manual")
+                    }
+                } else {
+                    o.put("acceptedAt", JSONObject.NULL)
+                    o.put("acceptedAtText", JSONObject.NULL)
+                    o.put("acceptedVia", JSONObject.NULL)
+                }
                 changed = true
                 android.util.Log.i("CoPilot", "Toggle corrida aceita: time=$time, novoStatus=$newStatus")
                 break
@@ -522,34 +561,42 @@ class Store(context: Context) {
         return newStatus
     }
 
+    /**
+     * ACEITE da corrida. Marca a oferta mais recente da plataforma (últimos 75s, mesmo preço) com o instante
+     * exato do aceite (timestamp + "dd/MM/yy HH:mm:ss") e a origem (clique / tela / manual).
+     * Retorna o "time" da oferta aceita AGORA, ou null se nada novo foi aceito (já aceita, recusada, antiga).
+     * É o único gatilho válido para a notificação de corrida aceita.
+     */
     @Synchronized
-    fun markLastOfferAccepted(source: String, price: Double? = null): Boolean {
+    fun markAccepted(source: String, price: Double? = null, atMs: Long = System.currentTimeMillis(), via: String = "clique"): Long? {
         val arr = JSONArray(prefs.getString("history", "[]"))
-        val now = System.currentTimeMillis()
-        var changed = false
+        var acceptedTime: Long? = null
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
             val oTime = o.optLong("time", 0L)
-            val oSource = o.optString("source", "")
+            if (atMs - oTime >= 75_000L) break
+            if (!o.optString("source", "").equals(source, ignoreCase = true)) continue
             val oPrice = o.optDouble("price", 0.0)
-
-            // Procura a oferta mais recente daquela plataforma nos últimos 75 segundos
-            if (now - oTime < 75_000L && oSource.equals(source, ignoreCase = true)) {
-                if (price == null || price <= 0.0 || kotlin.math.abs(oPrice - price) < 0.15) {
-                    if (!o.optBoolean("accepted", false)) {
-                        o.put("accepted", true)
-                        changed = true
-                        android.util.Log.i("CoPilot", "Corrida aceita automaticamente no histórico: $source R$ $oPrice")
-                    }
-                    break
-                }
+            if (price != null && price > 0.0 && kotlin.math.abs(oPrice - price) >= 0.15) continue
+            if (!o.optBoolean("accepted", false)) {
+                o.put("accepted", true)
+                o.put("acceptedAt", atMs)
+                o.put("acceptedAtText", formatDateTime(atMs))
+                o.put("acceptedVia", via)
+                acceptedTime = oTime
+                android.util.Log.i("CoPilot", "✅ ACEITE da corrida registrado: $source R$ $oPrice em ${formatDateTime(atMs)} (via $via)")
             }
+            break
         }
-        if (changed) {
+        if (acceptedTime != null) {
             prefs.edit().putString("history", arr.toString()).apply()
         }
-        return changed
+        return acceptedTime
     }
+
+    /** Compatibilidade: aceite sem retorno do item. */
+    fun markLastOfferAccepted(source: String, price: Double? = null): Boolean =
+        markAccepted(source, price) != null
 
     @Synchronized
     fun history(): List<Map<String, Any?>> {
@@ -580,8 +627,14 @@ class Store(context: Context) {
                 "pickupAddress" to if (o.isNull("pickupAddress")) null else o.optString("pickupAddress"),
                 "dropoffAddress" to if (o.isNull("dropoffAddress")) null else o.optString("dropoffAddress"),
                 "accepted" to o.optBoolean("accepted", false),
+                "acceptedAt" to if (o.isNull("acceptedAt")) null else o.optLong("acceptedAt"),
+                "acceptedAtText" to if (o.isNull("acceptedAtText")) null else o.optString("acceptedAtText"),
+                "acceptedVia" to if (o.isNull("acceptedVia")) null else o.optString("acceptedVia"),
                 "tripStartedAt" to if (o.isNull("tripStartedAt")) null else o.optLong("tripStartedAt"),
+                "tripStartedAtText" to if (o.isNull("tripStartedAtText")) null else o.optString("tripStartedAtText"),
+                "tripStartedVia" to if (o.isNull("tripStartedVia")) null else o.optString("tripStartedVia"),
                 "tripEndedAt" to if (o.isNull("tripEndedAt")) null else o.optLong("tripEndedAt"),
+                "tripEndedAtText" to if (o.isNull("tripEndedAtText")) null else o.optString("tripEndedAtText"),
                 "actualDurationMin" to if (o.isNull("actualDurationMin")) null else o.optInt("actualDurationMin"),
                 "durationDiffMin" to if (o.isNull("durationDiffMin")) null else o.optInt("durationDiffMin"),
                 "durationArrow" to if (o.isNull("durationArrow")) null else o.optString("durationArrow"),

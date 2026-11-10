@@ -431,6 +431,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const SizedBox(height: 14),
 
+                // Modo Tablet / Tela Dividida (leitura de cards que ultrapassam a janela da plataforma)
+                _buildTabletSplitModeCard(),
+                const SizedBox(height: 14),
+
                 // Configurações de Cores da Tarja (Overlay Preferences)
                 _buildOverlayColorPreferences(),
                 const SizedBox(height: 14),
@@ -1549,6 +1553,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTabletSplitModeCard() {
+    final on = _s.tabletSplitMode;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: on ? Neon.cyan.withValues(alpha: 0.6) : Colors.white12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.tablet_android, color: Neon.cyan, size: 20),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Tablet em Tela Dividida',
+                  style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w800),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              Switch(
+                value: on,
+                activeTrackColor: Neon.cyan,
+                onChanged: (v) {
+                  final updated = _s.copyWith(tabletSplitMode: v);
+                  setState(() => _s = updated);
+                  Native.saveSettings(updated);
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Ative se você usa o app da plataforma em tela dividida (ex: tablet com navegação ao lado). '
+            'Permite ler cards de oferta que ultrapassam o espaço da janela da plataforma, '
+            'como ofertas que chegam durante uma corrida em andamento.',
+            style: TextStyle(color: Neon.textDim, fontSize: 12),
           ),
         ],
       ),

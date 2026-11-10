@@ -90,6 +90,7 @@ class AppSettings {
     this.inDrivePickupExcessEffect = 'brown_bg',
     this.syncMethod = 'bluetooth',
     this.peerSyncIp,
+    this.tabletSplitMode = false,
   });
 
   final bool overlayEnabled;
@@ -118,6 +119,7 @@ class AppSettings {
   final String inDrivePickupExcessEffect; // 'brown_bg' ou 'brown_border'
   final String syncMethod; // 'bluetooth' ou 'wifi'
   final String? peerSyncIp; // IP opcional do outro aparelho no Wi-Fi Local (ex: 192.168.15.103)
+  final bool tabletSplitMode; // Tablet em tela dividida: lê cards que ultrapassam a janela da plataforma
 
   // Compatibilidade com código legado
   double get minPerKm => global.kmBom;
@@ -171,6 +173,7 @@ class AppSettings {
     String? inDrivePickupExcessEffect,
     String? syncMethod,
     String? peerSyncIp,
+    bool? tabletSplitMode,
   }) {
     return AppSettings(
       overlayEnabled: overlayEnabled ?? this.overlayEnabled,
@@ -199,6 +202,7 @@ class AppSettings {
       inDrivePickupExcessEffect: inDrivePickupExcessEffect ?? this.inDrivePickupExcessEffect,
       syncMethod: syncMethod ?? this.syncMethod,
       peerSyncIp: peerSyncIp ?? this.peerSyncIp,
+      tabletSplitMode: tabletSplitMode ?? this.tabletSplitMode,
     );
   }
 
@@ -229,6 +233,7 @@ class AppSettings {
         'inDrivePickupExcessEffect': inDrivePickupExcessEffect,
         'syncMethod': syncMethod,
         'peerSyncIp': peerSyncIp,
+        'tabletSplitMode': tabletSplitMode,
       };
 
   factory AppSettings.fromMap(Map<dynamic, dynamic> m) {
@@ -262,6 +267,7 @@ class AppSettings {
       inDrivePickupExcessEffect: (m['inDrivePickupExcessEffect'] as String?) ?? 'brown_bg',
       syncMethod: (m['syncMethod'] as String?) ?? 'bluetooth',
       peerSyncIp: m['peerSyncIp'] as String?,
+      tabletSplitMode: (m['tabletSplitMode'] as bool?) ?? false,
     );
   }
 }
@@ -289,7 +295,10 @@ class OfferRecord {
     this.badReason,
     this.matchedBlacklist,
     this.accepted = false,
+    this.acceptedAt,
+    this.acceptedVia,
     this.tripStartedAt,
+    this.tripStartedVia,
     this.tripEndedAt,
     this.actualDurationMin,
     this.durationDiffMin,
@@ -317,7 +326,10 @@ class OfferRecord {
   final String? badReason;
   final String? matchedBlacklist;
   final bool accepted;
-  final int? tripStartedAt;
+  final int? acceptedAt; // instante exato do aceite (clique em Aceitar / tela "a caminho")
+  final String? acceptedVia; // 'clique' | 'tela' | 'manual'
+  final int? tripStartedAt; // instante do início da viagem (passageiro a bordo)
+  final String? tripStartedVia; // 'clique' | 'tela'
   final int? tripEndedAt;
   final int? actualDurationMin;
   final int? durationDiffMin;
@@ -345,7 +357,10 @@ class OfferRecord {
     String? badReason,
     String? matchedBlacklist,
     bool? accepted,
+    int? acceptedAt,
+    String? acceptedVia,
     int? tripStartedAt,
+    String? tripStartedVia,
     int? tripEndedAt,
     int? actualDurationMin,
     int? durationDiffMin,
@@ -373,7 +388,10 @@ class OfferRecord {
       badReason: badReason ?? this.badReason,
       matchedBlacklist: matchedBlacklist ?? this.matchedBlacklist,
       accepted: accepted ?? this.accepted,
+      acceptedAt: acceptedAt ?? this.acceptedAt,
+      acceptedVia: acceptedVia ?? this.acceptedVia,
       tripStartedAt: tripStartedAt ?? this.tripStartedAt,
+      tripStartedVia: tripStartedVia ?? this.tripStartedVia,
       tripEndedAt: tripEndedAt ?? this.tripEndedAt,
       actualDurationMin: actualDurationMin ?? this.actualDurationMin,
       durationDiffMin: durationDiffMin ?? this.durationDiffMin,
@@ -405,7 +423,10 @@ class OfferRecord {
         badReason: m['badReason'] as String?,
         matchedBlacklist: m['matchedBlacklist'] as String?,
         accepted: (m['accepted'] as bool?) ?? false,
+        acceptedAt: (m['acceptedAt'] as num?)?.toInt(),
+        acceptedVia: m['acceptedVia'] as String?,
         tripStartedAt: (m['tripStartedAt'] as num?)?.toInt(),
+        tripStartedVia: m['tripStartedVia'] as String?,
         tripEndedAt: (m['tripEndedAt'] as num?)?.toInt(),
         actualDurationMin: (m['actualDurationMin'] as num?)?.toInt(),
         durationDiffMin: (m['durationDiffMin'] as num?)?.toInt(),
