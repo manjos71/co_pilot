@@ -30,6 +30,11 @@ android {
         versionName = flutter.versionName
     }
 
+    testOptions {
+        // android.util.Log etc. retornam valores padrão nos testes de JVM
+        unitTests.isReturnDefaultValues = true
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
@@ -46,4 +51,5 @@ flutter {
 dependencies {
     implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
     implementation("androidx.documentfile:documentfile:1.0.1")
+    testImplementation("junit:junit:4.13.2")
 }

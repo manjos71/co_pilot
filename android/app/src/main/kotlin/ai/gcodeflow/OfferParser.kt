@@ -51,8 +51,9 @@ object OfferParser {
         """aceitar\s+por\s*[-–•·|/\\,\s]*(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*|\d+)(?:[.,](\d{1,2}))?""",
         RegexOption.IGNORE_CASE,
     )
+    // O ícone de seleção (rádio) entre o valor e "Preço justo" costuma ser lido pelo OCR como "o", "O", "0" ou "○"
     private val inDrivePrecoJustoRe = Regex(
-        """R\$\s*(\d{1,3}(?:\.\d{3})*|\d+)(?:[.,](\d{1,2}))?\s*[-–•·|/\\,\s]*\s*preço\s+justo""",
+        """R\$\s*(\d{1,3}(?:\.\d{3})*|\d+)(?:[.,](\d{1,2}))?(?:\s*[-–•·|/\\,]?\s*[oO0○●◦◉]?\s*)preço\s+justo""",
         RegexOption.IGNORE_CASE,
     )
     private val inDrivePrecoJustoInvertidoRe = Regex(
@@ -107,6 +108,23 @@ object OfferParser {
         """(?:R\$\s*[\d.,]+(?:\s*/\s*km)?\s*)~?\s*(\d+(?:[.,]\d+)?)\s*km|\b~?\s*(\d+(?:[.,]\d+)?)\s*km\b[^\n\r]*\b(?:aceitar|pix|dinheiro)""",
         RegexOption.IGNORE_CASE
     )
+
+    // Formato explícito do card selecionado: "R$ 1,8/km ~3,5 km" (o "~X km" é a distância até o embarque)
+    private val inDriveCardPerKmTildeRe = Regex(
+        """R\$\s*[\d.,]+\s*/\s*km\s*~\s*(\d+(?:[.,]\d+)?)\s*km""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Distância até o embarque informada no card do inDrive. Prioriza o formato explícito "R$ x/km ~y km";
+     * a regex genérica casava antes com o km de um pino do mapa ("2,0 km | 7 min | ... | PIX") e invertia
+     * embarque e viagem.
+     */
+    private fun inDriveCardPickupKm(text: String): Double? {
+        inDriveCardPerKmTildeRe.find(text)?.let { m -> toDouble(m.groupValues[1])?.let { return it } }
+        val m = inDriveCardPickupKmRe.find(text) ?: return null
+        return toDouble(m.groupValues[1].ifEmpty { m.groupValues[2] })
+    }
 
     // Formatos de avaliação do passageiro: "4.76 (42)", "★ 4.95", "4.95 ★", "4,94 395 corridas", "4,90 +999 corridas"
     private val ratingWithCountRe = Regex("""\b([345][.,]\d{1,2})\s*(?:\(\d+\)|\+?\d+\s*corridas)""")
@@ -163,6 +181,9 @@ object OfferParser {
         explicitPickupMin: Int? = null,
         explicitTripKm: Double? = null,
         explicitTripMin: Int? = null,
+        // A seleção da corrida no inDrive já foi confirmada pela árvore de acessibilidade ("Aceitar por",
+        // PointA/PointB). O OCR pode não enxergar o botão (cortado na tela dividida / lido como "Preço justo").
+        inDriveSelectionConfirmed: Boolean = false,
     ): Offer? {
         if (texts.isEmpty()) return null
         val joined = texts.joinToString(" | ")
@@ -180,7 +201,7 @@ object OfferParser {
         // Só devemos analisar e exibir a tarja quando o motorista TOCAR / SELECIONAR uma corrida
         // (a tela de detalhes da corrida selecionada SEMPRE tem o botão "Aceitar por R$ XX").
         if (source.equals("inDrive", ignoreCase = true)) {
-            val isSelectedRide = joined.contains("Aceitar por", ignoreCase = true)
+            val isSelectedRide = inDriveSelectionConfirmed || joined.contains("Aceitar por", ignoreCase = true)
             if (!isSelectedRide) {
                 // Está na lista geral de ofertas: não exibe a tarja
                 return null
@@ -735,11 +756,7 @@ object OfferParser {
                     val pIdx = if (tIdx == 0) 1 else 0
                     return DistanceTimeResult(legs[pIdx].first, legs[pIdx].second, legs[tIdx].first, legs[tIdx].second)
                 }
-                val cardMatch = inDriveCardPickupKmRe.find(sanitizedText)
-                val cardKm: Double? = cardMatch?.let { m ->
-                    val g = m.groupValues[1].ifEmpty { m.groupValues[2] }
-                    toDouble(g)
-                }
+                val cardKm: Double? = inDriveCardPickupKm(sanitizedText)
                 if (cardKm != null) {
                     val targetKm: Double = cardKm
                     val pIdx = legs.indices.minByOrNull { i: Int -> abs(legs[i].first - targetKm) } ?: 0
@@ -802,11 +819,7 @@ object OfferParser {
         // Quando há pelo menos 2 distâncias e 2 minutagens na tela:
         if (distinctKms.size >= 2 && distinctMins.size >= 2) {
             if (source.equals("inDrive", ignoreCase = true)) {
-                val cardMatch = inDriveCardPickupKmRe.find(sanitizedText)
-                val cardKm: Double? = cardMatch?.let { m ->
-                    val g = m.groupValues[1].ifEmpty { m.groupValues[2] }
-                    toDouble(g)
-                }
+                val cardKm: Double? = inDriveCardPickupKm(sanitizedText)
                 if (cardKm != null) {
                     val targetKm: Double = cardKm
                     val pKmIdx = distinctKms.indices.minByOrNull { i: Int -> abs(distinctKms[i] - targetKm) } ?: 0

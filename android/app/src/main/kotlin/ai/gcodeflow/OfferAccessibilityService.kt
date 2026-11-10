@@ -917,6 +917,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     explicitPickupMin = blueLeg?.second,
                                                     explicitTripKm = limeLeg?.first,
                                                     explicitTripMin = limeLeg?.second,
+                                                    inDriveSelectionConfirmed = currentInDriveRideKey != null,
                                                 )
                                                 if (parsedOffer != null) {
                                                     android.util.Log.i("CoPilot", "✅ Oferta inDrive lida via OCR com sucesso: R$ ${parsedOffer.price}, ${(parsedOffer.pickupKm + parsedOffer.tripKm)}km, ${(parsedOffer.pickupMin + parsedOffer.tripMin)}min")
