@@ -1475,6 +1475,32 @@ class OfferTile extends StatelessWidget {
             '${offer.pickupKm > 0 ? ' (Busca: ${offer.pickupKm.toStringAsFixed(1)}km, Viagem: ${offer.tripKm.toStringAsFixed(1)}km)' : ''}',
             style: const TextStyle(color: Neon.textDim, fontSize: 12),
           ),
+          if (offer.manual) ...[
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                const Icon(Icons.edit_note_rounded, size: 14, color: Neon.magenta),
+                const SizedBox(width: 4),
+                const Text('Manual', style: TextStyle(color: Neon.magenta, fontSize: 10.5, fontWeight: FontWeight.w800)),
+                if (offer.note != null && offer.note!.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text('· ${offer.note!}',
+                        style: const TextStyle(color: Neon.textDim, fontSize: 11), overflow: TextOverflow.ellipsis),
+                  ),
+                ],
+              ],
+            ),
+          ],
+          if ((offer.pickupAddress ?? '').isNotEmpty || (offer.dropoffAddress ?? '').isNotEmpty) ...[
+            const SizedBox(height: 4),
+            if ((offer.pickupAddress ?? '').isNotEmpty)
+              Text('○ ${offer.pickupAddress}',
+                  style: const TextStyle(color: Neon.textDim, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
+            if ((offer.dropoffAddress ?? '').isNotEmpty)
+              Text('● ${offer.dropoffAddress}',
+                  style: const TextStyle(color: Neon.textDim, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
+          ],
           if (offer.reservation) ...[
             const SizedBox(height: 4),
             Container(

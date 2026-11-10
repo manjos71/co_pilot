@@ -227,6 +227,15 @@ class MainActivity : FlutterActivity() {
 
                 "getHistory" -> result.success(store.history())
 
+                "addManualHistoryEntry" -> {
+                    val data = call.arguments as? Map<*, *>
+                    if (data == null) {
+                        result.error("ARG", "Dados do card ausentes", null)
+                    } else {
+                        result.success(store.addManualEntry(data))
+                    }
+                }
+
                 "getLocalIp" -> {
                     result.success(DeviceSyncManager.getLocalIpAddress())
                 }

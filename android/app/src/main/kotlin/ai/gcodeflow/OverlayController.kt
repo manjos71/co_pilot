@@ -93,6 +93,11 @@ class OverlayController(private val context: Context) {
                 posY = dp(56)
             }
 
+            // Tarja 30% menor, centralizada no espaço que ocuparia
+            val reducedWidth = (bannerWidth * SIZE_SCALE).toInt().coerceAtLeast(dp(170))
+            posX += (bannerWidth - reducedWidth) / 2
+            bannerWidth = reducedWidth
+
             // Garante que a tarja nunca ultrapasse a tela (bounds de janelas flutuantes podem sair dos limites)
             bannerWidth = bannerWidth.coerceAtMost(screenWidth - dp(8))
             posX = posX.coerceIn(0, (screenWidth - bannerWidth).coerceAtLeast(0))
@@ -146,269 +151,136 @@ class OverlayController(private val context: Context) {
                 }
             }.apply {
                 orientation = LinearLayout.VERTICAL
-                val padH = if (isCompact) dp(10) else dp(14)
-                val padV = if (isCompact) dp(8) else dp(10)
+                val padH = sdp(if (isCompact) 10f else 14f)
+                val padV = sdp(if (isCompact) 8f else 10f)
                 setPadding(padH, padV, padH, padV)
                 background = GradientDrawable().apply {
                     setColor(bgColor)
-                    cornerRadius = dp(14).toFloat()
+                    cornerRadius = sdp(16f).toFloat()
                     setStroke(cardStrokeWidth, cardStroke)
                 }
-                elevation = dp(10).toFloat()
+                elevation = sdp(10f).toFloat()
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                 isClickable = true
                 isFocusable = false
             }
 
-            // --- 1. Linha Superior (Header): [Logo] [Distância - Tempo] [Nota ★] ---
+            // ===== Layout estilo inDrive (fonte Inter): R$/HORA em destaque, R$/km ao lado =====
+            val isInDrive = source.equals("inDrive", ignoreCase = true)
+            val subColor = if (isYellow) Color.parseColor("#B3111827") else Color.parseColor("#D9FFFFFF")
+
+            // --- 1. Cabeçalho: [App] [★ nota] [alertas] ............ [✕]
             val headerRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply {
-                    bottomMargin = dp(if (isCompact) 6 else 8)
-                }
+                ).apply { bottomMargin = sdp(4f) }
             }
+            headerRow.addView(createAppBadge(offer.source))
 
-            // Badge do Aplicativo (inDrive, 99, Uber)
-            val appBadge = createAppBadge(offer.source)
-            headerRow.addView(appBadge)
-
-            // Badge da Nota do Passageiro (se detectada) - posicionado logo ao lado do logo do app
             if (offer.rating != null) {
-                val ratingBadge = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(6), dp(2), dp(6), dp(2))
-                    background = GradientDrawable().apply {
-                        val ratingColor = if (isYellow) {
-                            Color.parseColor("#111827")
-                        } else {
-                            when (e.ratingStatus) {
-                                SemaforoStatus.BAD -> Color.parseColor("#7F1D1D")
-                                SemaforoStatus.REGULAR -> Color.parseColor("#78350F")
-                                SemaforoStatus.GOOD -> Color.parseColor("#14532D")
-                                SemaforoStatus.PURPLE -> Color.parseColor("#581C87")
-                                SemaforoStatus.BROWN -> Color.parseColor("#78350F")
-                            }
-                        }
-                        val stroke = if (isYellow) Color.parseColor("#FFCC00") else Color.parseColor("#55FFFFFF")
-                        setColor(ratingColor)
-                        cornerRadius = dp(8).toFloat()
-                        setStroke(dp(1), stroke)
-                    }
+                val ratingFormatted = if (offer.rating % 1.0 == 0.0) "%.1f".format(offer.rating) else "%.2f".format(offer.rating)
+                val ratingColor = if (isYellow) Color.parseColor("#111827") else when (e.ratingStatus) {
+                    SemaforoStatus.BAD -> Color.parseColor("#FCA5A5")
+                    SemaforoStatus.GOOD -> Color.parseColor("#BBF7D0")
+                    else -> Color.WHITE
+                }
+                headerRow.addView(TextView(context).apply {
+                    text = "★ ${ratingFormatted.replace('.', ',')}"
+                    setTextColor(ratingColor)
+                    textSize = ssp(14f)
+                    typeface = interBold
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT,
-                    ).apply {
-                        marginStart = dp(if (isCompact) 4 else 6)
-                    }
-                }
-                val ratingFormatted = if (offer.rating % 1.0 == 0.0) {
-                    "%.1f".format(offer.rating)
-                } else {
-                    "%.2f".format(offer.rating)
-                }
-                val ratingText = TextView(context).apply {
-                    text = "★ $ratingFormatted"
-                    setTextColor(if (isYellow) Color.parseColor("#FFCC00") else Color.WHITE)
-                    textSize = if (isCompact) 11.5f else 13f
-                    typeface = Typeface.DEFAULT_BOLD
-                }
-                ratingBadge.addView(ratingText)
-                headerRow.addView(ratingBadge)
+                    ).apply { marginStart = sdp(7f) }
+                })
             }
-
-            // Badge de Local Indesejado (se aplicável)
             if (e.hasUnwantedLocation) {
-                val warnBadge = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(6), dp(2), dp(6), dp(2))
-                    background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#4C1D95")) // Roxo escuro
-                        cornerRadius = dp(8).toFloat()
-                        setStroke(dp(1), Color.parseColor("#C084FC"))
-                    }
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                    ).apply {
-                        marginStart = dp(if (isCompact) 4 else 6)
-                    }
-                }
-                val warnLabel = e.matchedBlacklist?.let { "🚫 ${it.uppercase()}" } ?: "🚫 LOCAL INDESEJADO"
-                val warnTv = TextView(context).apply {
-                    text = warnLabel
-                    setTextColor(Color.WHITE)
-                    textSize = if (isCompact) 11f else 12f
-                    typeface = Typeface.DEFAULT_BOLD
-                }
-                warnBadge.addView(warnTv)
-                headerRow.addView(warnBadge)
+                headerRow.addView(createPill(e.matchedBlacklist?.let { "🚫 ${it.uppercase()}" } ?: "🚫 INDESEJADO",
+                    Color.parseColor("#4C1D95"), Color.parseColor("#C084FC"), Color.WHITE))
             }
-
-            // Badge de Embarque Longo (se aplicável para inDrive)
             if (e.isPickupExcessive) {
-                val pickupBadge = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(6), dp(2), dp(6), dp(2))
-                    background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#451A03")) // Marrom bem escuro
-                        cornerRadius = dp(8).toFloat()
-                        setStroke(dp(1), Color.parseColor("#F59E0B"))
-                    }
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                    ).apply {
-                        marginStart = dp(if (isCompact) 4 else 6)
-                    }
-                }
-                val pickupTv = TextView(context).apply {
-                    text = "⏳ EMBARQUE ${e.inDrivePickupMin} MIN"
-                    setTextColor(Color.parseColor("#FDE68A"))
-                    textSize = if (isCompact) 11f else 12f
-                    typeface = Typeface.DEFAULT_BOLD
-                }
-                pickupBadge.addView(pickupTv)
-                headerRow.addView(pickupBadge)
+                headerRow.addView(createPill("⏳ ${e.inDrivePickupMin} MIN",
+                    Color.parseColor("#451A03"), Color.parseColor("#F59E0B"), Color.parseColor("#FDE68A")))
             }
-
-            // Espaçador flexível único para empurrar o botão de fechar para o canto direito
-            val headerSpacer = View(context).apply {
-                layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
-            }
-            headerRow.addView(headerSpacer)
-
-            // Botão [✕] explícito para fechar a tarja imediatamente ao toque
-            val closeBtn = TextView(context).apply {
+            headerRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+            headerRow.addView(TextView(context).apply {
                 text = "✕"
-                setTextColor(if (isYellow) Color.parseColor("#111827") else Color.WHITE)
-                textSize = if (isCompact) 13f else 15f
-                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(fgColor)
+                textSize = ssp(15f)
+                typeface = interBold
                 gravity = Gravity.CENTER
-                setPadding(dp(8), dp(2), dp(8), dp(2))
+                setPadding(sdp(8f), sdp(1f), sdp(8f), sdp(1f))
                 background = GradientDrawable().apply {
                     setColor(if (isYellow) Color.parseColor("#25000000") else Color.parseColor("#33FFFFFF"))
-                    cornerRadius = dp(12).toFloat()
-                    setStroke(dp(1), if (isYellow) Color.parseColor("#44000000") else Color.parseColor("#55FFFFFF"))
+                    cornerRadius = sdp(12f).toFloat()
                 }
-            }
-            headerRow.addView(closeBtn)
-
+            })
             card.addView(headerRow)
 
-            // --- 2. Linha Intermediária: Informações da Corrida (Largura Total sem quebra vertical) ---
-            val timeDisplay = if (e.totalMin >= 60) {
-                "${e.totalMin / 60}h${(e.totalMin % 60).toString().padStart(2, '0')}m"
-            } else {
-                "${e.totalMin}min"
+            // --- 2. Destaque: "R$48/h" grande + "R$ 1,70/km" ao lado (como "R$34  R$ 1,7/km" do inDrive)
+            val heroRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.BOTTOM
+                isBaselineAligned = true
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                )
             }
-            val isInDrive = source.equals("inDrive", ignoreCase = true)
-            val infoText = TextView(context).apply {
-                val routeStr = "${"%.1f".format(e.totalKm).replace(',', '.')} km • $timeDisplay"
-                text = if (isInDrive) {
-                    val pOffer = if (offer.price % 1.0 == 0.0) offer.price.toInt().toString() else "%.1f".format(offer.price).replace(',', '.')
-                    "$routeStr  (Oferta R$ $pOffer • ${"%.2f".format(e.perKm).replace(',', '.')}/km)"
-                } else {
-                    routeStr
-                }
-                setTextColor(fgColor)
-                textSize = if (isCompact) 13f else 15f
-                typeface = Typeface.DEFAULT_BOLD
-                maxLines = 2
+            heroRow.addView(heroText("R$", ssp(20f), interBold, fgColor))
+            heroRow.addView(heroText("%.0f".format(e.perHour), ssp(46f), interBlack, fgColor).apply {
+                includeFontPadding = false
+                letterSpacing = -0.03f
+            })
+            heroRow.addView(heroText("/h", ssp(18f), interBold, subColor).apply {
+                (layoutParams as LinearLayout.LayoutParams).marginEnd = sdp(12f)
+            })
+            heroRow.addView(heroText("R$ ${"%.2f".format(e.perKm).replace('.', ',')}/km", ssp(19f), interMedium, fgColor))
+            card.addView(heroRow)
+
+            // --- 3. Detalhes: "5,5 km • 12 min • R$ 10,00"
+            val timeDisplay = if (e.totalMin >= 60) {
+                "${e.totalMin / 60}h${(e.totalMin % 60).toString().padStart(2, '0')}"
+            } else {
+                "${e.totalMin} min"
+            }
+            val priceStr = "R$ " + (if (offer.price % 1.0 == 0.0) offer.price.toInt().toString() else "%.2f".format(offer.price).replace('.', ','))
+            card.addView(TextView(context).apply {
+                text = "${"%.1f".format(e.totalKm).replace('.', ',')} km  •  $timeDisplay  •  $priceStr"
+                setTextColor(subColor)
+                textSize = ssp(15f)
+                typeface = interMedium
+                maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply {
-                    bottomMargin = dp(if (isCompact) 6 else 8)
-                }
-            }
-            card.addView(infoText)
+                ).apply { topMargin = sdp(2f) }
+            })
 
-            // --- 2. Linha Inferior: Caixas de Métricas ($/Km e $/Hora ou InDrive: $/Km, Oferta Mínima e Valor Ideal) ---
-            val metricsRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                )
-            }
-
+            // --- 4. inDrive: contra-ofertas (Oferta mínima / Valor ideal)
             if (isInDrive && e.inDriveMinOffer != null && e.inDriveIdealOffer != null) {
-                // Para inDrive: Exibe 2 caixas de contra-ofertas (Oferta Mínima e Valor Ideal),
-                // cada uma acompanhada do seu respectivo $/Km sob a cifra em R$.
+                val metricsRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { topMargin = sdp(8f) }
+                }
                 val minPrice = kotlin.math.ceil(e.inDriveMinOffer).toInt()
                 val minPerKm = e.inDriveMinPerKm ?: (minPrice / e.totalKm)
-                val minPerKmStr = "%.2f/km".format(minPerKm).replace(',', '.')
-
-                val minBox = createMetricBox(
-                    label = "Oferta Mín.",
-                    value = "R$ $minPrice",
-                    subValue = minPerKmStr,
-                    weight = 1.0f,
-                    marginEndDp = if (isCompact) 3 else 4,
-                    isCompact = isCompact,
-                    fgColor = fgColor,
-                    strokeColor = if (isYellow) strokeColor else Color.parseColor("#F59E0B"),
-                    boxBgColor = boxBgColor,
-                    labelTextSize = if (isCompact) 10.5f else 12f,
-                    valueTextSize = if (isCompact) 17f else 20f,
-                    subValueTextSize = if (isCompact) 11f else 12f,
-                )
-                metricsRow.addView(minBox)
-
                 val idealPrice = kotlin.math.ceil(e.inDriveIdealOffer).toInt()
                 val idealPerKm = e.inDriveIdealPerKm ?: (idealPrice / e.totalKm)
-                val idealPerKmStr = "%.2f/km".format(idealPerKm).replace(',', '.')
-
-                val idealBox = createMetricBox(
-                    label = "Valor Ideal",
-                    value = "R$ $idealPrice",
-                    subValue = idealPerKmStr,
-                    weight = 1.0f,
-                    marginStartDp = if (isCompact) 3 else 4,
-                    isCompact = isCompact,
-                    fgColor = fgColor,
-                    strokeColor = if (isYellow) strokeColor else Color.parseColor("#22C55E"),
-                    boxBgColor = boxBgColor,
-                    labelTextSize = if (isCompact) 10.5f else 12f,
-                    valueTextSize = if (isCompact) 17f else 20f,
-                    subValueTextSize = if (isCompact) 11f else 12f,
-                )
-                metricsRow.addView(idealBox)
-            } else {
-                val kmBox = createMetricBox(
-                    label = "$/Km",
-                    value = "%.2f".format(e.perKm).replace(',', '.'),
-                    weight = 1f,
-                    marginEndDp = if (isCompact) 4 else 6,
-                    isCompact = isCompact,
-                    fgColor = fgColor,
-                    strokeColor = strokeColor,
-                    boxBgColor = boxBgColor,
-                )
-                metricsRow.addView(kmBox)
-
-                val hourBox = createMetricBox(
-                    label = "$/Hora",
-                    value = "%.2f".format(e.perHour).replace(',', '.'),
-                    weight = 1f,
-                    marginStartDp = if (isCompact) 4 else 6,
-                    isCompact = isCompact,
-                    fgColor = fgColor,
-                    strokeColor = strokeColor,
-                    boxBgColor = boxBgColor,
-                )
-                metricsRow.addView(hourBox)
+                metricsRow.addView(createOfferBox("Oferta mín.", minPrice, minPerKm, fgColor, subColor,
+                    if (isYellow) strokeColor else Color.parseColor("#F59E0B"), boxBgColor, endMargin = true))
+                metricsRow.addView(createOfferBox("Valor ideal", idealPrice, idealPerKm, fgColor, subColor,
+                    if (isYellow) strokeColor else Color.parseColor("#22C55E"), boxBgColor, endMargin = false))
+                card.addView(metricsRow)
             }
-
-            card.addView(metricsRow)
 
             // TYPE_ACCESSIBILITY_OVERLAY fica ACIMA das janelas flutuantes das plataformas (ex: card de oferta
             // da Uber/99 desenhado por cima da tela dividida) e não é ocultado por HIDE_OVERLAY_WINDOWS.
@@ -488,7 +360,7 @@ class OverlayController(private val context: Context) {
                     addView(TextView(context).apply {
                         text = "R$ 0.00 ★"
                         textSize = 15f
-                        typeface = Typeface.DEFAULT_BOLD
+                        typeface = interBlack
                         setTextColor(Color.WHITE)
                     })
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -619,135 +491,133 @@ class OverlayController(private val context: Context) {
         }
     }
 
-    private fun createMetricBox(
-        label: String,
-        value: String,
-        weight: Float,
-        subValue: String? = null,
-        marginStartDp: Int = 0,
-        marginEndDp: Int = 0,
-        isCompact: Boolean = false,
-        fgColor: Int = Color.WHITE,
-        strokeColor: Int = Color.WHITE,
-        boxBgColor: Int = Color.parseColor("#1FFFFFFF"),
-        labelTextSize: Float? = null,
-        valueTextSize: Float? = null,
-        subValueTextSize: Float? = null,
-    ): LinearLayout {
-        val col = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight).apply {
-                marginStart = dp(marginStartDp)
-                marginEnd = dp(marginEndDp)
-            }
-        }
-
-        val labelTv = TextView(context).apply {
-            text = label
-            setTextColor(fgColor)
-            textSize = labelTextSize ?: (if (isCompact) 11.5f else 13f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
+    private fun heroText(value: String, size: Float, face: Typeface, color: Int): TextView =
+        TextView(context).apply {
+            text = value
+            textSize = size
+            typeface = face
+            setTextColor(color)
+            maxLines = 1
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                bottomMargin = dp(if (isCompact) 2 else 3)
-            }
-        }
-        col.addView(labelTv)
-
-        val box = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            val padH = if (isCompact) dp(6) else dp(8)
-            val padV = if (isCompact) dp(4) else dp(6)
-            setPadding(padH, padV, padH, padV)
-            background = GradientDrawable().apply {
-                setColor(boxBgColor)
-                cornerRadius = dp(8).toFloat()
-                setStroke(dp(1.8f), strokeColor)
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
         }
 
-        val valueTv = TextView(context).apply {
-            text = value
-            setTextColor(fgColor)
-            textSize = valueTextSize ?: (if (isCompact) 18f else 22f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-        }
-        box.addView(valueTv)
-
-        if (!subValue.isNullOrBlank()) {
-            val subTv = TextView(context).apply {
-                text = subValue
-                setTextColor(fgColor)
-                textSize = subValueTextSize ?: (if (isCompact) 10.5f else 12f)
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                alpha = 0.85f
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply {
-                    topMargin = dp(if (isCompact) 1 else 2)
-                }
+    private fun createPill(label: String, bg: Int, stroke: Int, fg: Int): TextView =
+        TextView(context).apply {
+            text = label
+            setTextColor(fg)
+            textSize = ssp(11f)
+            typeface = interBold
+            maxLines = 1
+            setPadding(sdp(6f), sdp(1f), sdp(6f), sdp(1f))
+            background = GradientDrawable().apply {
+                setColor(bg)
+                cornerRadius = sdp(8f).toFloat()
+                setStroke(dp(1), stroke)
             }
-            box.addView(subTv)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = sdp(6f) }
         }
 
-        col.addView(box)
-
-        return col
+    /** Caixa de contra-oferta do inDrive: "R$34" (estilo inDrive) + "R$ 1,7/km". */
+    private fun createOfferBox(
+        label: String,
+        price: Int,
+        perKm: Double,
+        fg: Int,
+        sub: Int,
+        stroke: Int,
+        bg: Int,
+        endMargin: Boolean,
+    ): LinearLayout {
+        val box = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(sdp(8f), sdp(5f), sdp(8f), sdp(5f))
+            background = GradientDrawable().apply {
+                setColor(bg)
+                cornerRadius = sdp(10f).toFloat()
+                setStroke(dp(1.5f), stroke)
+            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (endMargin) marginEnd = sdp(6f)
+            }
+        }
+        box.addView(TextView(context).apply {
+            text = label
+            setTextColor(sub)
+            textSize = ssp(11.5f)
+            typeface = interMedium
+        })
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            isBaselineAligned = true
+        }
+        row.addView(heroText("R$", ssp(13f), interBold, fg))
+        row.addView(heroText("$price", ssp(24f), interBlack, fg).apply { includeFontPadding = false })
+        row.addView(heroText("  ${"%.2f".format(perKm).replace('.', ',')}/km", ssp(12.5f), interMedium, sub))
+        box.addView(row)
+        return box
     }
+
+    // Fonte Inter (OFL) — sans-serif geométrica no estilo do inDrive. Fallback: Roboto do sistema.
+    private fun loadFont(file: String, fallback: Typeface): Typeface = try {
+        Typeface.createFromAsset(context.assets, "fonts/$file")
+    } catch (_: Exception) {
+        fallback
+    }
+    private val interMedium: Typeface by lazy { loadFont("Inter-Medium.ttf", Typeface.create("sans-serif-medium", Typeface.NORMAL)) }
+    private val interBold: Typeface by lazy { loadFont("Inter-Bold.ttf", Typeface.DEFAULT_BOLD) }
+    private val interBlack: Typeface by lazy { loadFont("Inter-Black.ttf", Typeface.create("sans-serif-black", Typeface.NORMAL)) }
+
+    /** Dimensão/texto da tarja já reduzidos em 30%. */
+    private fun sdp(v: Float): Int = dp(v * SIZE_SCALE)
+    private fun ssp(v: Float): Float = v * SIZE_SCALE
 
     private fun createAppBadge(source: String): View {
         return TextView(context).apply {
             gravity = Gravity.CENTER
-            typeface = Typeface.DEFAULT_BOLD
-            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+            typeface = interBlack
+            layoutParams = LinearLayout.LayoutParams(sdp(26f), sdp(26f))
             when (source.lowercase().trim()) {
                 "indrive" -> {
                     text = "D"
-                    textSize = 15f
+                    textSize = ssp(15f)
                     setTextColor(Color.parseColor("#2E6800"))
                     background = GradientDrawable().apply {
                         setColor(Color.parseColor("#76BC21"))
-                        cornerRadius = dp(6).toFloat()
+                        cornerRadius = sdp(6f).toFloat()
                     }
                 }
                 "99" -> {
                     text = "99"
-                    textSize = 12f
+                    textSize = ssp(12f)
                     setTextColor(Color.parseColor("#801500"))
                     background = GradientDrawable().apply {
                         setColor(Color.parseColor("#FFC800"))
-                        cornerRadius = dp(6).toFloat()
+                        cornerRadius = sdp(6f).toFloat()
                     }
                 }
                 "uber" -> {
                     text = "U"
-                    textSize = 14f
+                    textSize = ssp(14f)
                     setTextColor(Color.WHITE)
                     background = GradientDrawable().apply {
                         setColor(Color.BLACK)
-                        cornerRadius = dp(6).toFloat()
+                        cornerRadius = sdp(6f).toFloat()
                         setStroke(dp(1), Color.WHITE)
                     }
                 }
                 else -> {
                     text = source.take(1).uppercase()
-                    textSize = 13f
+                    textSize = ssp(13f)
                     setTextColor(Color.WHITE)
                     background = GradientDrawable().apply {
                         setColor(Color.parseColor("#333333"))
-                        cornerRadius = dp(6).toFloat()
+                        cornerRadius = sdp(6f).toFloat()
                     }
                 }
             }
@@ -759,5 +629,7 @@ class OverlayController(private val context: Context) {
 
     private companion object {
         const val DISPLAY_MS = 10_000L
+        /** Tarja 30% menor (largura, fontes e espaçamentos). */
+        const val SIZE_SCALE = 0.7f
     }
 }

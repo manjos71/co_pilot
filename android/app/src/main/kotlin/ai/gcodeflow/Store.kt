@@ -436,6 +436,11 @@ class Store(context: Context) {
             .put("ratingStatus", e.ratingStatus.name)
             .put("badReason", e.badReason ?: JSONObject.NULL)
             .put("matchedBlacklist", e.matchedBlacklist ?: JSONObject.NULL)
+            .put("pickupAddress", offer.pickupAddress ?: JSONObject.NULL)
+            .put("dropoffAddress", offer.dropoffAddress ?: JSONObject.NULL)
+            .put("entryType", "offer")
+            .put("manual", false)
+            .put("note", JSONObject.NULL)
             .put("accepted", accepted)
             .put("reservation", false)
             .put("acceptedAt", JSONObject.NULL)
@@ -644,6 +649,96 @@ class Store(context: Context) {
         return acceptedTime
     }
 
+    /**
+     * Card criado manualmente pelo motorista no histórico:
+     * - type "ride": corrida com todas as informações (valor, trechos, nota, endereços, aceite/início/fim)
+     * - type "bonus": bônus/promoção da plataforma (valor, data, descrição)
+     * Inserido na posição cronológica correta. Retorna o "time" do card.
+     */
+    @Synchronized
+    fun addManualEntry(m: Map<*, *>): Long {
+        fun num(k: String): Double? = (m[k] as? Number)?.toDouble()
+        fun int(k: String): Int = (m[k] as? Number)?.toInt() ?: 0
+        fun long(k: String): Long? = (m[k] as? Number)?.toLong()?.takeIf { it > 0L }
+        fun str(k: String): String? = (m[k] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+
+        val type = str("type") ?: "ride"
+        val source = str("source") ?: "Uber"
+        val price = num("price") ?: 0.0
+        val time = long("time") ?: System.currentTimeMillis()
+        val note = str("note")
+
+        val item: JSONObject = if (type == "bonus") {
+            JSONObject()
+                .put("time", time).put("source", source).put("price", price)
+                .put("pickupKm", 0.0).put("pickupMin", 0).put("tripKm", 0.0).put("tripMin", 0)
+                .put("totalKm", 0.0).put("totalMin", 0).put("rating", JSONObject.NULL)
+                .put("perKm", 0.0).put("perHour", 0.0).put("score", 0)
+                .put("verdict", "ACCEPT").put("overallStatus", "GOOD")
+                .put("kmStatus", "GOOD").put("hourStatus", "GOOD").put("ratingStatus", "GOOD")
+                .put("badReason", JSONObject.NULL).put("matchedBlacklist", JSONObject.NULL)
+                .put("pickupAddress", JSONObject.NULL).put("dropoffAddress", JSONObject.NULL)
+                .put("accepted", false).put("reservation", false)
+                .put("acceptedAt", JSONObject.NULL).put("tripStartedAt", JSONObject.NULL).put("tripEndedAt", JSONObject.NULL)
+                .put("actualDurationMin", JSONObject.NULL).put("durationDiffMin", JSONObject.NULL).put("durationArrow", JSONObject.NULL)
+                .put("entryType", "bonus").put("manual", true).put("note", note ?: JSONObject.NULL)
+        } else {
+            val offer = Offer(
+                source = source,
+                price = price,
+                pickupKm = num("pickupKm") ?: 0.0,
+                pickupMin = int("pickupMin"),
+                tripKm = num("tripKm") ?: 0.0,
+                tripMin = int("tripMin"),
+                rating = num("rating"),
+                rawTexts = emptyList(),
+                pickupAddress = str("pickupAddress"),
+                dropoffAddress = str("dropoffAddress"),
+            )
+            val e = DecisionEngine.evaluate(offer, settings())
+            val o = buildHistoryItem(offer, e, time, accepted = true)
+            o.put("entryType", "ride").put("manual", true).put("note", note ?: JSONObject.NULL)
+            o.put("reservation", m["reservation"] as? Boolean ?: false)
+            val acceptedAt = long("acceptedAt") ?: time
+            o.put("acceptedAt", acceptedAt).put("acceptedAtText", formatDateTime(acceptedAt)).put("acceptedVia", "manual")
+            val startedAt = long("tripStartedAt")
+            if (startedAt != null) {
+                o.put("tripStartedAt", startedAt).put("tripStartedAtText", formatDateTime(startedAt)).put("tripStartedVia", "manual")
+            }
+            val endedAt = long("tripEndedAt")
+            if (endedAt != null) {
+                val from = startedAt ?: acceptedAt
+                val elapsedMin = ((endedAt - from) / 60000L).toInt().coerceAtLeast(1)
+                val totalMin = e.totalMin
+                o.put("tripEndedAt", endedAt).put("tripEndedAtText", formatDateTime(endedAt))
+                    .put("actualDurationMin", elapsedMin).put("durationDiffMin", elapsedMin - totalMin)
+                    .put("durationArrow", when {
+                        elapsedMin < totalMin -> "UP"
+                        elapsedMin > totalMin -> "DOWN"
+                        else -> "EQUAL"
+                    })
+            }
+            o
+        }
+
+        // Inserção cronológica (lista da mais recente para a mais antiga)
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        val out = JSONArray()
+        var inserted = false
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (!inserted && o.optLong("time", 0L) <= time) {
+                out.put(item)
+                inserted = true
+            }
+            if (out.length() < MAX_HISTORY) out.put(o)
+        }
+        if (!inserted && out.length() < MAX_HISTORY) out.put(item)
+        prefs.edit().putString("history", out.toString()).apply()
+        android.util.Log.i("CoPilot", "📝 Card manual ($type) criado no histórico: $source R$ $price em ${formatDateTime(time)}")
+        return time
+    }
+
     /** Marca a oferta (pelo "time") como RESERVA agendada. */
     @Synchronized
     fun markReservation(time: Long) {
@@ -693,6 +788,9 @@ class Store(context: Context) {
                 "pickupAddress" to if (o.isNull("pickupAddress")) null else o.optString("pickupAddress"),
                 "dropoffAddress" to if (o.isNull("dropoffAddress")) null else o.optString("dropoffAddress"),
                 "accepted" to o.optBoolean("accepted", false),
+                "entryType" to o.optString("entryType", "offer"),
+                "manual" to o.optBoolean("manual", false),
+                "note" to if (o.isNull("note")) null else o.optString("note"),
                 "reservation" to o.optBoolean("reservation", false),
                 "acceptedAt" to if (o.isNull("acceptedAt")) null else o.optLong("acceptedAt"),
                 "acceptedAtText" to if (o.isNull("acceptedAtText")) null else o.optString("acceptedAtText"),

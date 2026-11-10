@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../bridge.dart';
 import '../theme.dart';
 import 'home_screen.dart' show OfferTile;
+import 'manual_entry_screen.dart';
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key, required this.active});
@@ -34,7 +35,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
   Future<void> _load() async {
     try {
       final h = await Native.getHistory();
-      if (mounted) setState(() => _items = h.where((o) => o.price >= 4.0).toList());
+      // Cards manuais (corrida/bônus) sempre aparecem; ofertas lidas abaixo de R$ 4 são ruído de leitura
+      if (mounted) setState(() => _items = h.where((o) => o.manual || o.isBonus || o.price >= 4.0).toList());
     } catch (_) {}
   }
 
@@ -77,7 +79,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   bool _matchesStatus(OfferRecord o, String statusId) {
+    // Bônus só entra no filtro "Bônus" (não é corrida: não tem semáforo nem duração)
+    if (o.isBonus) return statusId == 'bonus';
     switch (statusId) {
+      case 'bonus':
+        return false;
+      case 'manual':
+        return o.manual;
       case 'good':
         return o.overallStatus.toUpperCase() == 'GOOD';
       case 'regular':
@@ -338,7 +346,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
-              ListTile(
+              if (!item.isBonus) ListTile(
                 leading: Icon(
                   item.accepted ? Icons.check_circle : Icons.check_circle_outline,
                   color: const Color(0xFF22C55E),
@@ -354,12 +362,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 ),
                 onTap: () => Navigator.pop(ctx, 'toggle'),
               ),
-              const Divider(color: Colors.white12),
+              if (!item.isBonus) const Divider(color: Colors.white12),
               ListTile(
                 leading: const Icon(Icons.delete_outline, color: Neon.red, size: 24),
-                title: const Text(
-                  'Excluir Corrida do Histórico',
-                  style: TextStyle(color: Neon.red, fontWeight: FontWeight.bold, fontSize: 14),
+                title: Text(
+                  item.isBonus ? 'Excluir Bônus do Histórico' : 'Excluir Corrida do Histórico',
+                  style: const TextStyle(color: Neon.red, fontWeight: FontWeight.bold, fontSize: 14),
                 ),
                 subtitle: const Text(
                   'Remover esta corrida permanentemente do histórico',
@@ -377,6 +385,57 @@ class _HistoryScreenState extends State<HistoryScreen> {
       await _toggleAccepted(item);
     } else if (action == 'delete') {
       await _deleteItem(item);
+    }
+  }
+
+  /// "+": escolhe o tipo de card (corrida ou bônus) e abre o formulário.
+  Future<void> _addManualEntry() async {
+    final type = await showModalBottomSheet<ManualEntryType>(
+      context: context,
+      backgroundColor: Neon.surface,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
+              child: Text('Novo card no histórico',
+                  style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w900)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.local_taxi_rounded, color: Neon.cyan),
+              title: const Text('Corrida', style: TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: const Text('Valor, trechos, nota, endereços, aceite, início e fim',
+                  style: TextStyle(color: Neon.textDim, fontSize: 12)),
+              onTap: () => Navigator.pop(ctx, ManualEntryType.ride),
+            ),
+            ListTile(
+              leading: const Icon(Icons.card_giftcard_rounded, color: Neon.amber),
+              title: const Text('Bônus da plataforma', style: TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: const Text('Promoções, metas e incentivos', style: TextStyle(color: Neon.textDim, fontSize: 12)),
+              onTap: () => Navigator.pop(ctx, ManualEntryType.bonus),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (type == null || !mounted) return;
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => ManualEntryScreen(type: type)),
+    );
+    if (saved == true) {
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFF15803D),
+            content: Text(type == ManualEntryType.bonus ? '✓ Bônus adicionado ao histórico!' : '✓ Corrida adicionada ao histórico!'),
+          ),
+        );
+      }
     }
   }
 
@@ -435,6 +494,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   ),
                 )
               else
+                IconButton(
+                  onPressed: _addManualEntry,
+                  tooltip: 'Adicionar card (corrida ou bônus)',
+                  icon: const Icon(Icons.add_circle_outline_rounded, color: Neon.lime, size: 24),
+                ),
+              if (!_isSyncing)
                 IconButton(
                   onPressed: _syncHistory,
                   tooltip: 'Sincronizar com outro aparelho',
@@ -544,6 +609,22 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   activeColor: Neon.lime,
                   icon: Icons.check_box_rounded,
                 ),
+                if (_countForStatus('bonus') > 0)
+                  _buildFilterChip(
+                    id: 'bonus',
+                    label: 'Bônus',
+                    count: _countForStatus('bonus'),
+                    activeColor: Neon.amber,
+                    icon: Icons.card_giftcard_rounded,
+                  ),
+                if (_countForStatus('manual') > 0)
+                  _buildFilterChip(
+                    id: 'manual',
+                    label: 'Manuais',
+                    count: _countForStatus('manual'),
+                    activeColor: Neon.magenta,
+                    icon: Icons.edit_note_rounded,
+                  ),
                 _buildFilterChip(
                   id: 'faster',
                   label: 'Mais Rápidas (▲)',
@@ -587,7 +668,20 @@ class _HistoryScreenState extends State<HistoryScreen> {
         ],
         Expanded(
           child: _items.isEmpty
-              ? const Center(child: Text('Sem ofertas registradas.', style: TextStyle(color: Neon.textDim)))
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('Sem ofertas registradas.', style: TextStyle(color: Neon.textDim)),
+                      const SizedBox(height: 10),
+                      TextButton.icon(
+                        onPressed: _addManualEntry,
+                        icon: const Icon(Icons.add_rounded),
+                        label: const Text('Adicionar corrida ou bônus'),
+                      ),
+                    ],
+                  ),
+                )
               : (filtered.isEmpty
                   ? Center(
                       child: Column(
@@ -614,13 +708,81 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
                       itemCount: filtered.length,
                       separatorBuilder: (_, __) => const SizedBox(height: 10),
-                      itemBuilder: (_, i) => OfferTile(
-                        offer: filtered[i],
-                        onLongPress: () => _showItemOptions(filtered[i]),
-                      ),
+                      itemBuilder: (_, i) => filtered[i].isBonus
+                          ? BonusTile(bonus: filtered[i], onLongPress: () => _showItemOptions(filtered[i]))
+                          : OfferTile(
+                              offer: filtered[i],
+                              onLongPress: () => _showItemOptions(filtered[i]),
+                            ),
                     )),
         ),
       ],
+    );
+  }
+}
+
+/// Card de BÔNUS da plataforma no histórico.
+class BonusTile extends StatelessWidget {
+  const BonusTile({super.key, required this.bonus, this.onLongPress});
+
+  final OfferRecord bonus;
+  final VoidCallback? onLongPress;
+
+  static String _fmtDate(int ms) {
+    final d = DateTime.fromMillisecondsSinceEpoch(ms);
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(d.day)}/${two(d.month)}/${two(d.year % 100)} ${two(d.hour)}:${two(d.minute)}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final value = bonus.price % 1 == 0
+        ? bonus.price.toStringAsFixed(0)
+        : bonus.price.toStringAsFixed(2).replaceAll('.', ',');
+    return GestureDetector(
+      onLongPress: onLongPress,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Neon.amber.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Neon.amber.withValues(alpha: 0.55)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(color: Neon.amber.withValues(alpha: 0.18), shape: BoxShape.circle),
+              child: const Icon(Icons.card_giftcard_rounded, color: Neon.amber, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('BÔNUS · ${bonus.source}',
+                      style: const TextStyle(color: Neon.amber, fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 1)),
+                  const SizedBox(height: 2),
+                  Text(bonus.note?.isNotEmpty == true ? bonus.note! : 'Bônus da plataforma',
+                      style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 2),
+                  Text(_fmtDate(bonus.time), style: const TextStyle(color: Neon.textDim, fontSize: 11.5)),
+                ],
+              ),
+            ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                const Text('R\$', style: TextStyle(color: Neon.amber, fontSize: 14, fontWeight: FontWeight.w800)),
+                Text(value, style: const TextStyle(color: Neon.amber, fontSize: 26, fontWeight: FontWeight.w900)),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

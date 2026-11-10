@@ -1,0 +1,268 @@
+import 'package:flutter/material.dart';
+
+import '../bridge.dart';
+import '../theme.dart';
+
+/// Tipo de card manual do histórico.
+enum ManualEntryType { ride, bonus }
+
+/// Formulário para criar um card manual no histórico:
+/// - Corrida: todas as informações cabíveis (valor, trechos, nota, endereços, aceite/início/fim)
+/// - Bônus da plataforma: valor, data e descrição
+class ManualEntryScreen extends StatefulWidget {
+  const ManualEntryScreen({super.key, required this.type});
+
+  final ManualEntryType type;
+
+  @override
+  State<ManualEntryScreen> createState() => _ManualEntryScreenState();
+}
+
+class _ManualEntryScreenState extends State<ManualEntryScreen> {
+  final _formKey = GlobalKey<FormState>();
+  String _source = 'Uber';
+  DateTime _acceptedAt = DateTime.now();
+  DateTime? _startedAt;
+  DateTime? _endedAt;
+  bool _reservation = false;
+  bool _saving = false;
+
+  final _price = TextEditingController();
+  final _pickupKm = TextEditingController();
+  final _pickupMin = TextEditingController();
+  final _tripKm = TextEditingController();
+  final _tripMin = TextEditingController();
+  final _rating = TextEditingController();
+  final _pickupAddress = TextEditingController();
+  final _dropoffAddress = TextEditingController();
+  final _note = TextEditingController();
+
+  bool get _isBonus => widget.type == ManualEntryType.bonus;
+
+  @override
+  void dispose() {
+    for (final c in [_price, _pickupKm, _pickupMin, _tripKm, _tripMin, _rating, _pickupAddress, _dropoffAddress, _note]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  static double? _num(String s) => double.tryParse(s.trim().replaceAll('R\$', '').replaceAll(' ', '').replaceAll(',', '.'));
+
+  static String _fmt(DateTime d) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(d.day)}/${two(d.month)}/${two(d.year % 100)} ${two(d.hour)}:${two(d.minute)}';
+  }
+
+  Future<DateTime?> _pickDateTime(DateTime initial) async {
+    final date = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime.now().subtract(const Duration(days: 365)),
+      lastDate: DateTime.now().add(const Duration(days: 60)),
+    );
+    if (date == null || !mounted) return null;
+    final time = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(initial));
+    if (time == null) return null;
+    return DateTime(date.year, date.month, date.day, time.hour, time.minute);
+  }
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate()) return;
+    if (_startedAt != null && _startedAt!.isBefore(_acceptedAt)) {
+      _snack('O início não pode ser antes do aceite.');
+      return;
+    }
+    if (_endedAt != null && _endedAt!.isBefore(_startedAt ?? _acceptedAt)) {
+      _snack('O fim não pode ser antes do início/aceite.');
+      return;
+    }
+    setState(() => _saving = true);
+    final data = <String, dynamic>{
+      'type': _isBonus ? 'bonus' : 'ride',
+      'source': _source,
+      'price': _num(_price.text) ?? 0.0,
+      'time': _acceptedAt.millisecondsSinceEpoch,
+      'note': _note.text.trim(),
+    };
+    if (!_isBonus) {
+      data.addAll({
+        'pickupKm': _num(_pickupKm.text) ?? 0.0,
+        'pickupMin': (_num(_pickupMin.text) ?? 0).round(),
+        'tripKm': _num(_tripKm.text) ?? 0.0,
+        'tripMin': (_num(_tripMin.text) ?? 0).round(),
+        if (_num(_rating.text) != null) 'rating': _num(_rating.text),
+        'pickupAddress': _pickupAddress.text.trim(),
+        'dropoffAddress': _dropoffAddress.text.trim(),
+        'acceptedAt': _acceptedAt.millisecondsSinceEpoch,
+        if (_startedAt != null) 'tripStartedAt': _startedAt!.millisecondsSinceEpoch,
+        if (_endedAt != null) 'tripEndedAt': _endedAt!.millisecondsSinceEpoch,
+        'reservation': _reservation,
+      });
+    }
+    try {
+      await Native.addManualHistoryEntry(data);
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _saving = false);
+        _snack('Erro ao salvar: $e');
+      }
+    }
+  }
+
+  void _snack(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: Neon.red));
+  }
+
+  InputDecoration _dec(String label, {String? hint, String? suffix}) => InputDecoration(
+        labelText: label,
+        hintText: hint,
+        suffixText: suffix,
+        isDense: true,
+        filled: true,
+        fillColor: Neon.surfaceHi,
+        labelStyle: const TextStyle(color: Neon.textDim, fontSize: 13),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+      );
+
+  Widget _numField(TextEditingController c, String label, {String? suffix, bool required = false, bool integer = false}) {
+    return TextFormField(
+      controller: c,
+      keyboardType: TextInputType.numberWithOptions(decimal: !integer),
+      style: const TextStyle(color: Colors.white),
+      decoration: _dec(label, suffix: suffix),
+      validator: (v) {
+        if ((v == null || v.trim().isEmpty)) return required ? 'Obrigatório' : null;
+        final n = _num(v);
+        if (n == null || n < 0) return 'Valor inválido';
+        return null;
+      },
+    );
+  }
+
+  Widget _dateTile(String label, DateTime? value, ValueChanged<DateTime?> onChanged, {bool clearable = true}) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () async {
+        final picked = await _pickDateTime(value ?? _acceptedAt);
+        if (picked != null) setState(() => onChanged(picked));
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        decoration: BoxDecoration(color: Neon.surfaceHi, borderRadius: BorderRadius.circular(10)),
+        child: Row(
+          children: [
+            const Icon(Icons.event_rounded, size: 18, color: Neon.cyan),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '$label: ${value != null ? _fmt(value) : '—'}',
+                style: TextStyle(color: value != null ? Colors.white : Neon.textDim, fontSize: 13.5),
+              ),
+            ),
+            if (clearable && value != null)
+              GestureDetector(
+                onTap: () => setState(() => onChanged(null)),
+                child: const Icon(Icons.close_rounded, size: 18, color: Neon.textDim),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _section(String title) => Padding(
+        padding: const EdgeInsets.only(top: 16, bottom: 8),
+        child: Text(title, style: const TextStyle(color: Neon.cyan, fontSize: 12, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    const platforms = ['Uber', '99', 'inDrive'];
+    return Scaffold(
+      backgroundColor: Neon.bg,
+      appBar: AppBar(
+        backgroundColor: Neon.surface,
+        title: Text(_isBonus ? 'Novo bônus da plataforma' : 'Nova corrida (manual)'),
+      ),
+      body: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+          children: [
+            _section('PLATAFORMA'),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final p in platforms)
+                  ChoiceChip(
+                    label: Text(p),
+                    selected: _source == p,
+                    onSelected: (_) => setState(() => _source = p),
+                  ),
+              ],
+            ),
+            _section(_isBonus ? 'BÔNUS' : 'VALOR E ACEITE'),
+            _numField(_price, _isBonus ? 'Valor do bônus (R\$)' : 'Valor da corrida (R\$)', required: true),
+            const SizedBox(height: 10),
+            _dateTile(_isBonus ? 'Data' : 'Aceite', _acceptedAt, (d) => _acceptedAt = d ?? _acceptedAt, clearable: false),
+            if (_isBonus) ...[
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _note,
+                style: const TextStyle(color: Colors.white),
+                decoration: _dec('Descrição', hint: 'Ex: Promoção 20 viagens, Meta semanal'),
+                validator: (v) => (v == null || v.trim().isEmpty) ? 'Descreva o bônus' : null,
+              ),
+            ] else ...[
+              _section('TRECHOS'),
+              Row(children: [
+                Expanded(child: _numField(_pickupKm, 'Embarque', suffix: 'km')),
+                const SizedBox(width: 8),
+                Expanded(child: _numField(_pickupMin, 'Embarque', suffix: 'min', integer: true)),
+              ]),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(child: _numField(_tripKm, 'Viagem', suffix: 'km', required: true)),
+                const SizedBox(width: 8),
+                Expanded(child: _numField(_tripMin, 'Viagem', suffix: 'min', required: true, integer: true)),
+              ]),
+              const SizedBox(height: 10),
+              _numField(_rating, 'Nota do passageiro (opcional)', suffix: '★'),
+              _section('ENDEREÇOS'),
+              TextFormField(controller: _pickupAddress, style: const TextStyle(color: Colors.white), decoration: _dec('Embarque')),
+              const SizedBox(height: 10),
+              TextFormField(controller: _dropoffAddress, style: const TextStyle(color: Colors.white), decoration: _dec('Destino')),
+              _section('CICLO DA CORRIDA'),
+              _dateTile('Início', _startedAt, (d) => _startedAt = d),
+              const SizedBox(height: 10),
+              _dateTile('Fim', _endedAt, (d) => _endedAt = d),
+              const SizedBox(height: 4),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _reservation,
+                onChanged: (v) => setState(() => _reservation = v),
+                title: const Text('Corrida de reserva', style: TextStyle(color: Colors.white, fontSize: 14)),
+              ),
+              TextFormField(
+                controller: _note,
+                style: const TextStyle(color: Colors.white),
+                decoration: _dec('Observação (opcional)'),
+                maxLines: 2,
+              ),
+            ],
+            const SizedBox(height: 24),
+            FilledButton.icon(
+              onPressed: _saving ? null : _save,
+              icon: _saving
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.check_rounded),
+              label: Text(_isBonus ? 'Salvar bônus' : 'Salvar corrida'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

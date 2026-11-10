@@ -295,6 +295,11 @@ class OfferRecord {
     this.badReason,
     this.matchedBlacklist,
     this.accepted = false,
+    this.entryType = 'offer',
+    this.manual = false,
+    this.note,
+    this.pickupAddress,
+    this.dropoffAddress,
     this.reservation = false,
     this.acceptedAt,
     this.acceptedVia,
@@ -327,6 +332,12 @@ class OfferRecord {
   final String? badReason;
   final String? matchedBlacklist;
   final bool accepted;
+  final String entryType; // 'offer' (lida da tela) | 'ride' (corrida manual) | 'bonus' (bônus da plataforma)
+  final bool manual; // card criado manualmente pelo motorista
+  final String? note; // observação / descrição do bônus
+  final String? pickupAddress;
+  final String? dropoffAddress;
+  bool get isBonus => entryType == 'bonus';
   final bool reservation; // reserva agendada (ex: Uber Descubra): registrada sem notificação
   final int? acceptedAt; // instante exato do aceite (clique em Aceitar / tela "a caminho")
   final String? acceptedVia; // 'clique' | 'tela' | 'manual'
@@ -391,6 +402,11 @@ class OfferRecord {
       badReason: badReason ?? this.badReason,
       matchedBlacklist: matchedBlacklist ?? this.matchedBlacklist,
       accepted: accepted ?? this.accepted,
+      entryType: entryType,
+      manual: manual,
+      note: note,
+      pickupAddress: pickupAddress,
+      dropoffAddress: dropoffAddress,
       reservation: reservation ?? this.reservation,
       acceptedAt: acceptedAt ?? this.acceptedAt,
       acceptedVia: acceptedVia ?? this.acceptedVia,
@@ -427,6 +443,11 @@ class OfferRecord {
         badReason: m['badReason'] as String?,
         matchedBlacklist: m['matchedBlacklist'] as String?,
         accepted: (m['accepted'] as bool?) ?? false,
+        entryType: (m['entryType'] as String?) ?? 'offer',
+        manual: (m['manual'] as bool?) ?? false,
+        note: m['note'] as String?,
+        pickupAddress: m['pickupAddress'] as String?,
+        dropoffAddress: m['dropoffAddress'] as String?,
         reservation: (m['reservation'] as bool?) ?? false,
         acceptedAt: (m['acceptedAt'] as num?)?.toInt(),
         acceptedVia: m['acceptedVia'] as String?,
@@ -505,6 +526,12 @@ class Native {
     try {
       await _channel.invokeMethod('resetStorageFolder');
     } catch (_) {}
+  }
+
+  /// Cria um card manual no histórico. [data]['type']: 'ride' (corrida) ou 'bonus' (bônus da plataforma).
+  static Future<int?> addManualHistoryEntry(Map<String, dynamic> data) async {
+    final res = await _channel.invokeMethod<num>('addManualHistoryEntry', data);
+    return res?.toInt();
   }
 
   static Future<List<OfferRecord>> getHistory() async {
