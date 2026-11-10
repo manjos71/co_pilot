@@ -303,6 +303,9 @@ class OfferRecord {
     this.reservation = false,
     this.acceptedAt,
     this.acceptedVia,
+    this.arrivedAt,
+    this.arrivedVia,
+    this.offerPrice,
     this.tripStartedAt,
     this.tripStartedVia,
     this.tripEndedAt,
@@ -341,6 +344,9 @@ class OfferRecord {
   final bool reservation; // reserva agendada (ex: Uber Descubra): registrada sem notificação
   final int? acceptedAt; // instante exato do aceite (clique em Aceitar / tela "a caminho")
   final String? acceptedVia; // 'clique' | 'tela' | 'manual'
+  final int? arrivedAt; // chegada ao embarque ("Cheguei" / "Estou aqui")
+  final String? arrivedVia;
+  final double? offerPrice; // valor original da oferta quando o valor combinado é outro (contra-oferta inDrive)
   final int? tripStartedAt; // instante do início da viagem (passageiro a bordo)
   final String? tripStartedVia; // 'clique' | 'tela'
   final int? tripEndedAt;
@@ -410,6 +416,9 @@ class OfferRecord {
       reservation: reservation ?? this.reservation,
       acceptedAt: acceptedAt ?? this.acceptedAt,
       acceptedVia: acceptedVia ?? this.acceptedVia,
+      arrivedAt: arrivedAt,
+      arrivedVia: arrivedVia,
+      offerPrice: offerPrice,
       tripStartedAt: tripStartedAt ?? this.tripStartedAt,
       tripStartedVia: tripStartedVia ?? this.tripStartedVia,
       tripEndedAt: tripEndedAt ?? this.tripEndedAt,
@@ -451,6 +460,9 @@ class OfferRecord {
         reservation: (m['reservation'] as bool?) ?? false,
         acceptedAt: (m['acceptedAt'] as num?)?.toInt(),
         acceptedVia: m['acceptedVia'] as String?,
+        arrivedAt: (m['arrivedAt'] as num?)?.toInt(),
+        arrivedVia: m['arrivedVia'] as String?,
+        offerPrice: (m['offerPrice'] as num?)?.toDouble(),
         tripStartedAt: (m['tripStartedAt'] as num?)?.toInt(),
         tripStartedVia: m['tripStartedVia'] as String?,
         tripEndedAt: (m['tripEndedAt'] as num?)?.toInt(),

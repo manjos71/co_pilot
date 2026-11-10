@@ -59,6 +59,7 @@ class OfferAccessibilityService : AccessibilityService() {
     private val offerDuringTrip = ConcurrentHashMap<String, Boolean>()
     private val lastTripEndedHandledAt = ConcurrentHashMap<String, Long>()
     private val lastTripStartHandledAt = ConcurrentHashMap<String, Long>()
+    private val lastArrivedHandledAt = ConcurrentHashMap<String, Long>()
     // Reservas (Uber Descubra): oferta aberta por toque do motorista logo após a lista do Descubra
     @Volatile
     private var uberDescubraSeenAt = 0L
@@ -636,12 +637,12 @@ class OfferAccessibilityService : AccessibilityService() {
             }
 
             // Se a tela atual é a tela de corrida ativa / a caminho / embarque, marca a oferta anterior como aceita
-            if (isTripEndedScreen(texts)) {
+            if (isTripEndedScreen(texts, source)) {
                 handleTripEndedScreen(source)
-            } else if (isTripInProgressScreen(texts)) {
+            } else if (isTripInProgressScreen(texts, source)) {
                 handleTripInProgressScreen(source)
             } else if (isTripActiveScreen(texts)) {
-                handleTripActiveScreen(source)
+                handleTripActiveScreen(source, texts)
             }
 
             val count = (nullScansCount[platformKey] ?: 0) + 1
@@ -1285,12 +1286,17 @@ class OfferAccessibilityService : AccessibilityService() {
 
                                                 } else {
                                                     // Se não é oferta, verifica se é corrida ativa (a caminho / embarque)
-                                                    if (isTripEndedScreen(ocrTexts)) {
+                                                    if (System.currentTimeMillis() - (lastUserClickAt["99"] ?: 0L) < 20_000L) {
+                                                        // Diagnóstico: o que a 99 mostra logo após um toque (aceite = toque no card)
+                                                        android.util.Log.d("CoPilot", "📋 99 após toque: ${ocrTexts.take(40)}")
+                                                    }
+                                                    if (isTripEndedScreen(ocrTexts, "99")) {
                                                         mainHandler.post { handleTripEndedScreen("99") }
-                                                    } else if (isTripInProgressScreen(ocrTexts)) {
+                                                    } else if (isTripInProgressScreen(ocrTexts, "99")) {
                                                         mainHandler.post { handleTripInProgressScreen("99") }
                                                     } else if (isTripActiveScreen(ocrTexts)) {
-                                                        mainHandler.post { handleTripActiveScreen("99") }
+                                                        val tripTexts = ArrayList(ocrTexts)
+                                                        mainHandler.post { handleTripActiveScreen("99", tripTexts) }
                                                     } else {
                                                         // GARANTIA DE PRINT RESIDUAL DA 99:
                                                         // Se o parser ainda não extraiu todos os campos (ex: animação parcial do card ou OCR truncado),
@@ -1422,6 +1428,13 @@ class OfferAccessibilityService : AccessibilityService() {
         // Clique em "Iniciar viagem" (passageiro embarcou): instante exato do INÍCIO da corrida
         val nodeText = clickNode?.text?.toString()
         val allClickTexts = if (nodeText != null) clickTexts + nodeText else clickTexts
+        // "Estou aqui" (inDrive) / "Cheguei" (Uber/99): CHEGADA ao embarque
+        if (allClickTexts.any { matchesArrived(it) }) {
+            val arrivedAt = System.currentTimeMillis()
+            lastArrivedHandledAt[platformKey] = arrivedAt
+            store.markArrived(source, arrivedAt, "clique")
+            return
+        }
         if (allClickTexts.any { matchesTripStart(it) }) {
             val startedAt = System.currentTimeMillis()
             lastTripStartHandledAt[platformKey] = startedAt
@@ -1652,6 +1665,10 @@ class OfferAccessibilityService : AccessibilityService() {
                 s.contains("cheguei ao local") ||
                 s.contains("embarque de") ||
                 s.contains("embarcar passageiro") ||
+                s.contains("local de embarque") ||
+                s.contains("ponto de embarque") ||
+                s.contains("deslize para avisar") ||
+                s.contains("deslize quando chegar") ||
                 s.startsWith("iniciar viagem") ||
                 s.startsWith("iniciar corrida") ||
                 s.contains("para embarque")) {
@@ -1661,11 +1678,11 @@ class OfferAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun isTripEndedScreen(texts: List<String>): Boolean {
+    private fun isTripEndedScreen(texts: List<String>, source: String = ""): Boolean {
         for (t in texts) {
             val s = t.lowercase().trim()
-            if (s.contains("viagem concluída") ||
-                s.contains("viagem concluida") ||
+            // inDrive: "Viagem concluída" = corrida finalizada (confirmado pelo motorista)
+            if (s.contains("viagem concluída") || s.contains("viagem concluida") ||
                 s.contains("corrida finalizada") ||
                 s.contains("corrida concluída") ||
                 s.contains("corrida concluida") ||
@@ -1681,11 +1698,12 @@ class OfferAccessibilityService : AccessibilityService() {
     }
 
     /** Passageiro a bordo: botões/estados que só existem DEPOIS do início da viagem. */
-    private fun isTripInProgressScreen(texts: List<String>): Boolean {
-        if (isReservaScreen(texts) || hasOfferCard(texts)) return false
+    private fun isTripInProgressScreen(texts: List<String>, source: String = ""): Boolean {
+        if (isReservaScreen(texts) || (hasOfferCard(texts) && hasAcceptButton(texts))) return false
         for (t in texts) {
             val s = t.lowercase().trim()
-            if (tripEndRe.containsMatchIn(s) ||
+            if (s.contains("deslize para finalizar") ||
+                tripEndRe.containsMatchIn(s) ||
                 s.contains("finalizar viagem") ||
                 s.contains("finalizar corrida") ||
                 s.contains("encerrar viagem") ||
@@ -1714,7 +1732,25 @@ class OfferAccessibilityService : AccessibilityService() {
             s.contains("passageiro embarcou") || s.startsWith("embarcar passageiro")
     }
 
-    private fun matchesTripEnd(raw: String): Boolean = tripEndRe.containsMatchIn(raw.lowercase().trim())
+    private fun matchesTripEnd(raw: String): Boolean {
+        val s = raw.lowercase().trim()
+        // inDrive: toque no botão "Viagem concluída" encerra a corrida
+        return tripEndRe.containsMatchIn(s) || s == "viagem concluída" || s == "viagem concluida"
+    }
+
+    private fun matchesArrived(raw: String): Boolean {
+        val s = raw.lowercase().trim()
+        return s == "estou aqui" || s == "cheguei" || s.startsWith("cheguei ao") || s.startsWith("cheguei no")
+    }
+
+    /** Já no embarque: esperando o passageiro / pronto para iniciar (pedido de PIN, "Iniciar corrida"). */
+    private fun isArrivedScreen(texts: List<String>): Boolean = texts.any { t ->
+        val s = t.lowercase().trim()
+        s.contains("aguardando passageir") || s.contains("esperando passageir") || s.contains("esperando o passageir") ||
+            s.contains("passageiro foi avisado") || s.contains("passageiro notificado") ||
+            s.contains("pin do passageiro") || s.contains("código do passageiro") || s.contains("codigo do passageiro") ||
+            s.contains("digite o pin") || s.contains("insira o pin")
+    }
 
     /**
      * Notificação de corrida ACEITA. Chamada apenas quando o histórico registrou um aceite novo
@@ -1808,9 +1844,14 @@ class OfferAccessibilityService : AccessibilityService() {
      * já em andamento (oferta encadeada) — essa tarja permanece até o toque, o timer ou o clique em Aceitar/Recusar.
      * Operações de histórico (parse/gravação de JSON) rodam fora da main thread.
      */
-    private fun handleTripActiveScreen(source: String) {
+    private fun handleTripActiveScreen(source: String, texts: List<String> = emptyList()) {
         val platformKey = source.lowercase().trim()
         val now = System.currentTimeMillis()
+        // Chegada ao embarque visível na tela ("aguardando passageiro", "Iniciar corrida", PIN...)
+        if (isArrivedScreen(texts) && now - (lastArrivedHandledAt[platformKey] ?: 0L) > 10_000L) {
+            lastArrivedHandledAt[platformKey] = now
+            ioExecutor.execute { store.markArrived(source, now, "tela") }
+        }
         val prevTripSeen = lastTripScreenAt[platformKey] ?: 0L
         lastTripScreenAt[platformKey] = now
 
@@ -1827,17 +1868,23 @@ class OfferAccessibilityService : AccessibilityService() {
         if (!isTransition) return
 
         if (source.equals("inDrive", ignoreCase = true)) {
-            handleInDriveAccepted(now)
+            handleInDriveAccepted(now, texts)
             return
         }
 
-        // Transição para a tela "a caminho do embarque" logo após uma oferta = ACEITE (clique não capturado)
+        // Transição para a tela "a caminho do embarque" logo após uma oferta = ACEITE.
+        // 99: o aceite é um toque em QUALQUER região do card (sem texto "Aceitar") — o instante exato é o do
+        // toque que antecedeu a navegação para o embarque.
         val lastPrice = lastPrices[platformKey]
         val offerIsRecent = offerTime > 0L && now - offerTime < 75_000L
         if (!offerIsRecent || lastPrice == null || lastPrice <= 0.0) return
+        val tapAt = lastUserClickAt[platformKey] ?: 0L
+        val acceptedByTap = tapAt >= offerTime && now - tapAt < 20_000L
+        val acceptedAt = if (acceptedByTap) tapAt else now
+        val via = if (acceptedByTap) "clique" else "tela"
         ioExecutor.execute {
             try {
-                val acceptedItem = store.markAccepted(source, lastPrice, now, "tela")
+                val acceptedItem = store.markAccepted(source, lastPrice, acceptedAt, via, windowMs = 75_000L + (now - acceptedAt))
                 // Notificação SOMENTE quando um aceite novo foi de fato registrado
                 if (acceptedItem != null) notifyAcceptedRide(platformKey, source, acceptedItem)
             } catch (e: Exception) {
@@ -1851,9 +1898,11 @@ class OfferAccessibilityService : AccessibilityService() {
      * Registra o aceite com o VALOR COMBINADO (última contra-oferta) na oferta lida; se ela não foi lida,
      * cria o registro a partir do card tocado na lista. Depois mostra a notificação com os mapas.
      */
-    private fun handleInDriveAccepted(now: Long) {
+    private fun handleInDriveAccepted(now: Long, texts: List<String> = emptyList()) {
         val pending = pendingInDriveRide?.takeIf { now - it.at < 10 * 60_000L }
-        val bid = lastPrices["indrive"]
+        // Valor COMBINADO exibido na tela da corrida aceita ("R$ 20 · Dinheiro"); senão, última contra-oferta
+        val screenPrice = parseInDriveAgreedPrice(texts)
+        val bid = screenPrice ?: lastPrices["indrive"]
         val prices = listOfNotNull(pending?.price, bid, lastOffers["indrive"]?.price)
         if (prices.isEmpty()) {
             // Sem nenhum valor de referência (ex: app reiniciado com a corrida já em andamento):
@@ -1890,6 +1939,13 @@ class OfferAccessibilityService : AccessibilityService() {
             }
         }
     }
+
+    private val inDriveAgreedPriceRe = Regex(
+        """R\$\s*(\d+(?:[.,]\d{1,2})?)\s*[·•.\-–|]\s*(?:dinheiro|pix|cart[ãa]o)""", RegexOption.IGNORE_CASE
+    )
+
+    private fun parseInDriveAgreedPrice(texts: List<String>): Double? =
+        inDriveAgreedPriceRe.find(texts.joinToString(" | "))?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
 
     private fun parseInDriveCardTap(texts: List<String>): PendingInDriveRide? {
         val joined = texts.joinToString(" | ")

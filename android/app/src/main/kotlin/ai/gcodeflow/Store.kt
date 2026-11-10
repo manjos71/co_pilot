@@ -307,6 +307,7 @@ class Store(context: Context) {
         private const val MAX_HISTORY = 200
         private val LIFECYCLE_KEYS = listOf(
             "reservation", "acceptedAt", "acceptedAtText", "acceptedVia",
+            "arrivedAt", "arrivedAtText", "arrivedVia", "offerPrice",
             "tripStartedAt", "tripStartedAtText", "tripStartedVia",
             "tripEndedAt", "tripEndedAtText", "actualDurationMin", "durationDiffMin", "durationArrow",
         )
@@ -446,6 +447,9 @@ class Store(context: Context) {
             .put("acceptedAt", JSONObject.NULL)
             .put("acceptedAtText", JSONObject.NULL)
             .put("acceptedVia", JSONObject.NULL)
+            .put("arrivedAt", JSONObject.NULL)
+            .put("arrivedAtText", JSONObject.NULL)
+            .put("arrivedVia", JSONObject.NULL)
             .put("tripStartedAt", JSONObject.NULL)
             .put("tripStartedAtText", JSONObject.NULL)
             .put("tripStartedVia", JSONObject.NULL)
@@ -514,6 +518,31 @@ class Store(context: Context) {
         val kind = if (o.optBoolean("reservation", false)) "RESERVA" else "corrida"
         android.util.Log.i("CoPilot", "🚗 INÍCIO da $kind registrado: $source R$ ${o.optDouble("price", 0.0)} em ${formatDateTime(atMs)} (via $via)")
         return o.optLong("time", 0L)
+    }
+
+    /**
+     * CHEGADA ao embarque ("Cheguei" na 99/Uber, "Estou aqui" no inDrive). Alvo: corrida ACEITA mais recente
+     * (até 3h; reservas até 14 dias) que ainda não chegou, não iniciou e não terminou.
+     */
+    @Synchronized
+    fun markArrived(source: String, atMs: Long = System.currentTimeMillis(), via: String = "tela"): Boolean {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (!o.optString("source", "").equals(source, ignoreCase = true)) continue
+            if (!o.optBoolean("accepted", false)) continue
+            val age = atMs - o.optLong("time", 0L)
+            val limit = if (o.optBoolean("reservation", false)) 14 * 24 * 3600_000L else 3 * 3600_000L
+            if (age > limit) continue
+            val done = { k: String -> !o.isNull(k) && o.optLong(k, 0L) > 0L }
+            // A corrida aceita mais recente decide
+            if (done("arrivedAt") || done("tripStartedAt") || done("tripEndedAt")) return false
+            o.put("arrivedAt", atMs).put("arrivedAtText", formatDateTime(atMs)).put("arrivedVia", via)
+            prefs.edit().putString("history", arr.toString()).apply()
+            android.util.Log.i("CoPilot", "📍 CHEGADA ao embarque registrada: $source R$ ${o.optDouble("price", 0.0)} em ${formatDateTime(atMs)} (via $via)")
+            return true
+        }
+        return false
     }
 
     /** true se a oferta (pelo "time") é uma reserva agendada. */
@@ -835,6 +864,9 @@ class Store(context: Context) {
                 "acceptedAt" to if (o.isNull("acceptedAt")) null else o.optLong("acceptedAt"),
                 "acceptedAtText" to if (o.isNull("acceptedAtText")) null else o.optString("acceptedAtText"),
                 "acceptedVia" to if (o.isNull("acceptedVia")) null else o.optString("acceptedVia"),
+                "arrivedAt" to if (o.isNull("arrivedAt")) null else o.optLong("arrivedAt"),
+                "arrivedVia" to if (o.isNull("arrivedVia")) null else o.optString("arrivedVia"),
+                "offerPrice" to if (o.isNull("offerPrice")) null else o.optDouble("offerPrice"),
                 "tripStartedAt" to if (o.isNull("tripStartedAt")) null else o.optLong("tripStartedAt"),
                 "tripStartedAtText" to if (o.isNull("tripStartedAtText")) null else o.optString("tripStartedAtText"),
                 "tripStartedVia" to if (o.isNull("tripStartedVia")) null else o.optString("tripStartedVia"),

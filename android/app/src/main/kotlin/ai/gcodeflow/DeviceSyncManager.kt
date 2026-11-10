@@ -61,7 +61,26 @@ object DeviceSyncManager {
         }
     }
 
-    fun getLocalIpAddress(): String? {
+    /** Todos os IPv4 privados do aparelho (Wi-Fi e hotspot: 192.168.x, 10.x, 172.16-31.x). */
+    fun getLocalIpAddresses(): List<String> {
+        return try {
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                .filter { !it.isLoopback && it.isUp }
+                .flatMap { it.inetAddresses.toList() }
+                .filterIsInstance<Inet4Address>()
+                .filter { it.isSiteLocalAddress && !it.isLoopbackAddress }
+                .mapNotNull { it.hostAddress }
+                .distinct()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    fun getLocalIpAddress(): String? = getLocalIpAddresses().firstOrNull { it.startsWith("192.168.") }
+        ?: getLocalIpAddresses().firstOrNull()
+
+    @Suppress("unused")
+    private fun getLocalIpAddressLegacy(): String? {
         return try {
             val interfaces = NetworkInterface.getNetworkInterfaces()?.toList() ?: emptyList()
             for (ni in interfaces) {
@@ -100,7 +119,10 @@ object DeviceSyncManager {
         }
 
         thread(name = "BTSyncThread") {
-            val syncCompleted = AtomicBoolean(false)
+            val outcome = Outcome(callback)
+            val syncCompleted = object {
+                fun get() = outcome.isDone
+            }
             var serverSocket1: BluetoothServerSocket? = null
             var serverSocket2: BluetoothServerSocket? = null
 
@@ -122,12 +144,12 @@ object DeviceSyncManager {
                     thread(name = name) {
                         try {
                             val socket = ss.accept(TIMEOUT_MS)
-                            if (socket != null && syncCompleted.compareAndSet(false, true)) {
+                            if (socket != null) {
+                                // Toda conexão recebida é atendida (antes, a 2ª era ignorada sem fechar e o outro
+                                // aparelho ficava esperando para sempre quando as conexões se cruzavam)
                                 handleSocketExchange(socket.inputStream, socket.outputStream, store, "Bluetooth") { res ->
                                     try { socket.close() } catch (_: Throwable) {}
-                                    try { serverSocket1?.close() } catch (_: Throwable) {}
-                                    try { serverSocket2?.close() } catch (_: Throwable) {}
-                                    callback(res)
+                                    outcome.report(res)
                                 }
                             }
                         } catch (t: Throwable) {
@@ -164,14 +186,17 @@ object DeviceSyncManager {
                 }
 
                 if (targetDevices.isEmpty() && serverSocket1 == null && serverSocket2 == null) {
-                    callback(
+                    outcome.report(
                         mapOf(
                             "success" to false,
                             "message" to "Nenhum celular ou tablet pareado encontrado no Bluetooth. Pareie o celular e o tablet no Bluetooth do Android."
                         )
                     )
+                    outcome.finish("")
                     return@thread
                 }
+                // Descoberta ativa deixa a conexão RFCOMM lenta/instável
+                try { adapter.cancelDiscovery() } catch (_: Throwable) {}
 
                 // 3. Tenta conexão como cliente em loop por até 15 segundos ou até conectar
                 val startClient = System.currentTimeMillis()
@@ -190,15 +215,13 @@ object DeviceSyncManager {
                                     device.createRfcommSocketToServiceRecord(uuid)
                                 }
                                 clientSocket.connect()
-                                if (clientSocket.isConnected && syncCompleted.compareAndSet(false, true)) {
+                                if (clientSocket.isConnected) {
                                     connectedClient = true
-                                    try { serverSocket1?.close() } catch (_: Throwable) {}
-                                    try { serverSocket2?.close() } catch (_: Throwable) {}
                                     handleSocketExchange(clientSocket.inputStream, clientSocket.outputStream, store, "Bluetooth") { res ->
                                         try { clientSocket.close() } catch (_: Throwable) {}
-                                        callback(res)
+                                        outcome.report(res)
                                     }
-                                    break
+                                    if (outcome.isDone) break
                                 }
                             } catch (t: Throwable) {
                                 Log.d(TAG, "Tentativa em ${device.name} falhou: ${t.message}")
@@ -210,34 +233,21 @@ object DeviceSyncManager {
                 }
 
                 // Se o cliente não conectou e o servidor ainda está aguardando, espera até TIMEOUT_MS
-                if (!connectedClient && !syncCompleted.get()) {
+                if (!syncCompleted.get()) {
                     val startWait = System.currentTimeMillis()
                     while (!syncCompleted.get() && (System.currentTimeMillis() - startWait) < TIMEOUT_MS) {
                         Thread.sleep(500)
                     }
-                    if (syncCompleted.compareAndSet(false, true)) {
-                        try { serverSocket1?.close() } catch (_: Throwable) {}
-                        try { serverSocket2?.close() } catch (_: Throwable) {}
-                        callback(
-                            mapOf(
-                                "success" to false,
-                                "message" to "Tempo esgotado. Verifique se o outro aparelho também abriu o Amigão e tocou em Sincronizar."
-                            )
-                        )
-                    }
                 }
+                try { serverSocket1?.close() } catch (_: Throwable) {}
+                try { serverSocket2?.close() } catch (_: Throwable) {}
+                outcome.finish("Tempo esgotado. Verifique se o outro aparelho também abriu o Amigão e tocou em Sincronizar.")
             } catch (t: Throwable) {
                 Log.e(TAG, "Erro geral no Bluetooth Sync: ${t.message}", t)
-                if (syncCompleted.compareAndSet(false, true)) {
-                    try { serverSocket1?.close() } catch (_: Throwable) {}
-                    try { serverSocket2?.close() } catch (_: Throwable) {}
-                    callback(
-                        mapOf(
-                            "success" to false,
-                            "message" to "Erro ao sincronizar via Bluetooth: ${t.message}"
-                        )
-                    )
-                }
+                try { serverSocket1?.close() } catch (_: Throwable) {}
+                try { serverSocket2?.close() } catch (_: Throwable) {}
+                outcome.report(mapOf("success" to false, "message" to "Erro ao sincronizar via Bluetooth: ${t.message}"))
+                outcome.finish("")
             }
         }
     }
@@ -249,135 +259,105 @@ object DeviceSyncManager {
         callback: (Map<String, Any?>) -> Unit
     ) {
         thread(name = "WifiSyncThread") {
-            val syncCompleted = AtomicBoolean(false)
+            val outcome = Outcome(callback)
             var serverSocket: ServerSocket? = null
+            val pool = Executors.newFixedThreadPool(32)
+
+            fun exchange(socket: Socket, remember: Boolean) {
+                try { socket.soTimeout = TIMEOUT_MS } catch (_: Throwable) {}
+                val remoteIp = socket.inetAddress?.hostAddress
+                handleSocketExchange(socket.getInputStream(), socket.getOutputStream(), store, "Wi-Fi") { res ->
+                    try { socket.close() } catch (_: Throwable) {}
+                    if (res["success"] == true && remember && !remoteIp.isNullOrEmpty()) {
+                        // Guarda o IP do outro aparelho para conexões instantâneas nas próximas vezes
+                        store.save(store.settings().copy(peerSyncIp = remoteIp))
+                    }
+                    outcome.report(res)
+                }
+            }
 
             try {
-                // 1. Inicia ServerSocket na porta 8988
+                // 1. Servidor: atende TODA conexão recebida (conexões cruzadas não ficam penduradas)
                 try {
-                    serverSocket = ServerSocket(WIFI_SYNC_PORT).apply { soTimeout = TIMEOUT_MS }
+                    serverSocket = ServerSocket().apply {
+                        reuseAddress = true
+                        soTimeout = 1000
+                        bind(InetSocketAddress(WIFI_SYNC_PORT))
+                    }
                 } catch (e: Throwable) {
                     Log.w(TAG, "Falha ao criar ServerSocket Wi-Fi: ${e.message}")
                 }
-
-                if (serverSocket != null) {
-                    val ss = serverSocket
+                serverSocket?.let { ss ->
                     thread(name = "WifiServerAccept") {
-                        try {
-                            val socket = ss.accept()
-                            if (socket != null && syncCompleted.compareAndSet(false, true)) {
-                                val remoteIp = socket.inetAddress?.hostAddress
-                                if (!remoteIp.isNullOrEmpty()) {
-                                    // Salva automaticamente o IP do outro aparelho para próximas conexões instantâneas
-                                    store.save(store.settings().copy(peerSyncIp = remoteIp))
-                                }
-                                handleSocketExchange(socket.getInputStream(), socket.getOutputStream(), store, "Wi-Fi") { res ->
-                                    try { socket.close() } catch (_: Throwable) {}
-                                    try { ss.close() } catch (_: Throwable) {}
-                                    callback(res)
-                                }
+                        val start = System.currentTimeMillis()
+                        while (!outcome.isDone && System.currentTimeMillis() - start < TIMEOUT_MS + 15000) {
+                            try {
+                                val socket = ss.accept()
+                                thread(name = "WifiServerExchange") { exchange(socket, remember = true) }
+                            } catch (_: java.net.SocketTimeoutException) {
+                            } catch (t: Throwable) {
+                                Log.d(TAG, "Wifi accept encerrado: ${t.message}")
+                                break
                             }
-                        } catch (t: Throwable) {
-                            Log.d(TAG, "Wifi accept encerrado: ${t.message}")
                         }
                     }
                 }
 
-                // 2. Determina IP local, Gateway e candidatos a conectar
-                val localIp = getLocalIpAddress()
-                val gatewayIp = getGatewayIp(context)
+                // 2. Candidatos: IP salvo/informado, hotspot, gateway e a sub-rede /24 INTEIRA (em paralelo)
+                val localIps = getLocalIpAddresses()
                 val targetIps = linkedSetOf<String>()
-
-                // Dica manual informada pelo usuário ou IP previamente salvo
                 val configuredPeerIp = peerIpHint?.trim()?.takeIf { it.isNotBlank() } ?: store.settings().peerSyncIp
-                if (!configuredPeerIp.isNullOrEmpty() && configuredPeerIp != localIp) {
-                    targetIps.add(configuredPeerIp)
+                if (!configuredPeerIp.isNullOrEmpty()) targetIps.add(configuredPeerIp)
+                targetIps.add("192.168.43.1")
+                getGatewayIp(context)?.let { targetIps.add(it) }
+                for (ip in localIps) {
+                    val prefix = ip.substringBeforeLast(".") + "."
+                    for (i in 1..254) targetIps.add(prefix + i)
                 }
+                targetIps.removeAll(localIps.toSet())
+                Log.i(TAG, "Wi-Fi sync: IPs locais=$localIps, ${targetIps.size} candidatos")
 
-                // Hotspot padrão Android
-                if (localIp != "192.168.43.1") {
-                    targetIps.add("192.168.43.1")
-                }
-
-                // Gateway
-                if (!gatewayIp.isNullOrEmpty() && gatewayIp != localIp) {
-                    targetIps.add(gatewayIp)
-                }
-
-                // Se temos local IP (ex: 192.168.15.3), adiciona também varredura inteligente da sub-rede local
-                if (localIp != null && localIp.contains(".")) {
-                    val prefix = localIp.substringBeforeLast(".") + "."
-                    // Adiciona IPs mais comuns de celulares na rede doméstica/automotiva
-                    for (i in 2..20) {
-                        val cand = prefix + i
-                        if (cand != localIp) targetIps.add(cand)
-                    }
-                    for (i in 100..115) {
-                        val cand = prefix + i
-                        if (cand != localIp) targetIps.add(cand)
-                    }
-                }
-
-                // Tenta conectar como cliente aos candidatos em loop por até 12 segundos
+                // 3. Cliente: varre todos os candidatos em paralelo, repetindo até ~15s
                 val startClient = System.currentTimeMillis()
-                var connectedClient = false
-
-                val executor = Executors.newFixedThreadPool(8)
-                while (!syncCompleted.get() && (System.currentTimeMillis() - startClient) < 12000) {
-                    for (ip in targetIps) {
-                        if (syncCompleted.get()) break
-                        try {
-                            val socket = Socket()
-                            socket.connect(InetSocketAddress(ip, WIFI_SYNC_PORT), 400)
-                            if (socket.isConnected && syncCompleted.compareAndSet(false, true)) {
-                                connectedClient = true
-                                // Salva IP com sucesso
-                                store.save(store.settings().copy(peerSyncIp = ip))
-                                try { serverSocket?.close() } catch (_: Throwable) {}
-                                handleSocketExchange(socket.getInputStream(), socket.getOutputStream(), store, "Wi-Fi") { res ->
-                                    try { socket.close() } catch (_: Throwable) {}
-                                    callback(res)
-                                }
-                                break
-                            }
-                        } catch (_: Throwable) {}
+                while (!outcome.isDone && System.currentTimeMillis() - startClient < 15000) {
+                    val futures = targetIps.map { ip ->
+                        pool.submit {
+                            if (outcome.isDone) return@submit
+                            try {
+                                val socket = Socket()
+                                socket.connect(InetSocketAddress(ip, WIFI_SYNC_PORT), 350)
+                                exchange(socket, remember = true)
+                            } catch (_: Throwable) {}
+                        }
                     }
-                    if (connectedClient || syncCompleted.get()) break
-                    Thread.sleep(1000)
+                    futures.forEach { f -> try { f.get(TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS) } catch (_: Throwable) {} }
+                    if (!outcome.isDone) Thread.sleep(800)
                 }
-                executor.shutdown()
 
-                // Aguarda o servidor caso a conexão de cliente não tenha encontrado
-                if (!connectedClient && !syncCompleted.get()) {
-                    val startWait = System.currentTimeMillis()
-                    while (!syncCompleted.get() && (System.currentTimeMillis() - startWait) < TIMEOUT_MS) {
-                        Thread.sleep(500)
-                    }
-                    if (syncCompleted.compareAndSet(false, true)) {
-                        try { serverSocket?.close() } catch (_: Throwable) {}
-                        callback(
-                            mapOf(
-                                "success" to false,
-                                "message" to "Tempo esgotado no Wi-Fi. Certifique-se de que ambos aparelhos tocaram em 'Sincronizar' ou informe o IP do outro aparelho."
-                            )
-                        )
-                    }
+                // 4. Sem sucesso como cliente: o outro aparelho ainda pode conectar no servidor
+                val startWait = System.currentTimeMillis()
+                while (!outcome.isDone && System.currentTimeMillis() - startWait < TIMEOUT_MS) {
+                    Thread.sleep(500)
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "Erro no Wi-Fi Sync: ${t.message}", t)
-                if (syncCompleted.compareAndSet(false, true)) {
-                    try { serverSocket?.close() } catch (_: Throwable) {}
-                    callback(
-                        mapOf(
-                            "success" to false,
-                            "message" to "Erro na sincronização Wi-Fi: ${t.message}"
-                        )
-                    )
-                }
+                outcome.report(mapOf("success" to false, "message" to "Erro na sincronização Wi-Fi: ${t.message}"))
+            } finally {
+                try { serverSocket?.close() } catch (_: Throwable) {}
+                pool.shutdownNow()
+                outcome.finish(
+                    "Tempo esgotado no Wi-Fi. Os dois aparelhos precisam estar na mesma rede e tocar em 'Sincronizar' " +
+                        "quase ao mesmo tempo (ou informe o IP do outro aparelho)."
+                )
             }
         }
     }
 
+    /**
+     * Troca os históricos. O ENVIO roda numa thread própria enquanto esta lê o histórico remoto:
+     * antes os dois lados enviavam tudo antes de ler e, com histórico maior que o buffer da conexão
+     * (Bluetooth: poucos KB), ambos travavam escrevendo para sempre.
+     */
     private fun handleSocketExchange(
         inputStream: java.io.InputStream,
         outputStream: java.io.OutputStream,
@@ -386,16 +366,21 @@ object DeviceSyncManager {
         callback: (Map<String, Any?>) -> Unit
     ) {
         try {
-            val dis = DataInputStream(inputStream)
-            val dos = DataOutputStream(outputStream)
+            val dis = DataInputStream(java.io.BufferedInputStream(inputStream))
+            val dos = DataOutputStream(java.io.BufferedOutputStream(outputStream))
 
-            // Envia cabeçalho mágico + tamanho + JSON local de histórico
-            val localJson = store.getHistoryRawJson()
-            val localBytes = localJson.toByteArray(Charsets.UTF_8)
-            dos.write(MAGIC_HEADER.toByteArray(Charsets.UTF_8))
-            dos.writeInt(localBytes.size)
-            dos.write(localBytes)
-            dos.flush()
+            val localBytes = store.getHistoryRawJson().toByteArray(Charsets.UTF_8)
+            val sendError = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+            val sender = thread(name = "SyncSender") {
+                try {
+                    dos.write(MAGIC_HEADER.toByteArray(Charsets.UTF_8))
+                    dos.writeInt(localBytes.size)
+                    dos.write(localBytes)
+                    dos.flush()
+                } catch (t: Throwable) {
+                    sendError.set(t)
+                }
+            }
 
             // Lê e valida cabeçalho mágico
             val magicBytes = ByteArray(MAGIC_HEADER.length)
@@ -415,8 +400,13 @@ object DeviceSyncManager {
             dis.readFully(remoteBytes)
             val remoteJson = String(remoteBytes, Charsets.UTF_8)
 
+            // Garante que o outro lado recebeu tudo antes de fechar a conexão
+            sender.join(TIMEOUT_MS.toLong())
+            sendError.get()?.let { throw it }
+
             // Mescla os dois históricos no Store local
             val (newMerged, total) = store.mergeHistoryJson(remoteJson)
+            Log.i(TAG, "Sync $methodLabel: enviados ${localBytes.size} bytes, recebidos $remoteLength bytes, $newMerged novos")
 
             val msg = if (newMerged > 0) {
                 "Sincronização via $methodLabel concluída! $newMerged novas corridas mescladas (Total: $total)."
@@ -440,6 +430,25 @@ object DeviceSyncManager {
                     "message" to "Erro durante a sincronização: ${t.message ?: "Conexão interrompida"}"
                 )
             )
+        }
+    }
+
+    /** Resultado único por sincronização: a 1ª troca BEM-SUCEDIDA responde; falhas só se nenhuma der certo. */
+    private class Outcome(private val callback: (Map<String, Any?>) -> Unit) {
+        private val done = AtomicBoolean(false)
+        private val lastFailure = java.util.concurrent.atomic.AtomicReference<Map<String, Any?>?>(null)
+        val isDone: Boolean get() = done.get()
+        fun report(res: Map<String, Any?>) {
+            if (res["success"] == true) {
+                if (done.compareAndSet(false, true)) callback(res)
+            } else {
+                lastFailure.set(res)
+            }
+        }
+        fun finish(timeoutMessage: String) {
+            if (done.compareAndSet(false, true)) {
+                callback(lastFailure.get() ?: mapOf("success" to false, "message" to timeoutMessage))
+            }
         }
     }
 

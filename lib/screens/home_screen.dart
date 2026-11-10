@@ -1520,10 +1520,20 @@ class OfferTile extends StatelessWidget {
               ),
             ),
           ],
-          if (offer.acceptedAt != null || offer.tripStartedAt != null || offer.tripEndedAt != null) ...[
+          if (offer.offerPrice != null && (offer.offerPrice! - offer.price).abs() >= 0.01) ...[
+            const SizedBox(height: 3),
+            Text(
+              'Valor combinado R\$ ${offer.price.toStringAsFixed(2).replaceAll('.', ',')} '
+              '(oferta inicial R\$ ${offer.offerPrice!.toStringAsFixed(2).replaceAll('.', ',')})',
+              style: const TextStyle(color: Neon.lime, fontSize: 11, fontWeight: FontWeight.w700),
+            ),
+          ],
+          if (offer.acceptedAt != null || offer.arrivedAt != null || offer.tripStartedAt != null || offer.tripEndedAt != null) ...[
             const SizedBox(height: 4),
             if (offer.acceptedAt != null)
               _lifecycleRow(Icons.check_circle_rounded, 'Aceita', offer.acceptedAt!, offer.acceptedVia, const Color(0xFF4ADE80)),
+            if (offer.arrivedAt != null)
+              _lifecycleRow(Icons.place_rounded, 'Chegada', offer.arrivedAt!, offer.arrivedVia, Neon.amber),
             if (offer.tripStartedAt != null)
               _lifecycleRow(Icons.play_circle_fill_rounded, 'Início', offer.tripStartedAt!, offer.tripStartedVia, Neon.cyan),
             if (offer.tripEndedAt != null)
