@@ -308,6 +308,7 @@ class Store(context: Context) {
         private val LIFECYCLE_KEYS = listOf(
             "reservation", "acceptedAt", "acceptedAtText", "acceptedVia",
             "arrivedAt", "arrivedAtText", "arrivedVia", "offerPrice",
+            "canceledAt", "canceledAtText", "canceledBy",
             "tripStartedAt", "tripStartedAtText", "tripStartedVia",
             "tripEndedAt", "tripEndedAtText", "actualDurationMin", "durationDiffMin", "durationArrow",
         )
@@ -498,7 +499,8 @@ class Store(context: Context) {
             if (!o.optString("source", "").equals(source, ignoreCase = true)) continue
             if (!o.optBoolean("accepted", false)) continue
             val started = !o.isNull("tripStartedAt") && o.optLong("tripStartedAt", 0L) > 0L
-            val ended = !o.isNull("tripEndedAt") && o.optLong("tripEndedAt", 0L) > 0L
+            val ended = (!o.isNull("tripEndedAt") && o.optLong("tripEndedAt", 0L) > 0L) ||
+                (o.has("canceledAt") && !o.isNull("canceledAt") && o.optLong("canceledAt", 0L) > 0L)
             val age = atMs - o.optLong("time", 0L)
             val isReservation = o.optBoolean("reservation", false)
             if (!isReservation) {
@@ -538,11 +540,55 @@ class Store(context: Context) {
             if (age > limit) continue
             val done = { k: String -> !o.isNull(k) && o.optLong(k, 0L) > 0L }
             // A corrida aceita mais recente decide
-            if (done("arrivedAt") || done("tripStartedAt") || done("tripEndedAt")) return false
+            if (done("arrivedAt") || done("tripStartedAt") || done("tripEndedAt") || done("canceledAt")) return false
             o.put("arrivedAt", atMs).put("arrivedAtText", formatDateTime(atMs)).put("arrivedVia", via)
             prefs.edit().putString("history", arr.toString()).apply()
             android.util.Log.i("CoPilot", "📍 CHEGADA ao embarque registrada: $source R$ ${o.optDouble("price", 0.0)} em ${formatDateTime(atMs)} (via $via)")
             return true
+        }
+        return false
+    }
+
+    /**
+     * CANCELAMENTO da corrida (pelo motorista ou pelo passageiro). Alvo: corrida ACEITA mais recente (até 3h;
+     * reservas até 14 dias) ainda não finalizada nem cancelada. [by]: "motorista" | "passageiro" | "desconhecido".
+     */
+    @Synchronized
+    fun markCanceled(source: String, atMs: Long = System.currentTimeMillis(), by: String = "desconhecido"): Boolean {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (!o.optString("source", "").equals(source, ignoreCase = true)) continue
+            if (!o.optBoolean("accepted", false)) continue
+            val age = atMs - o.optLong("time", 0L)
+            val limit = if (o.optBoolean("reservation", false)) 14 * 24 * 3600_000L else 3 * 3600_000L
+            if (age > limit) continue
+            val done = { k: String -> o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L }
+            if (done("tripEndedAt") || done("canceledAt")) return false
+            o.put("canceledAt", atMs).put("canceledAtText", formatDateTime(atMs)).put("canceledBy", by)
+            prefs.edit().putString("history", arr.toString()).apply()
+            android.util.Log.i("CoPilot", "❌ CANCELAMENTO registrado: $source R$ ${o.optDouble("price", 0.0)} em ${formatDateTime(atMs)} (por $by)")
+            return true
+        }
+        return false
+    }
+
+    /** Marca/desmarca manualmente (histórico) uma corrida como cancelada. Retorna o novo estado. */
+    @Synchronized
+    fun toggleCanceled(time: Long): Boolean {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (o.optLong("time", 0L) != time) continue
+            val canceled = o.has("canceledAt") && !o.isNull("canceledAt")
+            if (canceled) {
+                o.put("canceledAt", JSONObject.NULL).put("canceledAtText", JSONObject.NULL).put("canceledBy", JSONObject.NULL)
+            } else {
+                val now = System.currentTimeMillis()
+                o.put("canceledAt", now).put("canceledAtText", formatDateTime(now)).put("canceledBy", "manual")
+            }
+            prefs.edit().putString("history", arr.toString()).apply()
+            return !canceled
         }
         return false
     }
@@ -574,6 +620,7 @@ class Store(context: Context) {
             if (!o.optString("source", "").equals(source, ignoreCase = true)) continue
             if (!o.optBoolean("accepted", false)) continue
             if (!o.isNull("tripEndedAt") && o.optLong("tripEndedAt", 0L) > 0L) continue
+            if (o.has("canceledAt") && !o.isNull("canceledAt") && o.optLong("canceledAt", 0L) > 0L) continue
             val startedAt = if (!o.isNull("tripStartedAt")) o.optLong("tripStartedAt", 0L) else 0L
             if (startedAt > 0L && atMs - startedAt <= 6 * 3600_000L) {
                 target = o
@@ -872,6 +919,8 @@ class Store(context: Context) {
                 "acceptedAtText" to if (o.isNull("acceptedAtText")) null else o.optString("acceptedAtText"),
                 "acceptedVia" to if (o.isNull("acceptedVia")) null else o.optString("acceptedVia"),
                 "arrivedAt" to if (o.isNull("arrivedAt")) null else o.optLong("arrivedAt"),
+                "canceledAt" to if (!o.has("canceledAt") || o.isNull("canceledAt")) null else o.optLong("canceledAt"),
+                "canceledBy" to if (!o.has("canceledBy") || o.isNull("canceledBy")) null else o.optString("canceledBy"),
                 "arrivedVia" to if (o.isNull("arrivedVia")) null else o.optString("arrivedVia"),
                 "offerPrice" to if (o.isNull("offerPrice")) null else o.optDouble("offerPrice"),
                 "tripStartedAt" to if (o.isNull("tripStartedAt")) null else o.optLong("tripStartedAt"),

@@ -86,6 +86,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
         return false;
       case 'manual':
         return o.manual;
+      case 'canceled':
+        return o.isCanceled;
       case 'good':
         return o.overallStatus.toUpperCase() == 'GOOD';
       case 'regular':
@@ -362,6 +364,20 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 ),
                 onTap: () => Navigator.pop(ctx, 'toggle'),
               ),
+              if (!item.isBonus && item.accepted)
+                ListTile(
+                  leading: Icon(
+                    item.isCanceled ? Icons.undo_rounded : Icons.cancel_outlined,
+                    color: const Color(0xFFF87171),
+                    size: 24,
+                  ),
+                  title: Text(
+                    item.isCanceled ? 'Desmarcar Cancelamento' : 'Marcar como Cancelada',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                  ),
+                  subtitle: const Text('Corrida aceita que foi cancelada', style: TextStyle(color: Neon.textDim, fontSize: 12)),
+                  onTap: () => Navigator.pop(ctx, 'cancel'),
+                ),
               if (!item.isBonus) const Divider(color: Colors.white12),
               ListTile(
                 leading: const Icon(Icons.delete_outline, color: Neon.red, size: 24),
@@ -381,7 +397,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
       ),
     );
 
-    if (action == 'toggle') {
+    if (action == 'cancel') {
+      await Native.toggleCanceled(item.time);
+      await _load();
+    } else if (action == 'toggle') {
       await _toggleAccepted(item);
     } else if (action == 'delete') {
       await _deleteItem(item);
@@ -609,6 +628,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   activeColor: Neon.lime,
                   icon: Icons.check_box_rounded,
                 ),
+                if (_countForStatus('canceled') > 0)
+                  _buildFilterChip(
+                    id: 'canceled',
+                    label: 'Canceladas',
+                    count: _countForStatus('canceled'),
+                    activeColor: const Color(0xFFF87171),
+                    icon: Icons.cancel_outlined,
+                  ),
                 if (_countForStatus('bonus') > 0)
                   _buildFilterChip(
                     id: 'bonus',

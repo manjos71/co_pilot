@@ -60,6 +60,8 @@ class OfferAccessibilityService : AccessibilityService() {
     private val lastTripEndedHandledAt = ConcurrentHashMap<String, Long>()
     private val lastTripStartHandledAt = ConcurrentHashMap<String, Long>()
     private val lastArrivedHandledAt = ConcurrentHashMap<String, Long>()
+    private val lastCancelClickAt = ConcurrentHashMap<String, Long>()
+    private val lastCanceledHandledAt = ConcurrentHashMap<String, Long>()
     private val lastScanLogSig = ConcurrentHashMap<String, Int>()
     /** Último instante em que o botão "Viagem concluída" do inDrive estava na tela (viagem em andamento). */
     @Volatile
@@ -360,7 +362,11 @@ class OfferAccessibilityService : AccessibilityService() {
             event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             val evText = (event.text.joinToString(" ") + " " + (event.contentDescription ?: "")).lowercase()
-            if (isAcceptedNotice(evText)) {
+            if (isCanceledNotice(evText)) {
+                android.util.Log.i("CoPilot", "📣 Aviso de cancelamento em $source: \"${evText.trim().take(80)}\"")
+                val t = evText
+                scanHandler.post { handleCanceled(source, t) }
+            } else if (isAcceptedNotice(evText)) {
                 android.util.Log.i("CoPilot", "📣 Aviso de aceite em $source: \"${evText.trim().take(80)}\"")
                 val noticeTexts = listOf(evText)
                 scanHandler.post { handleAcceptedNotice(source, noticeTexts) }
@@ -659,6 +665,9 @@ class OfferAccessibilityService : AccessibilityService() {
 
             // Se a tela atual é a tela de corrida ativa / a caminho / embarque, marca a oferta anterior como aceita
             val isInDrive = source.equals("inDrive", ignoreCase = true)
+            // Cancelamento (motorista ou passageiro) em qualquer plataforma
+            val joinedLower = texts.joinToString(" | ").lowercase()
+            if (isCanceledNotice(joinedLower)) handleCanceled(source, joinedLower)
             // Chegada ao embarque pode aparecer em qualquer tela da corrida (ex: Uber "Embarque em ...")
             if (isArrivedScreen(texts)) handleArrivedScreen(source)
             if (isTripEndedScreen(texts, source)) {
@@ -1370,6 +1379,10 @@ class OfferAccessibilityService : AccessibilityService() {
                                                         // Diagnóstico: o que a 99 mostra logo após um toque (aceite = toque no card)
                                                         android.util.Log.d("CoPilot", "📋 99 após toque: ${ocrTexts.take(40)}")
                                                     }
+                                                    val ocrLower = ocrTexts.joinToString(" | ").lowercase()
+                                                    if (isCanceledNotice(ocrLower)) {
+                                                        mainHandler.post { handleCanceled("99", ocrLower) }
+                                                    }
                                                     if (isArrivedScreen(ocrTexts)) {
                                                         mainHandler.post { handleArrivedScreen("99") }
                                                     }
@@ -1511,6 +1524,11 @@ class OfferAccessibilityService : AccessibilityService() {
         // Clique em "Iniciar viagem" (passageiro embarcou): instante exato do INÍCIO da corrida
         val nodeText = clickNode?.text?.toString()
         val allClickTexts = if (nodeText != null) clickTexts + nodeText else clickTexts
+        // Toque em cancelar (motorista): o cancelamento é confirmado pela tela/aviso seguinte
+        if (allClickTexts.any { t -> val l = t.lowercase().trim(); l.contains("cancelar corrida") || l.contains("cancelar viagem") ||
+                l.contains("sim, cancelar") || l.contains("confirmar cancelamento") }) {
+            lastCancelClickAt[platformKey] = System.currentTimeMillis()
+        }
         // "Estou aqui" (inDrive) / "Cheguei" (Uber/99): CHEGADA ao embarque
         if (allClickTexts.any { matchesArrived(it) }) {
             val arrivedAt = System.currentTimeMillis()
@@ -1732,6 +1750,37 @@ class OfferAccessibilityService : AccessibilityService() {
         lastArrivedHandledAt[platformKey] = now
         ioExecutor.execute {
             try { store.markArrived(source, now, "tela") } catch (_: Exception) {}
+        }
+    }
+
+    // Cancelamento concluído (não o botão "Cancelar corrida", que só abre a confirmação)
+    private val canceledNoticeRe = Regex(
+        """você cancelou|voce cancelou|cancelad[oa] pel[oa] (?:passageir|usuári|usuari|cliente)|""" +
+            """(?:passageir[oa]|usuári[oa]|usuari[oa]|cliente) cancelou|\b(?:corrida|viagem|pedido) cancelad[oa]\b"""
+    )
+    private fun isCanceledNotice(lowerText: String): Boolean = canceledNoticeRe.containsMatchIn(lowerText)
+
+    /** Registra o cancelamento, apaga a notificação da plataforma e zera o estado da corrida em andamento. */
+    private fun handleCanceled(source: String, lowerText: String) {
+        val platformKey = source.lowercase().trim()
+        val now = System.currentTimeMillis()
+        if (now - (lastCanceledHandledAt[platformKey] ?: 0L) < 30_000L) return
+        lastCanceledHandledAt[platformKey] = now
+        val by = when {
+            lowerText.contains("você cancelou") || lowerText.contains("voce cancelou") -> "motorista"
+            Regex("""passageir|usuári|usuari|cliente""").containsMatchIn(lowerText) -> "passageiro"
+            now - (lastCancelClickAt[platformKey] ?: 0L) < 120_000L -> "motorista"
+            else -> "desconhecido"
+        }
+        lastTripScreenAt.remove(platformKey)
+        offerDuringTrip.remove(platformKey)
+        if (source.equals("inDrive", ignoreCase = true)) {
+            inDriveFinishButtonSeenAt = 0L
+            pendingInDriveRide = null
+        }
+        if (::notificationController.isInitialized) notificationController.cancel(source)
+        ioExecutor.execute {
+            try { store.markCanceled(source, now, by) } catch (_: Exception) {}
         }
     }
 

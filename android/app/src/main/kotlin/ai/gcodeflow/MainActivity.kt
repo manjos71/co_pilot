@@ -233,6 +233,15 @@ class MainActivity : FlutterActivity() {
                     }.start()
                 }
 
+                "toggleCanceled" -> {
+                    val time = (call.argument<Number>("time"))?.toLong() ?: 0L
+                    val canceled = store.toggleCanceled(time)
+                    if (canceled) {
+                        sendBroadcast(Intent("ai.gcodeflow.CANCEL_NOTIFICATION").apply { setPackage(packageName) })
+                    }
+                    result.success(canceled)
+                }
+
                 "addManualHistoryEntry" -> {
                     val data = call.arguments as? Map<*, *>
                     if (data == null) {

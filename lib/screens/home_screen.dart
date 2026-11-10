@@ -1528,7 +1528,7 @@ class OfferTile extends StatelessWidget {
               style: const TextStyle(color: Neon.lime, fontSize: 11, fontWeight: FontWeight.w700),
             ),
           ],
-          if (offer.acceptedAt != null || offer.arrivedAt != null || offer.tripStartedAt != null || offer.tripEndedAt != null) ...[
+          if (offer.acceptedAt != null || offer.arrivedAt != null || offer.tripStartedAt != null || offer.tripEndedAt != null || offer.canceledAt != null) ...[
             const SizedBox(height: 4),
             if (offer.acceptedAt != null)
               _lifecycleRow(Icons.check_circle_rounded, 'Aceita', offer.acceptedAt!, offer.acceptedVia, const Color(0xFF4ADE80)),
@@ -1538,6 +1538,18 @@ class OfferTile extends StatelessWidget {
               _lifecycleRow(Icons.play_circle_fill_rounded, 'Início', offer.tripStartedAt!, offer.tripStartedVia, Neon.cyan),
             if (offer.tripEndedAt != null)
               _lifecycleRow(Icons.flag_rounded, 'Fim', offer.tripEndedAt!, null, Colors.white70),
+            if (offer.canceledAt != null)
+              _lifecycleRow(
+                Icons.cancel_rounded,
+                offer.canceledBy == 'passageiro'
+                    ? 'Cancelada pelo passageiro'
+                    : offer.canceledBy == 'motorista'
+                        ? 'Cancelada por você'
+                        : 'Cancelada',
+                offer.canceledAt!,
+                offer.canceledBy == 'manual' ? 'manual' : null,
+                const Color(0xFFF87171),
+              ),
           ],
           if (offer.actualDurationMin != null) ...[
             const SizedBox(height: 6),

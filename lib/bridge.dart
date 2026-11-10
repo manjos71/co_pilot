@@ -305,6 +305,8 @@ class OfferRecord {
     this.acceptedVia,
     this.arrivedAt,
     this.arrivedVia,
+    this.canceledAt,
+    this.canceledBy,
     this.offerPrice,
     this.tripStartedAt,
     this.tripStartedVia,
@@ -345,6 +347,9 @@ class OfferRecord {
   final int? acceptedAt; // instante exato do aceite (clique em Aceitar / tela "a caminho")
   final String? acceptedVia; // 'clique' | 'tela' | 'manual'
   final int? arrivedAt; // chegada ao embarque ("Cheguei" / "Estou aqui")
+  final int? canceledAt; // cancelamento da corrida
+  final String? canceledBy; // 'motorista' | 'passageiro' | 'desconhecido' | 'manual'
+  bool get isCanceled => canceledAt != null;
   final String? arrivedVia;
   final double? offerPrice; // valor original da oferta quando o valor combinado é outro (contra-oferta inDrive)
   final int? tripStartedAt; // instante do início da viagem (passageiro a bordo)
@@ -418,6 +423,8 @@ class OfferRecord {
       acceptedVia: acceptedVia ?? this.acceptedVia,
       arrivedAt: arrivedAt,
       arrivedVia: arrivedVia,
+      canceledAt: canceledAt,
+      canceledBy: canceledBy,
       offerPrice: offerPrice,
       tripStartedAt: tripStartedAt ?? this.tripStartedAt,
       tripStartedVia: tripStartedVia ?? this.tripStartedVia,
@@ -461,6 +468,8 @@ class OfferRecord {
         acceptedAt: (m['acceptedAt'] as num?)?.toInt(),
         acceptedVia: m['acceptedVia'] as String?,
         arrivedAt: (m['arrivedAt'] as num?)?.toInt(),
+        canceledAt: (m['canceledAt'] as num?)?.toInt(),
+        canceledBy: m['canceledBy'] as String?,
         arrivedVia: m['arrivedVia'] as String?,
         offerPrice: (m['offerPrice'] as num?)?.toDouble(),
         tripStartedAt: (m['tripStartedAt'] as num?)?.toInt(),
@@ -544,6 +553,12 @@ class Native {
   static Future<int?> addManualHistoryEntry(Map<String, dynamic> data) async {
     final res = await _channel.invokeMethod<num>('addManualHistoryEntry', data);
     return res?.toInt();
+  }
+
+  /// Marca/desmarca manualmente uma corrida como cancelada. Retorna o novo estado.
+  static Future<bool> toggleCanceled(int time) async {
+    final res = await _channel.invokeMethod<bool>('toggleCanceled', {'time': time});
+    return res ?? false;
   }
 
   static Future<List<OfferRecord>> getHistory() async {
