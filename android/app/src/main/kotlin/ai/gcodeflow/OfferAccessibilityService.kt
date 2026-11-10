@@ -352,6 +352,19 @@ class OfferAccessibilityService : AccessibilityService() {
             if (fastDecline || fastAccept) return
         }
 
+        // Aviso "Corrida aceita" (Toast/mensagem central sobre as janelas): o texto chega no próprio evento de
+        // acessibilidade. É o sinal mais direto de aceite — a 99 (Flutter) nem gera evento de clique no card.
+        if (event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            val evText = (event.text.joinToString(" ") + " " + (event.contentDescription ?: "")).lowercase()
+            if (isAcceptedNotice(evText)) {
+                android.util.Log.i("CoPilot", "📣 Aviso de aceite em $source: \"${evText.trim().take(80)}\"")
+                val noticeTexts = listOf(evText)
+                scanHandler.post { handleAcceptedNotice(source, noticeTexts) }
+            }
+        }
+
         // 2. ARQUITETURA PRINT-FIRST DEDICADA À 99 MOTORISTA:
         // Como o app da 99 é construído em Flutter e não expõe nós de texto na árvore de acessibilidade nativa,
         // o print da tela é a FONTE PRIMÁRIA E ABSOLUTA de todas as informações.
@@ -1655,6 +1668,46 @@ class OfferAccessibilityService : AccessibilityService() {
         return hasPrice && hasActionOrLeg
     }
 
+    private fun isAcceptedNotice(lowerText: String): Boolean =
+        lowerText.contains("corrida aceita") || lowerText.contains("viagem aceita") ||
+            lowerText.contains("corrida confirmada") || lowerText.contains("pedido aceito")
+
+    /**
+     * Aviso explícito de aceite ("Corrida aceita"). Registra o aceite imediatamente (via "aviso"), mesmo sem
+     * transição de tela ainda — com proteção contra duplicidade (markAccepted só aceita uma vez por oferta).
+     */
+    private fun handleAcceptedNotice(source: String, texts: List<String>) {
+        val platformKey = source.lowercase().trim()
+        val now = System.currentTimeMillis()
+        if (::overlay.isInitialized && overlay.isShowing(source)) overlay.hide(source)
+        lastTripScreenAt[platformKey] = now
+        offerDuringTrip[platformKey] = false
+        if (source.equals("inDrive", ignoreCase = true)) {
+            handleInDriveAccepted(now, texts)
+            return
+        }
+        val lastPrice = lastPrices[platformKey]
+        val offerTime = lastOfferTimes[platformKey] ?: 0L
+        if (lastPrice == null || lastPrice <= 0.0 || now - offerTime > 120_000L) {
+            android.util.Log.w("CoPilot", "Aviso de aceite em $source sem oferta recente para registrar")
+            return
+        }
+        ioExecutor.execute {
+            try {
+                val acceptedItem = store.markAccepted(source, lastPrice, now, "aviso", windowMs = 120_000L)
+                if (acceptedItem != null) {
+                    if (lastOfferIsReservation[platformKey] == true) {
+                        store.markReservation(acceptedItem)
+                    } else {
+                        notifyAcceptedRide(platformKey, source, acceptedItem)
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("CoPilot", "Erro ao registrar aceite (aviso) de $source: ${e.message}")
+            }
+        }
+    }
+
     /** inDrive fora de corrida: lista de pedidos (abas inferiores) ou avaliação do passageiro. */
     private fun isInDriveIdleScreen(texts: List<String>): Boolean {
         val lower = texts.map { it.lowercase().trim() }
@@ -1689,6 +1742,10 @@ class OfferAccessibilityService : AccessibilityService() {
                 s.contains("embarque de") ||
                 s.contains("embarcar passageiro") ||
                 s.contains("local de embarque") ||
+                s.contains("corrida aceita") ||
+                s.contains("viagem aceita") ||
+                s.startsWith("chegue antes de") ||
+                s == "cancelar corrida" ||
                 s.contains("ponto de embarque") ||
                 s.contains("deslize para avisar") ||
                 s.contains("deslize quando chegar") ||
