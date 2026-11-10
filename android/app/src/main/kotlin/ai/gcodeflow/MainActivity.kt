@@ -225,7 +225,13 @@ class MainActivity : FlutterActivity() {
                     result.success(mapOf("success" to true))
                 }
 
-                "getHistory" -> result.success(store.history())
+                "getHistory" -> {
+                    // Leitura/conversão do histórico (até 200 itens) fora da main thread: travava a UI ~1,2s
+                    Thread {
+                        val h = try { store.history() } catch (e: Exception) { emptyList() }
+                        runOnUiThread { result.success(h) }
+                    }.start()
+                }
 
                 "addManualHistoryEntry" -> {
                     val data = call.arguments as? Map<*, *>
