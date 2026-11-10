@@ -82,6 +82,11 @@ class OfferAccessibilityService : AccessibilityService() {
     // Ofertas lidas por OCR (inDrive/99) são decididas aqui, sem esperar varreduras lentas na fila do scanHandler
     private val offerThread = android.os.HandlerThread("CoPilot-Offer").apply { start() }
     private val offerHandler = Handler(offerThread.looper)
+    // 99 (Print-First): fila e thread de OCR exclusivas — antes dividia fila com as varreduras lentas da
+    // Uber/inDrive e a thread de OCR com o inDrive e a gravação de prints (tarja atrasava ~4,6s)
+    private val ocr99Thread = android.os.HandlerThread("CoPilot-OCR99").apply { start() }
+    private val ocr99Handler = Handler(ocr99Thread.looper)
+    private val ocr99Executor = Executors.newSingleThreadExecutor()
     private val ioExecutor = Executors.newSingleThreadExecutor()
     @Volatile
     private var isCapturingScreenshot = false
@@ -339,11 +344,11 @@ class OfferAccessibilityService : AccessibilityService() {
             if (nowOcr >= ocrDismissedUntil) {
                 if (!isScanning99Ocr && (nowOcr - last99OcrScanAt > 350L)) {
                     last99OcrScanAt = nowOcr
-                    scanHandler.post { scan99ViaOcr(ocrBoundsFor("99")) }
+                    ocr99Handler.post { scan99ViaOcr(ocrBoundsFor("99")) }
                     // Se for notificação ou mudança de estado de janela da 99, agenda scan secundário para compensar a animação de subida do card
                     if (event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED ||
                         event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-                        scanHandler.postDelayed({
+                        ocr99Handler.postDelayed({
                             if (!isScanning99Ocr) {
                                 scan99ViaOcr(ocrBoundsFor("99"))
                             } else {
@@ -631,7 +636,10 @@ class OfferAccessibilityService : AccessibilityService() {
             // (ex: redespacho da Uber). Contar leituras falhava: leituras parciais durante a animação do card
             // somavam 5 em ~0,6s e a mesma oferta piscava/reabria a cada ~2s.
             val seenAt = lastOfferSeenAt[platformKey] ?: 0L
-            if (count >= 5 && now - seenAt >= OFFER_GONE_RELEASE_MS) {
+            // inDrive: a oferta é lida por OCR — a árvore de acessibilidade nunca a "vê". Enquanto a mesma
+            // corrida continuar selecionada, não libera (antes a tarja reabria a cada ~5s para a mesma corrida).
+            val inDriveRideStillSelected = source.equals("inDrive", ignoreCase = true) && currentInDriveRideKey != null
+            if (count >= 5 && now - seenAt >= OFFER_GONE_RELEASE_MS && !inDriveRideStillSelected) {
                 lastSignatures.remove(platformKey)
                 nullScansCount[platformKey] = 0
             }
@@ -1181,12 +1189,12 @@ class OfferAccessibilityService : AccessibilityService() {
                         val colorSpace = screenshotResult.colorSpace
                         val bitmap = Bitmap.wrapHardwareBuffer(hwBuffer, colorSpace)
                         if (bitmap != null) {
-                            ioExecutor.execute {
+                            ocr99Executor.execute {
                                 try {
                                     val softwareBitmap = bitmap.copy(Bitmap.Config.ARGB_8888, false)
                                     val image = InputImage.fromBitmap(softwareBitmap, 0)
                                     textRecognizer.process(image)
-                                        .addOnSuccessListener(ioExecutor) { visionText ->
+                                        .addOnSuccessListener(ocr99Executor) { visionText ->
                                             val ocrTexts = ArrayList<String>()
                                             val bitmapHeight = softwareBitmap.height
                                             for (block in visionText.textBlocks) {
@@ -1295,7 +1303,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                             isScanning99Ocr = false
                                             checkPending99Scan()
                                         }
-                                        .addOnFailureListener(ioExecutor) {
+                                        .addOnFailureListener(ocr99Executor) {
                                             softwareBitmap.recycle()
                                             isScanning99Ocr = false
                                             checkPending99Scan()
@@ -1329,7 +1337,7 @@ class OfferAccessibilityService : AccessibilityService() {
     private fun checkPending99Scan() {
         if (hasPending99Scan) {
             hasPending99Scan = false
-            scanHandler.postDelayed({
+            ocr99Handler.postDelayed({
                 if (!isScanning99Ocr) {
                     scan99ViaOcr(ocrBoundsFor("99"))
                 }
@@ -2161,6 +2169,9 @@ class OfferAccessibilityService : AccessibilityService() {
         scanThread.quitSafely()
         offerHandler.removeCallbacksAndMessages(null)
         offerThread.quitSafely()
+        ocr99Handler.removeCallbacksAndMessages(null)
+        ocr99Thread.quitSafely()
+        ocr99Executor.shutdown()
         if (::overlay.isInitialized) overlay.hideAll()
         if (::notificationController.isInitialized) notificationController.cancel()
         if (instance === this) instance = null
