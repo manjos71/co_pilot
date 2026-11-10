@@ -2055,8 +2055,14 @@ class OfferAccessibilityService : AccessibilityService() {
                     try { Thread.sleep(100) } catch (_: InterruptedException) { return@Thread }
                     val blockedMs = android.os.SystemClock.uptimeMillis() - pingAt
                     if (!reported && blockedMs > 700) {
+                        val trace = mainThread.stackTrace
+                        // Main thread OCIOSA (esperando mensagem): o atraso é do próprio watchdog (tela desligada /
+                        // economia de energia), não um travamento — não reporta
+                        val idle = trace.take(3).any { it.className == "android.os.MessageQueue" && it.methodName.startsWith("next") } ||
+                            trace.firstOrNull()?.methodName == "nativePollOnce"
+                        if (idle) continue
                         reported = true
-                        val stack = mainThread.stackTrace.take(25).joinToString("\n    at ")
+                        val stack = trace.take(25).joinToString("\n    at ")
                         android.util.Log.w("CoPilot", "🐢 MAIN THREAD BLOQUEADA >700ms. Pilha:\n    at $stack")
                     }
                 }
