@@ -1387,7 +1387,12 @@ class OfferAccessibilityService : AccessibilityService() {
         if (allClickTexts.any { matchesTripStart(it) }) {
             val startedAt = System.currentTimeMillis()
             lastTripStartHandledAt[platformKey] = startedAt
-            store.markTripStarted(source, startedAt, "clique")
+            lastTripScreenAt[platformKey] = startedAt
+            val startedItem = store.markTripStarted(source, startedAt, "clique")
+            // Reserva: a notificação sai no INÍCIO da corrida (o aceite foi registrado sem notificar)
+            if (startedItem != null && store.isReservation(startedItem)) {
+                notifyAcceptedRide(platformKey, source, startedItem)
+            }
             return
         }
         if (allClickTexts.any { matchesTripEnd(it) }) {
@@ -1619,7 +1624,8 @@ class OfferAccessibilityService : AccessibilityService() {
         if (isReservaScreen(texts) || hasOfferCard(texts)) return false
         for (t in texts) {
             val s = t.lowercase().trim()
-            if (s.contains("finalizar viagem") ||
+            if (tripEndRe.containsMatchIn(s) ||
+                s.contains("finalizar viagem") ||
                 s.contains("finalizar corrida") ||
                 s.contains("encerrar viagem") ||
                 s.contains("encerrar corrida") ||
@@ -1636,19 +1642,18 @@ class OfferAccessibilityService : AccessibilityService() {
         return false
     }
 
+    // Botões de início/fim: "Iniciar viagem", "Iniciar UberX" (reservas), "Encerrar UberX", "Finalizar corrida"...
+    private val tripTargetPattern = """(?:viagem|corrida|uber\s*\w*|comfort|black|flash|moto|x)\b"""
+    private val tripStartRe = Regex("""^(?:iniciar|começar|comecar)\s+""" + tripTargetPattern, RegexOption.IGNORE_CASE)
+    private val tripEndRe = Regex("""^(?:finalizar|encerrar|concluir)\s+""" + tripTargetPattern, RegexOption.IGNORE_CASE)
+
     private fun matchesTripStart(raw: String): Boolean {
         val s = raw.lowercase().trim()
-        return s.startsWith("iniciar viagem") || s.startsWith("iniciar corrida") ||
-            s.startsWith("começar viagem") || s.startsWith("comecar viagem") ||
+        return tripStartRe.containsMatchIn(s) ||
             s.contains("passageiro embarcou") || s.startsWith("embarcar passageiro")
     }
 
-    private fun matchesTripEnd(raw: String): Boolean {
-        val s = raw.lowercase().trim()
-        return s.startsWith("finalizar viagem") || s.startsWith("finalizar corrida") ||
-            s.startsWith("encerrar viagem") || s.startsWith("encerrar corrida") ||
-            s.startsWith("concluir viagem") || s.startsWith("concluir corrida")
-    }
+    private fun matchesTripEnd(raw: String): Boolean = tripEndRe.containsMatchIn(raw.lowercase().trim())
 
     /**
      * Notificação de corrida ACEITA. Chamada apenas quando o histórico registrou um aceite novo
@@ -1793,7 +1798,10 @@ class OfferAccessibilityService : AccessibilityService() {
         lastTripStartHandledAt[platformKey] = now
         ioExecutor.execute {
             try {
-                store.markTripStarted(source, now, "tela")
+                val startedItem = store.markTripStarted(source, now, "tela")
+                if (startedItem != null && store.isReservation(startedItem)) {
+                    notifyAcceptedRide(platformKey, source, startedItem)
+                }
             } catch (e: Exception) {
                 android.util.Log.w("CoPilot", "Erro ao registrar início de corrida $source: ${e.message}")
             }
