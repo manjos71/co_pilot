@@ -103,11 +103,20 @@ object OfferParser {
         RegexOption.IGNORE_CASE,
     )
 
+    // Cronômetro de espera com a nota perdida pelo OCR: "(189) | 11 min." lido como "(100\ | 11 min."
+    // Marca: contagem de corridas entre parênteses seguida de "N min." (os pinos do mapa usam "min" sem ponto)
+    private val passengerWaitTimerDegradedRe = Regex(
+        """\(\s*\d{1,4}\s*[)\]\\|Il1]?\s*[-–•·|/\\,\s]{0,8}(\d{1,2})\s*min\.""",
+        RegexOption.IGNORE_CASE,
+    )
+
     // Distância de busca/embarque informada explicitamente no card do inDrive (ex: "R$ 1,4/km ~2,7 km" ou "~2,7 km")
     private val inDriveCardPickupKmRe = Regex(
         """(?:R\$\s*[\d.,]+(?:\s*/\s*km)?\s*)~?\s*(\d+(?:[.,]\d+)?)\s*km|\b~?\s*(\d+(?:[.,]\d+)?)\s*km\b[^\n\r]*\b(?:aceitar|pix|dinheiro)""",
         RegexOption.IGNORE_CASE
     )
+
+    private val ocrCurrencyRe = Regex("""\bR[S5]\s*(?=\d)""")
 
     // Formato explícito do card selecionado: "R$ 1,8/km ~3,5 km" (o "~X km" é a distância até o embarque)
     private val inDriveCardPerKmTildeRe = Regex(
@@ -186,6 +195,10 @@ object OfferParser {
         inDriveSelectionConfirmed: Boolean = false,
     ): Offer? {
         if (texts.isEmpty()) return null
+        // OCR do inDrive costuma ler "R$" como "RS"/"R5" (ex: "RS 10 o Preço justo")
+        val texts = if (source.equals("inDrive", ignoreCase = true)) {
+            texts.map { t -> t.replace(ocrCurrencyRe) { "R\$ " } }
+        } else texts
         val joined = texts.joinToString(" | ")
 
         // Regra de Exclusão: Reservas da Uber (Uber Reserve / Próxima reserva / Viagens agendadas futuras)
@@ -659,7 +672,7 @@ object OfferParser {
                 val full = m.value
                 val timerPart = m.groupValues[1]
                 full.replace("$timerPart min", "passenger_wait")
-            }
+            }.replace(passengerWaitTimerDegradedRe) { "passenger_wait" }
         } else {
             normalizedNewlines
         }

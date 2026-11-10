@@ -543,6 +543,9 @@ class OfferAccessibilityService : AccessibilityService() {
                 if (inDriveKey != currentInDriveRideKey) {
                     currentInDriveRideKey = inDriveKey
                     inDriveRideSelectedAt = now
+                    // Nova seleção (inclusive reabrir a mesma corrida): novas tentativas de OCR recomeçam do zero
+                    inDriveOcrRetryKey = null
+                    inDriveOcrRetries = 0
                     android.util.Log.i("CoPilot", "Nova corrida inDrive selecionada ($inDriveKey). Aguardando 3s para ajuste do zoom...")
 
                     inDrivePendingScanRunnable?.let { scanHandler.removeCallbacks(it) }

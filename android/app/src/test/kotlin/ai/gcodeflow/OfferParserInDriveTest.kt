@@ -50,4 +50,29 @@ class OfferParserInDriveTest {
         assertNotNull(offer)
         assertEquals(10.0, offer!!.price, 0.01)
     }
+
+    @Test
+    fun cifraoLidoComoRS_leOPreco() {
+        val texts = ocrDenis.map { if (it.startsWith("R$ 10 o")) "RS 10 o Preço justo" else it }
+        val offer = OfferParser.parse(texts, "inDrive", inDriveSelectionConfirmed = true)
+        assertNotNull(offer)
+        assertEquals(10.0, offer!!.price, 0.01)
+    }
+
+    // 05:15:55 — cronômetro de espera "(189) | 11 min." lido como "(100\ | 11 min." (nota perdida)
+    @Test
+    fun cronometroDeEsperaDegradado_naoEntraComoTempoDeTrecho() {
+        val texts = listOf(
+            "Google", "Denis", "(100\\", "11 min.", "Pedido de viagem", "478", "5 min", "2,0 km", "101", "PIX",
+            "R$ 1,8/km ~3,5 km", "SP)", "7 min", "R$ 10 o Preço justo", "3,5 km",
+        )
+        val offer = OfferParser.parse(texts, "inDrive", inDriveSelectionConfirmed = true)
+        assertNotNull(offer)
+        assertEquals(10.0, offer!!.price, 0.01)
+        assertEquals(12, offer.pickupMin + offer.tripMin)
+        assertEquals(3.5, offer.pickupKm, 0.05)
+        assertEquals(7, offer.pickupMin)
+        assertEquals(2.0, offer.tripKm, 0.05)
+        assertEquals(5, offer.tripMin)
+    }
 }
