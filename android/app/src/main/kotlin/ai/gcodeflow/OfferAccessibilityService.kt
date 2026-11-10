@@ -59,6 +59,12 @@ class OfferAccessibilityService : AccessibilityService() {
     private val offerDuringTrip = ConcurrentHashMap<String, Boolean>()
     private val lastTripEndedHandledAt = ConcurrentHashMap<String, Long>()
     private val lastTripStartHandledAt = ConcurrentHashMap<String, Long>()
+    // Reservas (Uber Descubra): oferta aberta por toque do motorista logo após a lista do Descubra
+    @Volatile
+    private var uberDescubraSeenAt = 0L
+    private val lastUserClickAt = ConcurrentHashMap<String, Long>()
+    private val lastOfferIsReservation = ConcurrentHashMap<String, Boolean>()
+    private val loggedOfferTextSigs = java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     // Ofertas (pelo "time" do histórico) que já geraram notificação de corrida aceita
     private val notifiedAcceptedItems = java.util.Collections.newSetFromMap(ConcurrentHashMap<Long, Boolean>())
     @Volatile
@@ -302,6 +308,7 @@ class OfferAccessibilityService : AccessibilityService() {
         // 1. DETECÇÃO IMEDIATA DE CLIQUE EM "RECUSAR" OU "ACEITAR" ("Tenho interesse", "X", etc):
         // Destrói a tarja no exato instante do toque (0ms) sem esperar o timer de scan!
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            lastUserClickAt[platformKey] = System.currentTimeMillis()
             // Caminho rápido SEM IPC: só os textos do próprio evento. Some com a tarja no mesmo instante.
             val clickTexts = ArrayList<String>().apply {
                 event.text.forEach { add(it.toString()) }
@@ -517,6 +524,11 @@ class OfferAccessibilityService : AccessibilityService() {
             } catch (e: Exception) {
                 android.util.Log.w("CoPilot", "Erro no Nível 3 (windows): ${e.message}")
             }
+        }
+
+        // Lista do Descubra da Uber (reservas agendadas) visível
+        if (offer == null && source.equals("Uber", ignoreCase = true) && isUberDescubraList(texts)) {
+            uberDescubraSeenAt = now
         }
 
         // Regra de Exclusão: Telas de Reserva (Uber Reserve / Próxima reserva / Viagens reservadas)
@@ -1116,9 +1128,18 @@ class OfferAccessibilityService : AccessibilityService() {
             }
         }
 
+        // Reserva? Mencionada na tela, ou aberta por toque logo após a lista do Descubra
+        // (ofertas comuns chegam sozinhas; as do Descubra só abrem quando o motorista toca nelas)
+        val reservation = isReservationOffer(source, offer, now)
+        lastOfferIsReservation[platformKey] = reservation
+        if (reservation) {
+            android.util.Log.i("CoPilot", "📅 Oferta de $source identificada como RESERVA: R$ ${offer.price}")
+        }
+        logOfferTextsOnce(source, sig, offer)
+
         // 5. Salva histórico em segundo plano (ioExecutor) para não travar a UI!
         ioExecutor.execute {
-            store.addHistory(offer, evaluation)
+            store.addHistory(offer, evaluation, reservation)
         }
 
         // Salva captura de tela com delay de apenas 200ms para layout estar renderizado (exceto 99 cujo print já foi salvo diretamente pelo pipeline Print-First)!
@@ -1325,8 +1346,13 @@ class OfferAccessibilityService : AccessibilityService() {
             val actionName = if (isDecline) "Recusar" else "Aceitar"
             android.util.Log.i("CoPilot", "Toque em '$actionName' detectado em $source. Destruindo tarja imediatamente!")
             if (isAccept) {
-                if (isReservaEventOrWindow(clickTexts, clickNode)) {
-                    android.util.Log.i("CoPilot", "Clique de aceite detectado em tela/evento com 'reserva'/'reserve'. Não registrando no histórico!")
+                val isReservation = lastOfferIsReservation[platformKey] == true || isReservaEventOrWindow(clickTexts, clickNode)
+                if (isReservation) {
+                    // Reserva aceita: registra no histórico (aceite com data/hora), SEM notificação
+                    val acceptedAt = System.currentTimeMillis()
+                    val acceptedItem = store.markAccepted(source, lastPrices[platformKey], acceptedAt, "clique")
+                    if (acceptedItem != null) store.markReservation(acceptedItem)
+                    android.util.Log.i("CoPilot", "📅 RESERVA aceita registrada no histórico (sem notificação): $source R$ ${lastPrices[platformKey]}")
                 } else {
                     val acceptedAt = System.currentTimeMillis()
                     val acceptedItem = store.markAccepted(source, lastPrices[platformKey], acceptedAt, "clique")
@@ -1824,6 +1850,30 @@ class OfferAccessibilityService : AccessibilityService() {
                 try { Thread.sleep(250) } catch (_: InterruptedException) { return@Thread }
             }
         }, "CoPilot-Watchdog").apply { isDaemon = true }.start()
+    }
+
+    private fun isUberDescubraList(texts: List<String>): Boolean {
+        if (texts.none { it.equals("Descubra", ignoreCase = true) }) return false
+        return texts.any { t ->
+            val s = t.trim().lowercase()
+            s == "lembretes" || s == "aeroportos" || s == "promoções" || s == "promocoes" || s.contains("reservas")
+        }
+    }
+
+    private fun isReservationOffer(source: String, offer: Offer, now: Long): Boolean {
+        val joined = offer.rawTexts.joinToString(" | ").lowercase()
+        if (joined.contains("reserva") || joined.contains("reserve") || joined.contains("agendad")) return true
+        if (!source.equals("Uber", ignoreCase = true)) return false
+        val fromDescubra = now - uberDescubraSeenAt < 120_000L
+        val openedByTap = now - (lastUserClickAt["uber"] ?: 0L) < 5_000L
+        return fromDescubra && openedByTap
+    }
+
+    /** Diagnóstico (debug): textos completos da 1ª leitura de cada oferta, para calibrar regras. */
+    private fun logOfferTextsOnce(source: String, sig: String, offer: Offer) {
+        val debuggable = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!debuggable || !loggedOfferTextSigs.add(sig)) return
+        android.util.Log.d("CoPilot", "📋 Textos da oferta $source R$ ${offer.price}: ${offer.rawTexts.take(60)}")
     }
 
     private fun coreSignature(offer: Offer): String =

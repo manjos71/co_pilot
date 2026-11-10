@@ -305,6 +305,11 @@ class Store(context: Context) {
         @Volatile
         var sharedCachedSettings: Settings? = null
         private const val MAX_HISTORY = 200
+        private val LIFECYCLE_KEYS = listOf(
+            "reservation", "acceptedAt", "acceptedAtText", "acceptedVia",
+            "tripStartedAt", "tripStartedAtText", "tripStartedVia",
+            "tripEndedAt", "tripEndedAtText", "actualDurationMin", "durationDiffMin", "durationArrow",
+        )
     }
 
     private val prefChangeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -361,7 +366,7 @@ class Store(context: Context) {
     }
 
     @Synchronized
-    fun addHistory(offer: Offer, e: Evaluation) {
+    fun addHistory(offer: Offer, e: Evaluation, reservation: Boolean = false) {
         if (offer.price < 4.0 || e.totalKm <= 0.1 || e.totalMin <= 0) return
         if (e.perHour > 300.0) return // Bloqueia gravações espúrias geradas por leituras parciais
 
@@ -385,7 +390,15 @@ class Store(context: Context) {
                 // Se a nova leitura for mais completa (maior km), atualiza o registro mais recente em vez de duplicar
                 if (e.totalKm > lastKm + 0.1) {
                     val updatedItem = buildHistoryItem(offer, e, lastTime, accepted = lastAccepted)
+                    // Preserva o ciclo de vida já registrado (aceite/início/fim) e a marca de reserva
+                    for (k in LIFECYCLE_KEYS) {
+                        if (last.has(k) && !last.isNull(k)) updatedItem.put(k, last.get(k))
+                    }
+                    if (reservation) updatedItem.put("reservation", true)
                     arr.put(0, updatedItem)
+                    prefs.edit().putString("history", arr.toString()).apply()
+                } else if (reservation && !last.optBoolean("reservation", false)) {
+                    last.put("reservation", true)
                     prefs.edit().putString("history", arr.toString()).apply()
                 }
                 return
@@ -393,6 +406,7 @@ class Store(context: Context) {
         }
 
         val item = buildHistoryItem(offer, e, now, accepted = false)
+        if (reservation) item.put("reservation", true)
 
         // Mais recente primeiro, limitado a 200 itens.
         val out = JSONArray().put(item)
@@ -423,6 +437,7 @@ class Store(context: Context) {
             .put("badReason", e.badReason ?: JSONObject.NULL)
             .put("matchedBlacklist", e.matchedBlacklist ?: JSONObject.NULL)
             .put("accepted", accepted)
+            .put("reservation", false)
             .put("acceptedAt", JSONObject.NULL)
             .put("acceptedAtText", JSONObject.NULL)
             .put("acceptedVia", JSONObject.NULL)
@@ -594,6 +609,22 @@ class Store(context: Context) {
         return acceptedTime
     }
 
+    /** Marca a oferta (pelo "time") como RESERVA agendada. */
+    @Synchronized
+    fun markReservation(time: Long) {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (o.optLong("time", 0L) == time) {
+                if (!o.optBoolean("reservation", false)) {
+                    o.put("reservation", true)
+                    prefs.edit().putString("history", arr.toString()).apply()
+                }
+                return
+            }
+        }
+    }
+
     /** Compatibilidade: aceite sem retorno do item. */
     fun markLastOfferAccepted(source: String, price: Double? = null): Boolean =
         markAccepted(source, price) != null
@@ -627,6 +658,7 @@ class Store(context: Context) {
                 "pickupAddress" to if (o.isNull("pickupAddress")) null else o.optString("pickupAddress"),
                 "dropoffAddress" to if (o.isNull("dropoffAddress")) null else o.optString("dropoffAddress"),
                 "accepted" to o.optBoolean("accepted", false),
+                "reservation" to o.optBoolean("reservation", false),
                 "acceptedAt" to if (o.isNull("acceptedAt")) null else o.optLong("acceptedAt"),
                 "acceptedAtText" to if (o.isNull("acceptedAtText")) null else o.optString("acceptedAtText"),
                 "acceptedVia" to if (o.isNull("acceptedVia")) null else o.optString("acceptedVia"),

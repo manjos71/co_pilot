@@ -1475,6 +1475,25 @@ class OfferTile extends StatelessWidget {
             '${offer.pickupKm > 0 ? ' (Busca: ${offer.pickupKm.toStringAsFixed(1)}km, Viagem: ${offer.tripKm.toStringAsFixed(1)}km)' : ''}',
             style: const TextStyle(color: Neon.textDim, fontSize: 12),
           ),
+          if (offer.reservation) ...[
+            const SizedBox(height: 4),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: Neon.amber.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: Neon.amber.withValues(alpha: 0.5)),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.event_rounded, size: 12, color: Neon.amber),
+                  SizedBox(width: 4),
+                  Text('Reserva', style: TextStyle(color: Neon.amber, fontSize: 10.5, fontWeight: FontWeight.w800)),
+                ],
+              ),
+            ),
+          ],
           if (offer.acceptedAt != null || offer.tripStartedAt != null || offer.tripEndedAt != null) ...[
             const SizedBox(height: 4),
             if (offer.acceptedAt != null)
