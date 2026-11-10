@@ -329,6 +329,16 @@ object OfferParser {
         )
     }
 
+    private val systemLabelRe = Regex(
+        """barra de legendas|legendas do app|mapa do google|navegar para cima|botão|notificação|""" +
+            """resolva esses problemas|melhores solicitações"""
+    )
+    private val streetTermRe = Regex(
+        """(?:^|[\s,(/-])(?:rua|r\.|av\.|av\s|avenida|estrada|estr\.|rodovia|rod\.|travessa|tv\.|alameda|al\.|""" +
+            """praça|praca|pç\.|viela|jardim|jd\.|vila|vl\.|parque|pq\.|bairro|centro|condomínio|condominio|""" +
+            """shopping|aeroporto|estação|estacao|terminal|hospital|morros|guarulhos|são paulo|sao paulo|sp)(?=$|[\s,.)/-])"""
+    )
+
     fun isLikelyAddress(text: String): Boolean {
         val t = text.trim()
         if (t.length < 5) return false
@@ -344,14 +354,12 @@ object OfferParser {
         if (lower.startsWith("r$") || lower.startsWith("$")) return false
         if (lower.endsWith("min") || lower.endsWith("min.") || lower.endsWith("km") || lower.endsWith("km/h")) return false
 
-        val streetPrefixes = listOf(
-            "rua", "r.", "av.", "av ", "avenida", "estrada", "estr.", "rodovia", "rod.",
-            "travessa", "tv.", "alameda", "al.", "praça", "praca", "pç.", "viela",
-            "jardim", "jd.", "vila", "vl.", "parque", "pq.", "bairro", "centro",
-            "condomínio", "condominio", "shopping", "aeroporto", "estação", "estacao",
-            "terminal", "hospital", "morros", "guarulhos", "são paulo", "sao paulo", "sp"
-        )
-        if (streetPrefixes.any { lower.contains(it) }) return true
+        // Rótulos de acessibilidade do sistema/app (ex: "Barra de legendas do app Uber Driver.", "Mapa do Google")
+        if (systemLabelRe.containsMatchIn(lower)) return false
+
+        // Termos de logradouro só contam no INÍCIO de uma palavra: antes, "Driver." casava com "r." e
+        // "Barra de legendas do app Uber Driver." virava endereço de embarque.
+        if (streetTermRe.containsMatchIn(lower)) return true
         if (Regex("""\b\d{1,5}\b""").containsMatchIn(t) && (t.contains(",") || t.contains("-"))) return true
 
         return false
