@@ -93,7 +93,7 @@ class OverlayController(private val context: Context) {
                 posY = dp(56)
             }
 
-            // Tarja 30% menor, centralizada no espaço que ocuparia
+            // Tarja 20% menor, centralizada no espaço que ocuparia
             val reducedWidth = (bannerWidth * SIZE_SCALE).toInt().coerceAtLeast(dp(170))
             posX += (bannerWidth - reducedWidth) / 2
             bannerWidth = reducedWidth
@@ -629,7 +629,7 @@ class OverlayController(private val context: Context) {
 
     private companion object {
         const val DISPLAY_MS = 10_000L
-        /** Tarja 30% menor (largura, fontes e espaçamentos). */
-        const val SIZE_SCALE = 0.7f
+        /** Tarja 20% menor (largura, fontes e espaçamentos). */
+        const val SIZE_SCALE = 0.8f
     }
 }
