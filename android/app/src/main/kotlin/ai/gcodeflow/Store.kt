@@ -736,6 +736,7 @@ class Store(context: Context) {
             val e = DecisionEngine.evaluate(offer, settings())
             val o = buildHistoryItem(offer, e, time, accepted = true)
             val auto = m["auto"] as? Boolean ?: false // criado pelo app (aceite detectado), não pelo motorista
+            val offerOnly = m["offerOnly"] as? Boolean ?: false // só registro da oferta (sem aceite)
             o.put("entryType", if (auto) "offer" else "ride").put("manual", !auto).put("note", note ?: JSONObject.NULL)
             o.put("reservation", m["reservation"] as? Boolean ?: false)
             if (offer.pickupMin + offer.tripMin == 0) {
@@ -743,8 +744,12 @@ class Store(context: Context) {
                 o.put("perHour", 0.0).put("hourStatus", "REGULAR")
             }
             val acceptedAt = long("acceptedAt") ?: time
-            o.put("acceptedAt", acceptedAt).put("acceptedAtText", formatDateTime(acceptedAt))
-                .put("acceptedVia", str("acceptedVia") ?: "manual")
+            if (offerOnly) {
+                o.put("accepted", false).put("acceptedAt", JSONObject.NULL)
+            } else {
+                o.put("acceptedAt", acceptedAt).put("acceptedAtText", formatDateTime(acceptedAt))
+                    .put("acceptedVia", str("acceptedVia") ?: "manual")
+            }
             val startedAt = long("tripStartedAt")
             if (startedAt != null) {
                 o.put("tripStartedAt", startedAt).put("tripStartedAtText", formatDateTime(startedAt)).put("tripStartedVia", "manual")

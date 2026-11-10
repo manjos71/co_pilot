@@ -155,16 +155,27 @@ class OfferNotificationController(private val context: Context) {
                 .build()
 
             notificationManager.notify(NOTIFICATION_ID, notification)
+            shownSource = offer.source
             android.util.Log.i("CoPilot", "🔔 Notificação estilo Zeca exibida: ${offer.source} $priceStr | Emb: $pickup | Dest: $dropoff")
         } catch (e: Exception) {
             android.util.Log.w("CoPilot", "Erro ao exibir notificação estilo Zeca: ${e.message}", e)
         }
     }
 
+    /** Plataforma da corrida cuja notificação está na tela. */
+    @Volatile
+    private var shownSource: String? = null
+
     fun cancel() {
         try {
             notificationManager.cancel(NOTIFICATION_ID)
+            shownSource = null
         } catch (_: Exception) {}
+    }
+
+    /** Apaga só se a notificação exibida for desta plataforma. */
+    fun cancel(source: String) {
+        if (shownSource == null || shownSource.equals(source, ignoreCase = true)) cancel()
     }
 
     private fun getStatusColor(status: SemaforoStatus): Int {
