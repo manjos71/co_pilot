@@ -32,6 +32,7 @@ object DeviceSyncManager {
     private const val MAX_PAYLOAD_BYTES = 5 * 1024 * 1024 // 5 MB máx
     private const val WIFI_SYNC_PORT = 8988
     private const val TIMEOUT_MS = 25000
+    private const val ACK_BYTE = 0x06
 
     private val isSyncing = AtomicBoolean(false)
 
@@ -400,9 +401,18 @@ object DeviceSyncManager {
             dis.readFully(remoteBytes)
             val remoteJson = String(remoteBytes, Charsets.UTF_8)
 
-            // Garante que o outro lado recebeu tudo antes de fechar a conexão
             sender.join(TIMEOUT_MS.toLong())
             sendError.get()?.let { throw it }
+
+            // Confirmação final: avisa que recebeu tudo e só fecha depois do aviso do outro lado.
+            // Sem isso, quem terminava de ler primeiro fechava a conexão com os dados do outro ainda
+            // em trânsito ("bt socket closed" no meio da leitura).
+            dos.write(ACK_BYTE)
+            dos.flush()
+            val peerAck = dis.read()
+            if (peerAck != ACK_BYTE) {
+                Log.w(TAG, "Confirmação final não recebida do outro aparelho (ack=$peerAck)")
+            }
 
             // Mescla os dois históricos no Store local
             val (newMerged, total) = store.mergeHistoryJson(remoteJson)
