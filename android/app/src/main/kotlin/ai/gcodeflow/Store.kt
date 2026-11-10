@@ -367,9 +367,9 @@ class Store(context: Context) {
     }
 
     @Synchronized
-    fun addHistory(offer: Offer, e: Evaluation, reservation: Boolean = false) {
-        if (offer.price < 4.0 || e.totalKm <= 0.1 || e.totalMin <= 0) return
-        if (e.perHour > 300.0) return // Bloqueia gravações espúrias geradas por leituras parciais
+    fun addHistory(offer: Offer, e: Evaluation, reservation: Boolean = false): String {
+        if (offer.price < 4.0 || e.totalKm <= 0.1 || e.totalMin <= 0) return "descartada (valor/km/min inválido)"
+        if (e.perHour > 300.0) return "descartada (R$/hora > 300)" // Bloqueia gravações espúrias de leituras parciais
 
         val arr = JSONArray(prefs.getString("history", "[]"))
         val now = System.currentTimeMillis()
@@ -398,11 +398,12 @@ class Store(context: Context) {
                     if (reservation) updatedItem.put("reservation", true)
                     arr.put(0, updatedItem)
                     prefs.edit().putString("history", arr.toString()).apply()
+                    return "atualizada (leitura mais completa da mesma oferta)"
                 } else if (reservation && !last.optBoolean("reservation", false)) {
                     last.put("reservation", true)
                     prefs.edit().putString("history", arr.toString()).apply()
                 }
-                return
+                return "duplicada (mesma oferta nos últimos 45s)"
             }
         }
 
@@ -413,6 +414,7 @@ class Store(context: Context) {
         val out = JSONArray().put(item)
         for (i in 0 until minOf(arr.length(), MAX_HISTORY - 1)) out.put(arr.get(i))
         prefs.edit().putString("history", out.toString()).apply()
+        return "registrada"
     }
 
     private fun buildHistoryItem(offer: Offer, e: Evaluation, timeMs: Long, accepted: Boolean = false): JSONObject {

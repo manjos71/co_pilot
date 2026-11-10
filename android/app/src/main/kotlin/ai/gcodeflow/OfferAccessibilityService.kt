@@ -60,6 +60,7 @@ class OfferAccessibilityService : AccessibilityService() {
     private val lastTripEndedHandledAt = ConcurrentHashMap<String, Long>()
     private val lastTripStartHandledAt = ConcurrentHashMap<String, Long>()
     private val lastArrivedHandledAt = ConcurrentHashMap<String, Long>()
+    private val lastScanLogSig = ConcurrentHashMap<String, Int>()
     /** Último instante em que o botão "Viagem concluída" do inDrive estava na tela (viagem em andamento). */
     @Volatile
     private var inDriveFinishButtonSeenAt = 0L
@@ -227,6 +228,7 @@ class OfferAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         store = Store(this)
+        DiagLog.init(this)
         overlay = OverlayController(this)
         notificationController = OfferNotificationController(this)
         instance = this
@@ -626,8 +628,11 @@ class OfferAccessibilityService : AccessibilityService() {
         // Log de diagnóstico detalhado para monitoramento live via Logcat
         if (offer != null) {
             android.util.Log.i("CoPilot", "✅ Oferta detectada em $source: R$ ${offer.price}, ${(offer.tripKm + offer.pickupKm)}km, ${(offer.tripMin + offer.pickupMin)}min, rating=${offer.rating}")
-        } else if (texts.isNotEmpty() && (now - lastDebugLogAt > 1000L)) {
+        } else if (texts.isNotEmpty() && (now - lastDebugLogAt > 1000L) &&
+            lastScanLogSig[platformKey] != texts.take(12).hashCode()) {
+            // Só registra quando o conteúdo muda (o buffer de 5 MB do logcat se esgotava em menos de 1h)
             lastDebugLogAt = now
+            lastScanLogSig[platformKey] = texts.take(12).hashCode()
             android.util.Log.i("CoPilot", "🔍 Scan $source (${texts.size} textos): ${texts.take(12)}")
         }
 
@@ -1145,11 +1150,15 @@ class OfferAccessibilityService : AccessibilityService() {
             val dPrice = dismissedPrices[platformKey]
             val isSamePrice = dPrice != null && kotlin.math.abs(offer.price - dPrice) < 0.10
             if (sig == dSig || isSamePrice) {
+                if (source == "99") DiagLog.log("99-OFERTA", "ignorada: dispensada há pouco (R$ ${offer.price})")
                 return
             }
         }
 
-        if (sig == dismissedSignatures[platformKey]) return
+        if (sig == dismissedSignatures[platformKey]) {
+            if (source == "99") DiagLog.log("99-OFERTA", "ignorada: mesma oferta já dispensada (R$ ${offer.price})")
+            return
+        }
         // Se a corrida com esta assinatura já foi exibida, não reabre enquanto ela permanecer na tela!
         if (sig == lastSignatures[platformKey]) return
 
@@ -1163,6 +1172,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 val curTotalKm = offer.pickupKm + offer.tripKm
                 if (curTotalKm < prevTotalKm * 0.7) {
                     android.util.Log.w("CoPilot", "Ignorando leitura parcial/degradada de $source: ${curTotalKm}km vs anterior ${prevTotalKm}km")
+                    if (source == "99") DiagLog.log("99-OFERTA", "ignorada: leitura degradada ${curTotalKm}km vs ${prevTotalKm}km")
                     return
                 }
             }
@@ -1181,6 +1191,21 @@ class OfferAccessibilityService : AccessibilityService() {
         val tEval = android.os.SystemClock.elapsedRealtime()
 
         // 3. Obtém com precisão absoluta as coordenadas da janela da aplicação ofertante (suporte a tela dividida)
+        // Reserva? Mencionada na tela, ou aberta por toque logo após a lista do Descubra
+        // (ofertas comuns chegam sozinhas; as do Descubra só abrem quando o motorista toca nelas)
+        val reservation = isReservationOffer(source, offer, now)
+        lastOfferIsReservation[platformKey] = reservation
+        if (reservation) {
+            android.util.Log.i("CoPilot", "📅 Oferta de $source identificada como RESERVA: R$ ${offer.price}")
+        }
+        logOfferTextsOnce(source, sig, offer)
+
+        // 5. Salva histórico ANTES das decisões da tarja (painel visível etc.): toda oferta lida é registrada
+        ioExecutor.execute {
+            val result = store.addHistory(offer, evaluation, reservation)
+            if (source == "99") DiagLog.log("99-OFERTA", "histórico: $result (R$ ${offer.price}, ${evaluation.totalKm}km, ${evaluation.totalMin}min)")
+        }
+
         // No modo Tablet, o card pode estar numa janela flutuante que ultrapassa o painel da plataforma:
         // a tarja é posicionada no painel principal (maior janela do app) e o print cobre toda a região do app.
         val tablet = settings.tabletSplitMode
@@ -1223,19 +1248,6 @@ class OfferAccessibilityService : AccessibilityService() {
             }
         }
 
-        // Reserva? Mencionada na tela, ou aberta por toque logo após a lista do Descubra
-        // (ofertas comuns chegam sozinhas; as do Descubra só abrem quando o motorista toca nelas)
-        val reservation = isReservationOffer(source, offer, now)
-        lastOfferIsReservation[platformKey] = reservation
-        if (reservation) {
-            android.util.Log.i("CoPilot", "📅 Oferta de $source identificada como RESERVA: R$ ${offer.price}")
-        }
-        logOfferTextsOnce(source, sig, offer)
-
-        // 5. Salva histórico em segundo plano (ioExecutor) para não travar a UI!
-        ioExecutor.execute {
-            store.addHistory(offer, evaluation, reservation)
-        }
 
         // Salva captura de tela com delay de apenas 200ms para layout estar renderizado (exceto 99 cujo print já foi salvo diretamente pelo pipeline Print-First)!
         if (!source.equals("99", ignoreCase = true) && settings.saveScreenshots && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1318,6 +1330,11 @@ class OfferAccessibilityService : AccessibilityService() {
 
                                             if (ocrTexts.isNotEmpty()) {
                                                 val parsedOffer = OfferParser.parse(ocrTexts, "99")
+                                                DiagLog.log("99-OCR", if (parsedOffer != null) {
+                                                    "OFERTA R$ ${parsedOffer.price} ${parsedOffer.pickupKm}km/${parsedOffer.pickupMin}min + ${parsedOffer.tripKm}km/${parsedOffer.tripMin}min | ${ocrTexts.take(40)}"
+                                                } else {
+                                                    "DESCARTADA (${OfferParser.lastRejectReason}) | ${ocrTexts.take(40)}"
+                                                })
                                                 if (parsedOffer != null) {
                                                     val now = System.currentTimeMillis()
                                                     val sig = parsedOffer.signature()

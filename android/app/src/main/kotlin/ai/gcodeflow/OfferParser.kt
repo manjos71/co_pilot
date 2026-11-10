@@ -183,6 +183,16 @@ object OfferParser {
         return true
     }
 
+    /** Motivo do último descarte em [parse] (diagnóstico). */
+    @Volatile
+    var lastRejectReason: String? = null
+        private set
+
+    private fun reject(reason: String): Offer? {
+        lastRejectReason = reason
+        return null
+    }
+
     fun parse(
         texts: List<String>,
         source: String,
@@ -194,7 +204,7 @@ object OfferParser {
         // PointA/PointB). O OCR pode não enxergar o botão (cortado na tela dividida / lido como "Preço justo").
         inDriveSelectionConfirmed: Boolean = false,
     ): Offer? {
-        if (texts.isEmpty()) return null
+        if (texts.isEmpty()) return reject("sem textos")
         // OCR do inDrive costuma ler "R$" como "RS"/"R5" (ex: "RS 10 o Preço justo")
         val texts = if (source.equals("inDrive", ignoreCase = true)) {
             texts.map { t -> t.replace(ocrCurrencyRe) { "R\$ " } }
@@ -206,7 +216,7 @@ object OfferParser {
         // Não descarta se for corrida instantânea legítima (UberX, Comfort, 99Pop) apenas com banner informativo no fundo!
         if (isScheduledReservation(texts, joined)) {
             android.util.Log.i("CoPilot", "Ignorando oferta/card de corrida agendada (Uber Reserve) em $source")
-            return null
+            return reject("reserva agendada")
         }
 
         // 1. REGRA ESPECÍFICA DO INDRIVE:
@@ -217,7 +227,7 @@ object OfferParser {
             val isSelectedRide = inDriveSelectionConfirmed || joined.contains("Aceitar por", ignoreCase = true)
             if (!isSelectedRide) {
                 // Está na lista geral de ofertas: não exibe a tarja
-                return null
+                return reject("inDrive: lista geral (corrida não selecionada)")
             }
         } else {
             // Regra para Uber e 99:
@@ -225,19 +235,19 @@ object OfferParser {
             val hasNavigate = joined.contains("navegar", ignoreCase = true)
             val hasActiveTrip = joined.contains("destino de", ignoreCase = true) || joined.contains("iniciar", ignoreCase = true)
             if (hasNavigate && hasActiveTrip && !joined.contains("aceitar", ignoreCase = true)) {
-                return null
+                return reject("tela de navegação (navegar + iniciar/destino de, sem aceitar)")
             }
 
             val isOfferCard = offerCardIndicatorsRe.containsMatchIn(joined)
             // No 99, se não encontrou palavra-chave exata mas tem preço e trechos válidos, permite prosseguir
             if (!isOfferCard && !source.equals("99", ignoreCase = true)) {
-                return null
+                return reject("sem indicador de card de oferta")
             }
         }
 
         // 2. Extração do Preço da Corrida
-        val price = parsePrice(texts, joined, source) ?: return null
-        if (price < 4.0) return null
+        val price = parsePrice(texts, joined, source) ?: return reject("preço não encontrado")
+        if (price < 4.0) return reject("preço < R$ 4")
 
         // 3. Extração da Nota do Passageiro
         val rating = parseRating(joined)
@@ -252,15 +262,15 @@ object OfferParser {
             )
         } else {
             parseDistanceAndTime(joined, source, price, explicitPickupKm, explicitTripKm)
-        } ?: return null
+        } ?: return reject("trechos (km/min) não encontrados")
         val totalKm = dt.pickupKm + dt.tripKm
         val totalMin = dt.pickupMin + dt.tripMin
-        if (totalKm <= 0.1 || totalMin <= 0) return null
+        if (totalKm <= 0.1 || totalMin <= 0) return reject("total km/min zerado")
         // Leitura absurda = texto que não é card de oferta (ex: tela do próprio Amigão lida como 99:
         // "130 km" de embarque e "3000 min"). Nenhuma oferta real tem embarque > 60 km/120 min ou total > 300 km/360 min.
         if (dt.pickupKm > 60.0 || dt.pickupMin > 120 || totalKm > 300.0 || totalMin > 360) {
             android.util.Log.w("CoPilot", "Descartando leitura absurda de $source: ${dt.pickupKm}km/${dt.pickupMin}min + ${dt.tripKm}km/${dt.tripMin}min")
-            return null
+            return reject("leitura absurda")
         }
 
         // 5. Validação de Sanidade e Detecção de Leitura Parcial:
@@ -276,7 +286,7 @@ object OfferParser {
             val hasTrip = (dt.tripKm > 0.05 && dt.tripMin > 0)
             if (!hasPickup || !hasTrip) {
                 android.util.Log.w("CoPilot", "Descartando leitura parcial da Uber (requer Embarque + Viagem): pickup=${dt.pickupKm}km/${dt.pickupMin}min, trip=${dt.tripKm}km/${dt.tripMin}min")
-                return null
+                return reject("Uber: falta embarque ou viagem")
             }
         }
 
@@ -287,7 +297,7 @@ object OfferParser {
             val hasTrip = (dt.tripKm > 0.05 && dt.tripMin > 0)
             if (!hasPickup || !hasTrip) {
                 android.util.Log.w("CoPilot", "Descartando leitura parcial do inDrive (requer 2 leituras de tempo e 2 de deslocamento): pickup=${dt.pickupKm}km/${dt.pickupMin}min, trip=${dt.tripKm}km/${dt.tripMin}min")
-                return null
+                return reject("inDrive: falta embarque ou viagem")
             }
         }
 
@@ -296,26 +306,26 @@ object OfferParser {
         if (source.equals("99", ignoreCase = true)) {
             if ((dt.pickupKm <= 0.01 || dt.pickupMin <= 0) && dt.tripKm < 1.2 && price >= 12.0) {
                 android.util.Log.w("CoPilot", "Descartando leitura parcial da 99 (preço R$ $price com trecho único de ${dt.tripKm}km)")
-                return null
+                return reject("99: só trecho minúsculo com preço alto")
             }
         }
 
         // Valor hora absurdo gerado por leitura parcial de tempo (ex: R$ 36 lendo apenas 2 min de busca)
         if (calcPerHour > 300.0) {
-            return null
+            return reject("R$/hora absurdo")
         }
 
         // Tarifa por km absurda em corridas médias/longas (ex: R$ 36 lendo apenas 0.5 km de busca -> R$ 72/km)
         if (price >= 12.0 && calcPerKm > 12.0) {
-            return null
+            return reject("R$/km absurdo (>12)")
         }
         if (price >= 20.0 && calcPerKm > 7.0) {
-            return null
+            return reject("R$/km absurdo (>7)")
         }
 
         // Corrida de R$ 15+ no Brasil nunca tem percurso total menor que 1.2km
         if (price >= 15.0 && totalKm < 1.2) {
-            return null
+            return reject("percurso curto demais para o preço")
         }
 
         // Extrai endereços de embarque e destino para notificações estilo Zeca e Street View
