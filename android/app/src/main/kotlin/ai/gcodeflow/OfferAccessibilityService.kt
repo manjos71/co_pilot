@@ -64,6 +64,19 @@ class OfferAccessibilityService : AccessibilityService() {
     private var uberDescubraSeenAt = 0L
     private val lastUserClickAt = ConcurrentHashMap<String, Long>()
     private val lastOfferIsReservation = ConcurrentHashMap<String, Boolean>()
+
+    /** Corrida do inDrive tocada na lista (dados do próprio card), usada quando o passageiro aceita antes do OCR. */
+    private data class PendingInDriveRide(
+        val price: Double,
+        val pickupKm: Double?,
+        val perKm: Double?,
+        val rating: Double?,
+        val pickupAddress: String?,
+        val dropoffAddress: String?,
+        val at: Long,
+    )
+    @Volatile
+    private var pendingInDriveRide: PendingInDriveRide? = null
     private val loggedOfferTextSigs = java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     // Ofertas (pelo "time" do histórico) que já geraram notificação de corrida aceita
     private val notifiedAcceptedItems = java.util.Collections.newSetFromMap(ConcurrentHashMap<Long, Boolean>())
@@ -1033,6 +1046,8 @@ class OfferAccessibilityService : AccessibilityService() {
 
     private fun extractInDriveRideKey(texts: List<String>): String? {
         val joined = texts.joinToString(" ")
+        // Corrida já ACEITA (tela com "Cancelar viagem"/"Navegar") não é seleção de oferta
+        if (isInDriveAcceptedTripScreen(texts)) return null
         // Na lista geral de pedidos NÃO há botão "Aceitar por" nem marcadores PointA/PointB:
         val hasSelectedIndicators = joined.contains("Aceitar por", ignoreCase = true) ||
                 texts.any { it.contains("PointA") || it.contains("PointB") }
@@ -1423,6 +1438,14 @@ class OfferAccessibilityService : AccessibilityService() {
             return
         }
 
+        // inDrive: toque no card da lista (nome, nota, "R$ 2,9/km", "~1,6 km", "R$ 16", endereços)
+        if (source.equals("inDrive", ignoreCase = true) && clickTexts.size >= 5) {
+            parseInDriveCardTap(clickTexts)?.let {
+                pendingInDriveRide = it
+                android.util.Log.i("CoPilot", "📌 Corrida inDrive tocada: R$ ${it.price}, embarque ~${it.pickupKm} km, ${it.pickupAddress} → ${it.dropoffAddress}")
+            }
+        }
+
         // Captura contra-oferta enviada pelo motorista no inDrive ("R$ 22", "R$ 24", etc):
         if (source.equals("inDrive", ignoreCase = true)) {
             val clickedTexts = clickTexts.joinToString(" ")
@@ -1603,8 +1626,17 @@ class OfferAccessibilityService : AccessibilityService() {
         return hasPrice && hasActionOrLeg
     }
 
+    /** inDrive: corrida aceita pelo passageiro — "Cancelar viagem" + "Navegar" (sem botão de aceitar). */
+    private fun isInDriveAcceptedTripScreen(texts: List<String>): Boolean {
+        val lower = texts.map { it.lowercase().trim() }
+        val hasCancel = lower.any { it == "cancelar viagem" || it == "cancelar corrida" }
+        val hasNav = lower.any { it == "navegar" || it.startsWith("estou a caminho") || it.contains("resposta rápida") }
+        return hasCancel && hasNav && !hasAcceptButton(texts)
+    }
+
     private fun isTripActiveScreen(texts: List<String>): Boolean {
         if (isReservaScreen(texts)) return false
+        if (isInDriveAcceptedTripScreen(texts)) return true
         // Card de NOVA oferta (preço + trechos + botão de aceitar) sobre a navegação: é oferta encadeada, não aceite.
         // Sem botão de aceitar, preço/km na tela são da própria corrida em andamento (comum na 99).
         if (hasOfferCard(texts) && hasAcceptButton(texts)) return false
@@ -1794,6 +1826,11 @@ class OfferAccessibilityService : AccessibilityService() {
         val isTransition = now - prevTripSeen > TRIP_SCREEN_GRACE_MS
         if (!isTransition) return
 
+        if (source.equals("inDrive", ignoreCase = true)) {
+            handleInDriveAccepted(now)
+            return
+        }
+
         // Transição para a tela "a caminho do embarque" logo após uma oferta = ACEITE (clique não capturado)
         val lastPrice = lastPrices[platformKey]
         val offerIsRecent = offerTime > 0L && now - offerTime < 75_000L
@@ -1807,6 +1844,65 @@ class OfferAccessibilityService : AccessibilityService() {
                 android.util.Log.w("CoPilot", "Erro ao registrar aceite de corrida $source: ${e.message}")
             }
         }
+    }
+
+    /**
+     * inDrive: o aceite vem do PASSAGEIRO (depois da contra-oferta), muitas vezes antes de o OCR ler a oferta.
+     * Registra o aceite com o VALOR COMBINADO (última contra-oferta) na oferta lida; se ela não foi lida,
+     * cria o registro a partir do card tocado na lista. Depois mostra a notificação com os mapas.
+     */
+    private fun handleInDriveAccepted(now: Long) {
+        val pending = pendingInDriveRide?.takeIf { now - it.at < 10 * 60_000L }
+        val bid = lastPrices["indrive"]
+        val prices = listOfNotNull(pending?.price, bid, lastOffers["indrive"]?.price)
+        if (prices.isEmpty()) {
+            // Sem nenhum valor de referência (ex: app reiniciado com a corrida já em andamento):
+            // não arrisca marcar outra oferta como aceita
+            android.util.Log.w("CoPilot", "Corrida inDrive aceita, mas sem valor de referência para identificar a oferta")
+            return
+        }
+        ioExecutor.execute {
+            try {
+                var item = store.markAccepted("inDrive", null, now, "tela", 10 * 60_000L, prices)
+                if (item == null && pending != null) {
+                    val totalKm = pending.perKm?.takeIf { it > 0.0 }?.let { pending.price / it }
+                    val pickupKm = pending.pickupKm ?: 0.0
+                    val tripKm = totalKm?.let { (it - pickupKm).coerceAtLeast(0.1) } ?: 0.1
+                    item = store.addManualEntry(mapOf(
+                        "type" to "ride", "auto" to true, "source" to "inDrive",
+                        "price" to pending.price, "time" to pending.at,
+                        "pickupKm" to pickupKm, "tripKm" to tripKm,
+                        "rating" to pending.rating,
+                        "pickupAddress" to pending.pickupAddress, "dropoffAddress" to pending.dropoffAddress,
+                        "acceptedAt" to now, "acceptedVia" to "tela",
+                    ))
+                    android.util.Log.i("CoPilot", "✅ ACEITE da corrida registrado: inDrive R$ ${pending.price} (criado do card tocado) em ${Store.formatDateTime(now)} (via tela)")
+                }
+                if (item == null) {
+                    android.util.Log.w("CoPilot", "Corrida inDrive aceita, mas sem oferta lida nem card tocado para registrar")
+                    return@execute
+                }
+                if (bid != null && bid > 0.0) store.updateAgreedPrice(item, bid)
+                lastOffers.remove("indrive") // notificação usa os dados do histórico (valor combinado)
+                notifyAcceptedRide("indrive", "inDrive", item)
+            } catch (e: Exception) {
+                android.util.Log.w("CoPilot", "Erro ao registrar aceite inDrive: ${e.message}")
+            }
+        }
+    }
+
+    private fun parseInDriveCardTap(texts: List<String>): PendingInDriveRide? {
+        val joined = texts.joinToString(" | ")
+        val price = Regex("""R\$\s*(\d+(?:[.,]\d{1,2})?)(?![\d.,]*\s*/\s*km)""", RegexOption.IGNORE_CASE)
+            .findAll(joined).mapNotNull { it.groupValues[1].replace(',', '.').toDoubleOrNull() }.firstOrNull { it >= 4.0 }
+            ?: return null
+        val perKm = Regex("""R\$\s*(\d+(?:[.,]\d+)?)\s*/\s*km""", RegexOption.IGNORE_CASE).find(joined)
+            ?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
+        val pickupKm = Regex("""~\s*(\d+(?:[.,]\d+)?)\s*km""", RegexOption.IGNORE_CASE).find(joined)
+            ?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
+        val rating = texts.firstNotNullOfOrNull { t -> t.trim().takeIf { Regex("""^[345][.,]\d{1,2}$""").matches(it) }?.replace(',', '.')?.toDoubleOrNull() }
+        val addresses = texts.map { it.trim() }.filter { OfferParser.isLikelyAddress(it) }
+        return PendingInDriveRide(price, pickupKm, perKm, rating, addresses.getOrNull(0), addresses.getOrNull(1), System.currentTimeMillis())
     }
 
     /**

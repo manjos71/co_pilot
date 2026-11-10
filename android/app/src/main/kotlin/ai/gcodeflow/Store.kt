@@ -623,16 +623,25 @@ class Store(context: Context) {
      * É o único gatilho válido para a notificação de corrida aceita.
      */
     @Synchronized
-    fun markAccepted(source: String, price: Double? = null, atMs: Long = System.currentTimeMillis(), via: String = "clique"): Long? {
+    fun markAccepted(
+        source: String,
+        price: Double? = null,
+        atMs: Long = System.currentTimeMillis(),
+        via: String = "clique",
+        windowMs: Long = 75_000L,
+        altPrices: List<Double> = emptyList(),
+    ): Long? {
         val arr = JSONArray(prefs.getString("history", "[]"))
         var acceptedTime: Long? = null
+        val prices = (listOfNotNull(price) + altPrices).filter { it > 0.0 }
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
             val oTime = o.optLong("time", 0L)
-            if (atMs - oTime >= 75_000L) break
+            if (atMs - oTime >= windowMs) break
             if (!o.optString("source", "").equals(source, ignoreCase = true)) continue
+            if (o.optString("entryType", "offer") == "bonus") continue
             val oPrice = o.optDouble("price", 0.0)
-            if (price != null && price > 0.0 && kotlin.math.abs(oPrice - price) >= 0.15) continue
+            if (prices.isNotEmpty() && prices.none { kotlin.math.abs(oPrice - it) < 0.15 }) continue
             if (!o.optBoolean("accepted", false)) {
                 o.put("accepted", true)
                 o.put("acceptedAt", atMs)
@@ -697,10 +706,16 @@ class Store(context: Context) {
             )
             val e = DecisionEngine.evaluate(offer, settings())
             val o = buildHistoryItem(offer, e, time, accepted = true)
-            o.put("entryType", "ride").put("manual", true).put("note", note ?: JSONObject.NULL)
+            val auto = m["auto"] as? Boolean ?: false // criado pelo app (aceite detectado), não pelo motorista
+            o.put("entryType", if (auto) "offer" else "ride").put("manual", !auto).put("note", note ?: JSONObject.NULL)
             o.put("reservation", m["reservation"] as? Boolean ?: false)
+            if (offer.pickupMin + offer.tripMin == 0) {
+                // Sem minutos conhecidos: não inventa R$/hora
+                o.put("perHour", 0.0).put("hourStatus", "REGULAR")
+            }
             val acceptedAt = long("acceptedAt") ?: time
-            o.put("acceptedAt", acceptedAt).put("acceptedAtText", formatDateTime(acceptedAt)).put("acceptedVia", "manual")
+            o.put("acceptedAt", acceptedAt).put("acceptedAtText", formatDateTime(acceptedAt))
+                .put("acceptedVia", str("acceptedVia") ?: "manual")
             val startedAt = long("tripStartedAt")
             if (startedAt != null) {
                 o.put("tripStartedAt", startedAt).put("tripStartedAtText", formatDateTime(startedAt)).put("tripStartedVia", "manual")
@@ -737,6 +752,31 @@ class Store(context: Context) {
         prefs.edit().putString("history", out.toString()).apply()
         android.util.Log.i("CoPilot", "📝 Card manual ($type) criado no histórico: $source R$ $price em ${formatDateTime(time)}")
         return time
+    }
+
+    /**
+     * Valor COMBINADO da corrida (inDrive: contra-oferta aceita pelo passageiro). Guarda o valor original
+     * da oferta em "offerPrice" e recalcula R$/km e R$/hora com o valor combinado.
+     */
+    @Synchronized
+    fun updateAgreedPrice(time: Long, agreedPrice: Double) {
+        if (agreedPrice <= 0.0) return
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (o.optLong("time", 0L) != time) continue
+            val current = o.optDouble("price", 0.0)
+            if (kotlin.math.abs(current - agreedPrice) < 0.01) return
+            if (!o.has("offerPrice") || o.isNull("offerPrice")) o.put("offerPrice", current)
+            o.put("price", agreedPrice)
+            val km = o.optDouble("totalKm", 0.0)
+            val min = o.optInt("totalMin", 0)
+            if (km > 0.1) o.put("perKm", agreedPrice / km)
+            if (min > 0) o.put("perHour", agreedPrice / (min / 60.0))
+            prefs.edit().putString("history", arr.toString()).apply()
+            android.util.Log.i("CoPilot", "💰 Valor combinado registrado: R$ $agreedPrice (oferta original R$ $current)")
+            return
+        }
     }
 
     /** Marca a oferta (pelo "time") como RESERVA agendada. */
