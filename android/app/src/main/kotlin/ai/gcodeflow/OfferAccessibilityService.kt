@@ -60,6 +60,9 @@ class OfferAccessibilityService : AccessibilityService() {
     private val lastTripEndedHandledAt = ConcurrentHashMap<String, Long>()
     private val lastTripStartHandledAt = ConcurrentHashMap<String, Long>()
     private val lastArrivedHandledAt = ConcurrentHashMap<String, Long>()
+    /** Último instante em que o botão "Viagem concluída" do inDrive estava na tela (viagem em andamento). */
+    @Volatile
+    private var inDriveFinishButtonSeenAt = 0L
     // Reservas (Uber Descubra): oferta aberta por toque do motorista logo após a lista do Descubra
     @Volatile
     private var uberDescubraSeenAt = 0L
@@ -637,12 +640,24 @@ class OfferAccessibilityService : AccessibilityService() {
             }
 
             // Se a tela atual é a tela de corrida ativa / a caminho / embarque, marca a oferta anterior como aceita
+            val isInDrive = source.equals("inDrive", ignoreCase = true)
             if (isTripEndedScreen(texts, source)) {
                 handleTripEndedScreen(source)
+                if (isInDrive) inDriveFinishButtonSeenAt = 0L
             } else if (isTripInProgressScreen(texts, source)) {
+                if (isInDrive && texts.any { val t = it.lowercase().trim(); t == "viagem concluída" || t == "viagem concluida" }) {
+                    inDriveFinishButtonSeenAt = now
+                }
                 handleTripInProgressScreen(source)
             } else if (isTripActiveScreen(texts)) {
                 handleTripActiveScreen(source, texts)
+            } else if (isInDrive && inDriveFinishButtonSeenAt > 0L && now - inDriveFinishButtonSeenAt < 20 * 60_000L &&
+                isInDriveIdleScreen(texts)) {
+                // Encerramento automático do inDrive (barra decrescente "Viagem concluída"): a tela da corrida
+                // deu lugar à lista de pedidos / avaliação
+                android.util.Log.i("CoPilot", "inDrive saiu da tela da corrida após \"Viagem concluída\": encerramento automático")
+                inDriveFinishButtonSeenAt = 0L
+                handleTripEndedScreen(source)
             }
 
             val count = (nullScansCount[platformKey] ?: 0) + 1
@@ -1447,6 +1462,7 @@ class OfferAccessibilityService : AccessibilityService() {
             return
         }
         if (allClickTexts.any { matchesTripEnd(it) }) {
+            if (source.equals("inDrive", ignoreCase = true)) inDriveFinishButtonSeenAt = 0L
             handleTripEndedScreen(source)
             return
         }
@@ -1639,6 +1655,13 @@ class OfferAccessibilityService : AccessibilityService() {
         return hasPrice && hasActionOrLeg
     }
 
+    /** inDrive fora de corrida: lista de pedidos (abas inferiores) ou avaliação do passageiro. */
+    private fun isInDriveIdleScreen(texts: List<String>): Boolean {
+        val lower = texts.map { it.lowercase().trim() }
+        val listTabs = lower.count { it == "pedidos de viagem" || it == "demanda" || it == "desempenho" }
+        return listTabs >= 2 || lower.any { it.contains("avalie") || it.contains("avaliar") || it.contains("como foi a viagem") }
+    }
+
     /** inDrive: corrida aceita pelo passageiro — "Cancelar viagem" + "Navegar" (sem botão de aceitar). */
     private fun isInDriveAcceptedTripScreen(texts: List<String>): Boolean {
         val lower = texts.map { it.lowercase().trim() }
@@ -1679,10 +1702,12 @@ class OfferAccessibilityService : AccessibilityService() {
     }
 
     private fun isTripEndedScreen(texts: List<String>, source: String = ""): Boolean {
+        val isInDrive = source.equals("inDrive", ignoreCase = true)
         for (t in texts) {
             val s = t.lowercase().trim()
-            // inDrive: "Viagem concluída" = corrida finalizada (confirmado pelo motorista)
-            if (s.contains("viagem concluída") || s.contains("viagem concluida") ||
+            // inDrive: "Viagem concluída" é o BOTÃO de encerrar (viagem em andamento). O fim é o toque nele
+            // ou o encerramento automático (barra decrescente) — detectado quando a tela da corrida some.
+            if ((!isInDrive && (s.contains("viagem concluída") || s.contains("viagem concluida"))) ||
                 s.contains("corrida finalizada") ||
                 s.contains("corrida concluída") ||
                 s.contains("corrida concluida") ||
@@ -1700,9 +1725,11 @@ class OfferAccessibilityService : AccessibilityService() {
     /** Passageiro a bordo: botões/estados que só existem DEPOIS do início da viagem. */
     private fun isTripInProgressScreen(texts: List<String>, source: String = ""): Boolean {
         if (isReservaScreen(texts) || (hasOfferCard(texts) && hasAcceptButton(texts))) return false
+        val isInDrive = source.equals("inDrive", ignoreCase = true)
         for (t in texts) {
             val s = t.lowercase().trim()
-            if (s.contains("deslize para finalizar") ||
+            if ((isInDrive && (s == "viagem concluída" || s == "viagem concluida")) ||
+                s.contains("deslize para finalizar") ||
                 tripEndRe.containsMatchIn(s) ||
                 s.contains("finalizar viagem") ||
                 s.contains("finalizar corrida") ||
