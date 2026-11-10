@@ -358,6 +358,9 @@ object OfferParser {
         )
         if (badWords.any { lower == it || lower.startsWith("$it ") || lower.startsWith("$it:") }) return false
         if (lower.startsWith("r$") || lower.startsWith("$")) return false
+        // Nota/contagem do passageiro ("* 4,91 539 corridas", "★ 4.95 (182)")
+        if (lower.contains("corridas") || lower.startsWith("*") || lower.startsWith("★") ||
+            Regex("""^[*★⭐]?\s*[345][.,]\d{1,2}\b""").containsMatchIn(lower)) return false
         if (lower.endsWith("min") || lower.endsWith("min.") || lower.endsWith("km") || lower.endsWith("km/h")) return false
 
         // Rótulos de acessibilidade do sistema/app (ex: "Barra de legendas do app Uber Driver.", "Mapa do Google")
@@ -376,6 +379,32 @@ object OfferParser {
         s = s.replace(Regex("""^[AaBb]\s*[-–•·]?\s*"""), "")
         s = s.replace(Regex("""\s*(?:Tenho\s*interesse|parada\s+.*|Aceitar\s*por.*|Pular|PIX|Dinheiro|Agora\s*mesmo|\d+\s*seg\.?).*$""", RegexOption.IGNORE_CASE), "")
         return s.trim()
+    }
+
+    private val legLineRe = Regex(
+        """^\s*\d{1,3}\s*(?:min|minutos?)\.?\s*[-–(]?\s*\(?\s*\d+(?:[.,]\d+)?\s*(?:km|m)\s*\)?\s*$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val addressStopRe = Regex(
+        """^(aceitar|recusar|pular|tenho interesse|x|\d{1,2}|[a-z]|pgto\.?.*|r\$.*|.*corridas.*|perfil.*|verificad[oa].*)$""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun extractAddressesByLegs(texts: List<String>): Pair<String?, String?>? {
+        val legIdx = texts.indices.filter { legLineRe.matches(texts[it].trim()) }
+        if (legIdx.size < 2) return null
+        fun collectAfter(start: Int, end: Int): String? {
+            val parts = (start + 1 until end).map { texts[it].trim() }
+                .filter { it.length >= 2 && !addressStopRe.matches(it) }
+            if (parts.isEmpty()) return null
+            return cleanAddress(parts.joinToString(", ").replace(Regex(""",\s*,"""), ",").replace(Regex("""\s{2,}"""), " "))
+                .trimEnd(',', ' ')
+                .takeIf { it.length >= 5 }
+        }
+        val pickup = collectAfter(legIdx[0], legIdx[1])
+        val dropoff = collectAfter(legIdx[1], minOf(texts.size, legIdx[1] + 4))
+        if (pickup == null && dropoff == null) return null
+        return Pair(pickup, dropoff)
     }
 
     fun extractAddresses(texts: List<String>, source: String): Pair<String?, String?> {
@@ -406,7 +435,11 @@ object OfferParser {
             return Pair(pickup, dropoff)
         }
 
-        // Para Uber e 99:
+        // Para Uber e 99: pela ESTRUTURA do card — linhas após o trecho de embarque ("5 min (948 m)") formam o
+        // endereço de embarque; após o trecho de viagem ("11 min (3,9 km)"), o destino. O OCR da 99 quebra cada
+        // endereço em várias linhas, e linhas soltas como "* 4,91 539 corridas" eram tomadas como endereço.
+        extractAddressesByLegs(texts)?.let { return it }
+
         val candidates = mutableListOf<String>()
         for (t in texts) {
             val c = cleanAddress(t)
