@@ -166,7 +166,6 @@ class OverlayController(private val context: Context) {
             }
 
             // ===== Layout estilo inDrive (fonte Inter): R$/HORA em destaque, R$/km ao lado =====
-            val isInDrive = source.equals("inDrive", ignoreCase = true)
             val subColor = if (isYellow) Color.parseColor("#B3111827") else Color.parseColor("#D9FFFFFF")
 
             // --- 1. Cabeçalho: [App] [★ nota] [alertas] ............ [✕]
@@ -262,8 +261,9 @@ class OverlayController(private val context: Context) {
                 ).apply { topMargin = sdp(2f) }
             })
 
-            // --- 4. inDrive: contra-ofertas (Oferta mínima / Valor ideal)
-            if (isInDrive && e.inDriveMinOffer != null && e.inDriveIdealOffer != null) {
+            // --- 4. Corrida negociável (inDrive / 99 Negocia): contra-ofertas (Oferta mínima / Valor ideal)
+            // Contraofertas: inDrive e 99 "Negocia" (o motor só calcula para corridas negociáveis)
+            if (e.inDriveMinOffer != null && e.inDriveIdealOffer != null) {
                 val metricsRow = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     layoutParams = LinearLayout.LayoutParams(

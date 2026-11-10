@@ -89,6 +89,13 @@ object DecisionEngine {
         return activeRules
     }
 
+    /** inDrive sempre; 99 quando o card é "Negocia" (motorista pode contrapropor, como no inDrive). */
+    fun isNegotiable(offer: Offer): Boolean {
+        if (offer.source.equals("inDrive", ignoreCase = true)) return true
+        if (!offer.source.equals("99", ignoreCase = true)) return false
+        return offer.rawTexts.any { it.contains("negocia", ignoreCase = true) }
+    }
+
     fun evaluate(offer: Offer, settings: Settings): Evaluation {
         val cfg = settings.getThresholdsFor(offer.source)
 
@@ -200,10 +207,12 @@ object DecisionEngine {
         val score = (0.5 * sKm + 0.5 * sHour).toInt().coerceIn(0, 100)
 
         val totalHours = totalMin / 60.0
-        val inDriveMinOffer = if (isInDrive) (cfg.horaRuim * totalHours) else null
-        val inDriveIdealOffer = if (isInDrive) (cfg.horaBom * totalHours) else null
-        val inDriveMinPerKm = if (isInDrive && inDriveMinOffer != null) (inDriveMinOffer / totalKm) else null
-        val inDriveIdealPerKm = if (isInDrive && inDriveIdealOffer != null) (inDriveIdealOffer / totalKm) else null
+        // Corrida NEGOCIÁVEL (inDrive, ou 99 "Negocia"): calcula a oferta mínima e o valor ideal de contraproposta
+        val negotiable = isNegotiable(offer)
+        val inDriveMinOffer = if (negotiable) (cfg.horaRuim * totalHours) else null
+        val inDriveIdealOffer = if (negotiable) (cfg.horaBom * totalHours) else null
+        val inDriveMinPerKm = if (negotiable && inDriveMinOffer != null) (inDriveMinOffer / totalKm) else null
+        val inDriveIdealPerKm = if (negotiable && inDriveIdealOffer != null) (inDriveIdealOffer / totalKm) else null
 
         return Evaluation(
             perKm = perKm,
