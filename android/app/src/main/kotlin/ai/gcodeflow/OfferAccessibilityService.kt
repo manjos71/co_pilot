@@ -1764,6 +1764,14 @@ class OfferAccessibilityService : AccessibilityService() {
     private fun handleCanceled(source: String, lowerText: String) {
         val platformKey = source.lowercase().trim()
         val now = System.currentTimeMillis()
+        // Só cancela se houver corrida EM ANDAMENTO nesta plataforma (tela de corrida vista há pouco).
+        // Ex: "Pedido cancelado" do inDrive avisa que um pedido da LISTA (onde o motorista ofertou) foi
+        // cancelado — não é a corrida aceita.
+        val tripSeenAt = lastTripScreenAt[platformKey] ?: 0L
+        if (now - tripSeenAt > 20 * 60_000L) {
+            android.util.Log.i("CoPilot", "Aviso de cancelamento em $source ignorado: nenhuma corrida em andamento")
+            return
+        }
         if (now - (lastCanceledHandledAt[platformKey] ?: 0L) < 30_000L) return
         lastCanceledHandledAt[platformKey] = now
         val by = when {
