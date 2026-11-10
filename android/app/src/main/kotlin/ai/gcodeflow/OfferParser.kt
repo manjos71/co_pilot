@@ -256,6 +256,12 @@ object OfferParser {
         val totalKm = dt.pickupKm + dt.tripKm
         val totalMin = dt.pickupMin + dt.tripMin
         if (totalKm <= 0.1 || totalMin <= 0) return null
+        // Leitura absurda = texto que não é card de oferta (ex: tela do próprio Amigão lida como 99:
+        // "130 km" de embarque e "3000 min"). Nenhuma oferta real tem embarque > 60 km/120 min ou total > 300 km/360 min.
+        if (dt.pickupKm > 60.0 || dt.pickupMin > 120 || totalKm > 300.0 || totalMin > 360) {
+            android.util.Log.w("CoPilot", "Descartando leitura absurda de $source: ${dt.pickupKm}km/${dt.pickupMin}min + ${dt.tripKm}km/${dt.tripMin}min")
+            return null
+        }
 
         // 5. Validação de Sanidade e Detecção de Leitura Parcial:
         val calcPerHour = price / (totalMin / 60.0)

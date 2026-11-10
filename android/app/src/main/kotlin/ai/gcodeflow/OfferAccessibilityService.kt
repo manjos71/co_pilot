@@ -290,8 +290,9 @@ class OfferAccessibilityService : AccessibilityService() {
         }
 
         val source = resolveSource(pkg)
-        if (source != null && (System.currentTimeMillis() - lastDebugLogAt > 1500L)) {
-            android.util.Log.d("CoPilot", "Evento $source recebido: pkg=$pkg, type=${AccessibilityEvent.eventTypeToString(event.eventType)}")
+        if (source != null && event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            // Diagnóstico de aceite/início/fim: textos de cada toque nas plataformas
+            android.util.Log.d("CoPilot", "🖱 Toque em $source: ${event.text} desc=${event.contentDescription}")
         }
         if (source == null) {
             // Se o usuário foi para a tela inicial (Launcher), fecha todas as tarjas ativas
@@ -852,6 +853,7 @@ class OfferAccessibilityService : AccessibilityService() {
 
     private fun scanInDriveViaOcr(bounds: Rect?) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (bounds == null || bounds.isEmpty) return
         if (isScanningInDriveOcr) return
         isScanningInDriveOcr = true
 
@@ -1110,7 +1112,13 @@ class OfferAccessibilityService : AccessibilityService() {
         val windowBounds = if (tablet) {
             findPlatformWindowBounds(source).takeIf { !it.isEmpty } ?: detectedBounds
         } else {
-            detectedBounds ?: findPlatformWindowBounds(source)
+            findPlatformWindowBounds(source).takeIf { !it.isEmpty } ?: detectedBounds
+        }
+        // Sem painel da plataforma na tela, a tarja não pode se espalhar pela tela inteira
+        if (tablet && (windowBounds == null || windowBounds.isEmpty)) {
+            android.util.Log.w("CoPilot", "Painel de $source não visível: tarja não exibida")
+            lastSignatures.remove(platformKey)
+            return
         }
 
         val tBounds = android.os.SystemClock.elapsedRealtime()
@@ -1172,6 +1180,8 @@ class OfferAccessibilityService : AccessibilityService() {
      */
     private fun scan99ViaOcr(bounds: Rect?) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        // 99 fora da tela/coberta: NÃO lê a tela inteira (antes lia até o histórico do próprio Amigão como oferta)
+        if (bounds == null || bounds.isEmpty) return
         if (isScanning99Ocr) {
             hasPending99Scan = true
             return
@@ -1191,7 +1201,17 @@ class OfferAccessibilityService : AccessibilityService() {
                         if (bitmap != null) {
                             ocr99Executor.execute {
                                 try {
-                                    val softwareBitmap = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                    // OCR só no painel da 99 (≈1/3 da tela no tablet): reconhecimento bem mais rápido
+                                    // e nenhum texto dos outros apps da tela dividida
+                                    val cropped: Bitmap = if (bounds != null && !bounds.isEmpty) {
+                                        val left = bounds.left.coerceIn(0, bitmap.width - 1)
+                                        val top = bounds.top.coerceIn(0, bitmap.height - 1)
+                                        val width = bounds.width().coerceAtMost(bitmap.width - left)
+                                        val height = bounds.height().coerceAtMost(bitmap.height - top)
+                                        if (width > 50 && height > 50) Bitmap.createBitmap(bitmap, left, top, width, height) else bitmap
+                                    } else bitmap
+                                    val softwareBitmap = cropped.copy(Bitmap.Config.ARGB_8888, false)
+                                    if (cropped !== bitmap) cropped.recycle()
                                     val image = InputImage.fromBitmap(softwareBitmap, 0)
                                     textRecognizer.process(image)
                                         .addOnSuccessListener(ocr99Executor) { visionText ->
@@ -1203,12 +1223,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     if (t.isEmpty()) continue
 
                                                     val lineBox = line.boundingBox
-                                                    // Em modo tela dividida (Split-Screen), filtra textos que pertencem ao outro app (ex: Uber ao lado)
-                                                    if (bounds != null && !bounds.isEmpty && lineBox != null) {
-                                                        if (!Rect.intersects(bounds, lineBox)) {
-                                                            continue
-                                                        }
-                                                    }
+                                                    // Imagem já recortada no painel da 99: não há textos de outros apps
 
                                                     // Filtra pílula de saldo no topo da tela (ex: "R$ 25,96" na barra superior)
                                                     // para não contaminar o valor da oferta de corrida:
@@ -1562,6 +1577,11 @@ class OfferAccessibilityService : AccessibilityService() {
         return false
     }
 
+    private fun hasAcceptButton(texts: List<String>): Boolean = texts.any { t ->
+        val s = t.lowercase().trim()
+        s.startsWith("aceitar") || s.contains("tenho interesse") || s.contains("pegar corrida") || s.contains("aceitar por")
+    }
+
     private fun hasOfferCard(texts: List<String>): Boolean {
         var hasPrice = false
         var hasActionOrLeg = false
@@ -1585,8 +1605,9 @@ class OfferAccessibilityService : AccessibilityService() {
 
     private fun isTripActiveScreen(texts: List<String>): Boolean {
         if (isReservaScreen(texts)) return false
-        // Se a tela contém um card com preço de nova oferta, NÃO é apenas navegação: é uma corrida encadeada/nova oferta!
-        if (hasOfferCard(texts)) return false
+        // Card de NOVA oferta (preço + trechos + botão de aceitar) sobre a navegação: é oferta encadeada, não aceite.
+        // Sem botão de aceitar, preço/km na tela são da própria corrida em andamento (comum na 99).
+        if (hasOfferCard(texts) && hasAcceptButton(texts)) return false
         for (t in texts) {
             val s = t.lowercase().trim()
             if (s.contains("a caminho") ||
@@ -1906,7 +1927,10 @@ class OfferAccessibilityService : AccessibilityService() {
      * Cobre o card que ultrapassa o espaço delimitado do app na tela dividida.
      */
     private fun findPlatformRegion(source: String): Rect {
-        val region = Rect()
+        // Plataforma não visível (coberta / fora da tela): nada a ler
+        val pane = findPlatformWindowBounds(source)
+        if (pane.isEmpty) return pane
+        val region = Rect(pane)
         try {
             for (w in windows) {
                 val r = Rect()
@@ -1920,43 +1944,55 @@ class OfferAccessibilityService : AccessibilityService() {
         } catch (e: Exception) {
             android.util.Log.w("CoPilot", "Erro ao obter região de $source: ${e.message}")
         }
-        return if (region.isEmpty) findPlatformWindowBounds(source) else region
+        return region
     }
 
+    /**
+     * Painel da plataforma na tela: a janela PRINCIPAL do app (activity, com título — ex: "99 Motorista"),
+     * nunca janelas flutuantes (ex: card expandido da 99 que se estende sobre as outras janelas divididas).
+     * Retorna vazio se a plataforma não está visível (sem janela, ou coberta por outro app — ex: o próprio
+     * Amigão em tela cheia). Cache curto (5s) para não usar limites de uma janela que já saiu da tela.
+     */
     private fun findPlatformWindowBounds(source: String): Rect {
         val platformKey = source.lowercase().trim()
         val now = System.currentTimeMillis()
         val cached = windowBoundsCache[platformKey]
-        if (cached != null && !cached.isEmpty && (now - (windowBoundsCacheTime[platformKey] ?: 0L) < 60000L)) {
+        if (cached != null && !cached.isEmpty && (now - (windowBoundsCacheTime[platformKey] ?: 0L) < 5_000L)) {
             return cached
         }
 
         val bounds = Rect()
         try {
-            var maxArea = 0
-            for (w in windows) {
+            val all = windows
+            data class Cand(val w: android.view.accessibility.AccessibilityWindowInfo, val r: Rect, val titled: Boolean)
+            val candidates = ArrayList<Cand>()
+            val otherApps = ArrayList<Pair<android.view.accessibility.AccessibilityWindowInfo, Rect>>()
+            for (w in all) {
+                if (w.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) continue
                 val r = Rect()
                 w.getBoundsInScreen(r)
-                // Ignora barras de sistema ou janelas espúrias menores que 150dp antes de tocar no root
                 if (r.width() < dp(150) || r.height() < dp(150)) continue
-
-                val root = w.root ?: continue
-                val rootPkg = root.packageName?.toString() ?: ""
-                if (isOurApp(rootPkg)) continue
-                if (!isSameApp(rootPkg, source)) continue
-
-                val area = r.width() * r.height()
-                if (area > maxArea) {
-                    maxArea = area
-                    bounds.set(r)
+                val rootPkg = w.root?.packageName?.toString() ?: continue
+                if (isSameApp(rootPkg, source) && !isOurApp(rootPkg)) {
+                    candidates.add(Cand(w, r, !w.title.isNullOrBlank()))
+                } else {
+                    otherApps.add(w to r)
                 }
             }
+            // Prefere a janela da activity (com título); flutuantes só se não houver outra
+            val pool = candidates.filter { it.titled }.ifEmpty { candidates }
+            val best = pool
+                .filter { c -> otherApps.none { (o, or) -> o.layer > c.w.layer && or.contains(c.r) } } // não coberta
+                .maxByOrNull { it.r.width() * it.r.height() }
+            if (best != null) bounds.set(best.r)
         } catch (e: Exception) {
             android.util.Log.w("CoPilot", "Erro ao obter bounds da janela de $source: ${e.message}")
         }
         if (!bounds.isEmpty) {
             windowBoundsCache[platformKey] = Rect(bounds)
             windowBoundsCacheTime[platformKey] = now
+        } else {
+            windowBoundsCache.remove(platformKey)
         }
         return bounds
     }
