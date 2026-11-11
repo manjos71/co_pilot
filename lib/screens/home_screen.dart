@@ -409,43 +409,51 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
-                  icon: Icons.streetview_rounded,
-                  iconColor: Neon.cyan,
-                  title: 'Street View nas Notificações (Estilo Zeca)',
-                  description:
-                      'Botões MAPA EMB. e MAPA DEST. que abrem diretamente a visão panorâmica de 360° no Google Maps para ver o local da corrida.',
-                ),
-                const SizedBox(height: 10),
-                _whatsNewItem(
-                  icon: Icons.compare_arrows_rounded,
-                  iconColor: Neon.lime,
-                  title: 'Duração Real vs. Previsto com Setas',
-                  description:
-                      'Compara automaticamente o tempo previsto com o tempo real da corrida:\n• Seta Verde (▲): corrida mais rápida que o previsto.\n• Seta Vermelha (▼): corrida demorou mais que o previsto.\n• Filtros rápidos "Mais Rápidas (▲)" e "Mais Lentas (▼)" no Histórico.',
-                ),
-                const SizedBox(height: 10),
-                _whatsNewItem(
-                  icon: Icons.touch_app_rounded,
-                  iconColor: const Color(0xFFA855F7),
-                  title: 'Ações por Toque Longo nos Cards',
-                  description:
-                      'Pressione e segure qualquer corrida do histórico para escolher se deseja marcar como corrida aceita ou excluí-la permanentemente.',
-                ),
-                const SizedBox(height: 10),
-                _whatsNewItem(
-                  icon: Icons.splitscreen_rounded,
+                  icon: Icons.tablet_android_rounded,
                   iconColor: const Color(0xFF38BDF8),
-                  title: 'Detecção em Navegação e Modo Tablet',
+                  title: 'Tablet em Tela Dividida',
                   description:
-                      'Novas ofertas e corridas encadeadas agora geram o overlay normalmente, mesmo com o GPS ou mapas em tela cheia.',
+                      'Lê ofertas da Uber, 99 e inDrive com a tela dividida em 3, inclusive cards que ultrapassam a janela e ofertas durante corrida. A tarja fica sempre dentro do painel da plataforma.',
                 ),
                 const SizedBox(height: 10),
                 _whatsNewItem(
-                  icon: Icons.touch_app_outlined,
-                  iconColor: const Color(0xFFF59E0B),
-                  title: 'Fechar Overlay ao Toque',
+                  icon: Icons.speed_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Tarja Rápida no Estilo inDrive',
                   description:
-                      'O banner flutuante fecha instantaneamente com um toque na tela e não congela mais a contagem regressiva.',
+                      'R\$/hora em destaque, fonte Inter, tamanho 20% menor, fecha na hora ao toque e não trava mais. Corridas "Negocia" da 99 e do inDrive mostram Oferta mínima e Valor ideal.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
+                  icon: Icons.timeline_rounded,
+                  iconColor: const Color(0xFF4ADE80),
+                  title: 'Ciclo Completo da Corrida no Histórico',
+                  description:
+                      'Registra aceite, chegada ao embarque, início, fim e cancelamento (por você ou pelo passageiro) com data e hora dd/mm/aa. Reservas do Descubra e valor combinado do inDrive também.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
+                  icon: Icons.notifications_active_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Notificações por Plataforma',
+                  description:
+                      'Corrida aceita com mapas de embarque e destino (com som) e a última oferta lida de cada plataforma (sem som).',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
+                  icon: Icons.add_circle_outline_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Cards Manuais: Corrida e Bônus',
+                  description:
+                      'Botão + no Histórico para lançar corridas e bônus da plataforma. Toque longo marca corrida aceita ou cancelada.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
+                  icon: Icons.sync_rounded,
+                  iconColor: const Color(0xFFA855F7),
+                  title: 'Sincronização Entre Aparelhos Corrigida',
+                  description:
+                      'Bluetooth e Wi-Fi não travam mais na troca do histórico entre celular e tablet.',
                 ),
               ],
             ),
