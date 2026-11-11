@@ -103,7 +103,8 @@ object DecisionEngine {
         val totalMin = (offer.pickupMin + offer.tripMin).coerceAtLeast(1)
 
         val perKm = offer.price / totalKm
-        val perHour = offer.price / (totalMin / 60.0)
+        // Minutos da viagem desconhecidos (card compacto da 99): R$/hora não é calculado (0 = desconhecido)
+        val perHour = if (offer.tripMinUnknown) 0.0 else offer.price / (totalMin / 60.0)
 
         // 1. Verificação do Banco de Dados de Endereços Indesejados e Mapas Delimitados
         var matchedBlacklist: String? = null
@@ -129,6 +130,7 @@ object DecisionEngine {
 
         // 3. Semáforo $/Hora
         val hourStatus = when {
+            offer.tripMinUnknown -> SemaforoStatus.REGULAR
             perHour < cfg.horaRuim -> SemaforoStatus.BAD
             perHour >= cfg.horaBom -> SemaforoStatus.GOOD
             else -> SemaforoStatus.REGULAR
@@ -152,13 +154,13 @@ object DecisionEngine {
 
         // Gatilhos para Fundo Vermelho (BAD)
         val redByKm = settings.redTriggers.contains("km") && kmStatus == SemaforoStatus.BAD
-        val redByHour = settings.redTriggers.contains("hour") && hourStatus == SemaforoStatus.BAD
+        val redByHour = !offer.tripMinUnknown && settings.redTriggers.contains("hour") && hourStatus == SemaforoStatus.BAD
         val redByRating = settings.redTriggers.contains("rating") && ratingStatus == SemaforoStatus.BAD
         val isRed = redByKm || redByHour || redByRating
 
         // Critérios para Fundo Verde (GOOD)
         val greenByKm = !settings.greenTriggers.contains("km") || kmStatus == SemaforoStatus.GOOD
-        val greenByHour = !settings.greenTriggers.contains("hour") || hourStatus == SemaforoStatus.GOOD
+        val greenByHour = offer.tripMinUnknown || !settings.greenTriggers.contains("hour") || hourStatus == SemaforoStatus.GOOD
         val greenByRating = !settings.greenTriggers.contains("rating") || (offer.rating == null || ratingStatus == SemaforoStatus.GOOD)
         val isGreen = !isRed && settings.greenTriggers.isNotEmpty() && greenByKm && greenByHour && greenByRating
 
@@ -209,8 +211,8 @@ object DecisionEngine {
         val totalHours = totalMin / 60.0
         // Corrida NEGOCIÁVEL (inDrive, ou 99 "Negocia"): calcula a oferta mínima e o valor ideal de contraproposta
         val negotiable = isNegotiable(offer)
-        val inDriveMinOffer = if (negotiable) (cfg.horaRuim * totalHours) else null
-        val inDriveIdealOffer = if (negotiable) (cfg.horaBom * totalHours) else null
+        val inDriveMinOffer = if (negotiable && !offer.tripMinUnknown) (cfg.horaRuim * totalHours) else null
+        val inDriveIdealOffer = if (negotiable && !offer.tripMinUnknown) (cfg.horaBom * totalHours) else null
         val inDriveMinPerKm = if (negotiable && inDriveMinOffer != null) (inDriveMinOffer / totalKm) else null
         val inDriveIdealPerKm = if (negotiable && inDriveIdealOffer != null) (inDriveIdealOffer / totalKm) else null
 

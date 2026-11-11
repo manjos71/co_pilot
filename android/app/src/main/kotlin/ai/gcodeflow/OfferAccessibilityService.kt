@@ -1212,6 +1212,10 @@ class OfferAccessibilityService : AccessibilityService() {
         // 5. Salva histórico ANTES das decisões da tarja (painel visível etc.): toda oferta lida é registrada
         ioExecutor.execute {
             val result = store.addHistory(offer, evaluation, reservation)
+            // Notificação da oferta LIDA (silenciosa): fica só a última de cada plataforma
+            if (::notificationController.isInitialized) {
+                mainHandler.post { notificationController.show(offer, evaluation, accepted = false) }
+            }
             if (source == "99") DiagLog.log("99-OFERTA", "histórico: $result (R$ ${offer.price}, ${evaluation.totalKm}km, ${evaluation.totalMin}min)")
         }
 
@@ -1230,6 +1234,7 @@ class OfferAccessibilityService : AccessibilityService() {
         // Sem painel da plataforma na tela, a tarja não pode se espalhar pela tela inteira
         if (tablet && (windowBounds == null || windowBounds.isEmpty)) {
             android.util.Log.w("CoPilot", "Painel de $source não visível: tarja não exibida")
+            DiagLog.log("TARJA", "$source R$ ${offer.price}: NÃO exibida (painel da plataforma não visível)")
             lastSignatures.remove(platformKey)
             return
         }
@@ -1238,6 +1243,7 @@ class OfferAccessibilityService : AccessibilityService() {
         android.util.Log.i("CoPilot", "⏱ handleDetectedOffer $source: evaluate=${tEval - t0}ms, bounds=${tBounds - tEval}ms")
 
         // 4. SOBE A TARJA IMEDIATAMENTE (0ms) no thread principal
+        DiagLog.log("TARJA", if (settings.overlayEnabled) "$source R$ ${offer.price}: exibida" else "$source R$ ${offer.price}: NÃO exibida (tarja desativada)")
         if (settings.overlayEnabled) {
             overlay.show(
                 source = source,

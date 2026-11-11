@@ -16,7 +16,20 @@ class OfferNotificationController(private val context: Context) {
 
     companion object {
         const val CHANNEL_ID = "copilot_offer_channel"
+        /** Ofertas LIDAS: canal silencioso (sem som/heads-up a cada oferta). */
+        const val CHANNEL_READ_ID = "copilot_offer_read_channel"
         const val NOTIFICATION_ID = 4099
+
+        /** Uma notificação por plataforma e tipo: a mais recente substitui a anterior. */
+        fun notificationId(source: String, accepted: Boolean): Int {
+            val base = when (source.lowercase().trim()) {
+                "uber" -> 4100
+                "99", "app99" -> 4110
+                "indrive" -> 4120
+                else -> 4130
+            }
+            return base + if (accepted) 1 else 0
+        }
     }
 
     private val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -39,11 +52,25 @@ class OfferNotificationController(private val context: Context) {
                 setShowBadge(true)
             }
             notificationManager.createNotificationChannel(channel)
+            val readChannel = NotificationChannel(
+                CHANNEL_READ_ID,
+                "Ofertas Lidas",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Última oferta lida de cada plataforma (Uber, 99, inDrive), sem som"
+                setShowBadge(false)
+            }
+            notificationManager.createNotificationChannel(readChannel)
         }
     }
 
-    fun show(offer: Offer, e: Evaluation) {
+    /**
+     * [accepted] = true: corrida ACEITA (canal com som, mantida durante a corrida).
+     * [accepted] = false: oferta LIDA (canal silencioso); fica só a última de cada plataforma.
+     */
+    fun show(offer: Offer, e: Evaluation, accepted: Boolean = true) {
         try {
+            val notifId = notificationId(offer.source, accepted)
             val remoteViews = RemoteViews(context.packageName, R.layout.notification_offer)
 
             // 1. Logo do App
@@ -63,7 +90,9 @@ class OfferNotificationController(private val context: Context) {
             }
             val timeStr = "${e.totalMin}min"
             val kmStr = "%.2fkm".format(e.totalKm).replace('.', ',')
-            remoteViews.setTextViewText(R.id.notif_title, "✓ Corrida Aceita • $priceStr • $timeStr • $kmStr")
+            val status = if (accepted) "✓ Corrida Aceita" else "Oferta lida ${java.text.SimpleDateFormat("HH:mm", java.util.Locale("pt", "BR")).format(java.util.Date())}"
+            val timePart = if (offer.tripMinUnknown) "embarque ${offer.pickupMin}min" else timeStr
+            remoteViews.setTextViewText(R.id.notif_title, "$status • $priceStr • $timePart • $kmStr")
 
             // 3. Valores das Métricas e Cores do Semáforo
             // $/Km
@@ -72,7 +101,7 @@ class OfferNotificationController(private val context: Context) {
             remoteViews.setInt(R.id.box_km, "setBackgroundColor", getStatusColor(e.kmStatus))
 
             // $/Hora
-            val hourValStr = "%.2f".format(e.perHour).replace('.', ',')
+            val hourValStr = if (e.perHour > 0.0) "%.2f".format(e.perHour).replace('.', ',') else "--"
             remoteViews.setTextViewText(R.id.val_hour, hourValStr)
             remoteViews.setInt(R.id.box_hour, "setBackgroundColor", getStatusColor(e.hourStatus))
 
@@ -100,7 +129,7 @@ class OfferNotificationController(private val context: Context) {
                 }
                 val pIntent = PendingIntent.getActivity(
                     context,
-                    (System.currentTimeMillis() % 100000).toInt(),
+                    notifId * 10 + 1,
                     mapIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
@@ -126,7 +155,7 @@ class OfferNotificationController(private val context: Context) {
                 }
                 val dIntent = PendingIntent.getActivity(
                     context,
-                    ((System.currentTimeMillis() + 1) % 100000).toInt(),
+                    notifId * 10 + 2,
                     mapIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
@@ -143,39 +172,41 @@ class OfferNotificationController(private val context: Context) {
                 remoteViews.setViewVisibility(R.id.layout_actions, View.VISIBLE)
             }
 
-            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            val notification = NotificationCompat.Builder(context, if (accepted) CHANNEL_ID else CHANNEL_READ_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setCustomContentView(remoteViews)
                 .setCustomBigContentView(remoteViews)
                 .setStyle(NotificationCompat.DecoratedCustomViewStyle())
-                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setPriority(if (accepted) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_LOW)
+                .setOnlyAlertOnce(!accepted)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setAutoCancel(true)
-                .setSilent(false)
+                .setSilent(!accepted)
                 .build()
 
-            notificationManager.notify(NOTIFICATION_ID, notification)
-            shownSource = offer.source
+            notificationManager.notify(notifId, notification)
             android.util.Log.i("CoPilot", "🔔 Notificação estilo Zeca exibida: ${offer.source} $priceStr | Emb: $pickup | Dest: $dropoff")
         } catch (e: Exception) {
             android.util.Log.w("CoPilot", "Erro ao exibir notificação estilo Zeca: ${e.message}", e)
         }
     }
 
-    /** Plataforma da corrida cuja notificação está na tela. */
-    @Volatile
-    private var shownSource: String? = null
-
+    /** Apaga todas as notificações (aceitas e lidas) de todas as plataformas. */
     fun cancel() {
         try {
             notificationManager.cancel(NOTIFICATION_ID)
-            shownSource = null
+            for (src in listOf("uber", "99", "indrive", "outro")) {
+                notificationManager.cancel(notificationId(src, true))
+                notificationManager.cancel(notificationId(src, false))
+            }
         } catch (_: Exception) {}
     }
 
-    /** Apaga só se a notificação exibida for desta plataforma. */
+    /** Apaga a notificação de corrida ACEITA desta plataforma (fim/cancelamento da corrida). */
     fun cancel(source: String) {
-        if (shownSource == null || shownSource.equals(source, ignoreCase = true)) cancel()
+        try {
+            notificationManager.cancel(notificationId(source, true))
+        } catch (_: Exception) {}
     }
 
     private fun getStatusColor(status: SemaforoStatus): Int {

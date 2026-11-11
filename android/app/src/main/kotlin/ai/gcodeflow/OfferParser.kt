@@ -14,6 +14,8 @@ data class Offer(
     val rawTexts: List<String> = emptyList(),
     val pickupAddress: String? = null,
     val dropoffAddress: String? = null,
+    /** Minutos da viagem não aparecem no card (ex: card compacto "Solicitações" da 99): R$/hora desconhecido. */
+    val tripMinUnknown: Boolean = false,
 ) {
     /** Assinatura usada para ignorar a mesma oferta lida repetidas vezes seguidas. */
     fun signature(): String = "$source|$price|$pickupKm|$pickupMin|$tripKm|$tripMin|${rating ?: 0.0}|${pickupAddress ?: ""}|${dropoffAddress ?: ""}"
@@ -205,8 +207,8 @@ object OfferParser {
         inDriveSelectionConfirmed: Boolean = false,
     ): Offer? {
         if (texts.isEmpty()) return reject("sem textos")
-        // OCR do inDrive costuma ler "R$" como "RS"/"R5" (ex: "RS 10 o Preço justo")
-        val texts = if (source.equals("inDrive", ignoreCase = true)) {
+        // OCR (inDrive e 99) costuma ler "R$" como "RS"/"R5" (ex: "RS 10 o Preço justo", "RS7,80")
+        val texts = if (source.equals("inDrive", ignoreCase = true) || source.equals("99", ignoreCase = true)) {
             texts.map { t -> t.replace(ocrCurrencyRe) { "R\$ " } }
         } else texts
         val joined = texts.joinToString(" | ")
@@ -252,8 +254,15 @@ object OfferParser {
         // 3. Extração da Nota do Passageiro
         val rating = parseRating(joined)
 
+        // 4a. 99 — card compacto ("Solicitações (1) Nova"): só o trecho de EMBARQUE + R$/km da corrida inteira.
+        // Antes, o embarque era tomado como a corrida toda (R$ 24,80 / 1,4 km = R$ 17,7/km → descartada).
+        val compact99 = if (source.equals("99", ignoreCase = true)) parse99Compact(joined, price) else null
+        val tripMinUnknown = compact99 != null
+
         // 4. Extração de Distância e Tempo (considerando balões do mapa, trechos e fallback do inDrive)
-        val dt = if (explicitPickupKm != null && explicitTripKm != null) {
+        val dt = if (compact99 != null) {
+            compact99
+        } else if (explicitPickupKm != null && explicitTripKm != null) {
             DistanceTimeResult(
                 explicitPickupKm,
                 explicitPickupMin ?: 0,
@@ -311,7 +320,7 @@ object OfferParser {
         }
 
         // Valor hora absurdo gerado por leitura parcial de tempo (ex: R$ 36 lendo apenas 2 min de busca)
-        if (calcPerHour > 300.0) {
+        if (!tripMinUnknown && calcPerHour > 300.0) {
             return reject("R$/hora absurdo")
         }
 
@@ -340,6 +349,7 @@ object OfferParser {
             tripMin = dt.tripMin,
             rating = rating,
             rawTexts = texts,
+            tripMinUnknown = tripMinUnknown,
             pickupAddress = pickupAddr,
             dropoffAddress = dropoffAddr,
         )
@@ -711,6 +721,32 @@ object OfferParser {
             return Pair(kmVal, minVal)
         }
         return null
+    }
+
+    private val perKmCardRe = Regex("""R\$\s*(\d+[.,]\d+)\s*/\s*km""", RegexOption.IGNORE_CASE)
+    private val singleLegRe = Regex(
+        """\(\s*(\d{1,3})\s*min[\s,.]*(\d+(?:[.,]\d+)?)\s*(km|m)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * Card compacto da 99: "R$24,80 x1,3 R$1,98/km | (8 min, 1,4 km) Rua ...". Exatamente UM trecho (o embarque)
+     * e o R$/km da corrida inteira → total de km = valor ÷ R$/km; viagem = total − embarque. Minutos da viagem
+     * não aparecem (tripMin = 0, R$/hora desconhecido).
+     */
+    private fun parse99Compact(joined: String, price: Double): DistanceTimeResult? {
+        val text = sanitizeOcrText(joined)
+        val legs = singleLegRe.findAll(text).toList()
+        if (legs.size != 1) return null
+        val perKm = perKmCardRe.findAll(text).mapNotNull { toDouble(it.groupValues[1]) }
+            .firstOrNull { it > 0.3 && it < 15.0 } ?: return null
+        val leg = legs[0]
+        val pickupMin = leg.groupValues[1].toIntOrNull() ?: return null
+        val raw = toDouble(leg.groupValues[2]) ?: return null
+        val pickupKm = if (leg.groupValues[3].equals("m", ignoreCase = true)) raw / 1000.0 else raw
+        val totalKm = price / perKm
+        if (totalKm <= pickupKm + 0.2) return null // card normal com só 1 trecho legível: não é compacto
+        return DistanceTimeResult(pickupKm, pickupMin, totalKm - pickupKm, 0)
     }
 
     private fun parseDistanceAndTime(

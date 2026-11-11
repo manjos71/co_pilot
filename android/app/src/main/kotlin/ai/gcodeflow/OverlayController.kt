@@ -231,14 +231,23 @@ class OverlayController(private val context: Context) {
                 )
             }
             heroRow.addView(heroText("R$", ssp(20f), interBold, fgColor))
-            heroRow.addView(heroText("%.0f".format(e.perHour), ssp(46f), interBlack, fgColor).apply {
-                includeFontPadding = false
-                letterSpacing = -0.03f
-            })
-            heroRow.addView(heroText("/h", ssp(18f), interBold, subColor).apply {
-                (layoutParams as LinearLayout.LayoutParams).marginEnd = sdp(12f)
-            })
-            heroRow.addView(heroText("R$ ${"%.2f".format(e.perKm).replace('.', ',')}/km", ssp(19f), interMedium, fgColor))
+            if (e.perHour > 0.0) {
+                heroRow.addView(heroText("%.0f".format(e.perHour), ssp(46f), interBlack, fgColor).apply {
+                    includeFontPadding = false
+                    letterSpacing = -0.03f
+                })
+                heroRow.addView(heroText("/h", ssp(18f), interBold, subColor).apply {
+                    (layoutParams as LinearLayout.LayoutParams).marginEnd = sdp(12f)
+                })
+                heroRow.addView(heroText("R$ ${"%.2f".format(e.perKm).replace('.', ',')}/km", ssp(19f), interMedium, fgColor))
+            } else {
+                // Minutos da viagem desconhecidos (card compacto da 99): destaque no R$/km
+                heroRow.addView(heroText("%.2f".format(e.perKm).replace('.', ','), ssp(46f), interBlack, fgColor).apply {
+                    includeFontPadding = false
+                    letterSpacing = -0.03f
+                })
+                heroRow.addView(heroText("/km", ssp(18f), interBold, subColor))
+            }
             card.addView(heroRow)
 
             // --- 3. Detalhes: "5,5 km • 12 min • R$ 10,00"
@@ -248,8 +257,9 @@ class OverlayController(private val context: Context) {
                 "${e.totalMin} min"
             }
             val priceStr = "R$ " + (if (offer.price % 1.0 == 0.0) offer.price.toInt().toString() else "%.2f".format(offer.price).replace('.', ','))
+            val timePart = if (offer.tripMinUnknown) "embarque ${offer.pickupMin} min" else timeDisplay
             card.addView(TextView(context).apply {
-                text = "${"%.1f".format(e.totalKm).replace('.', ',')} km  •  $timeDisplay  •  $priceStr"
+                text = "${"%.1f".format(e.totalKm).replace('.', ',')} km  •  $timePart  •  $priceStr"
                 setTextColor(subColor)
                 textSize = ssp(15f)
                 typeface = interMedium
