@@ -2248,8 +2248,11 @@ class OfferAccessibilityService : AccessibilityService() {
                         val trace = mainThread.stackTrace
                         // Main thread OCIOSA (esperando mensagem): o atraso é do próprio watchdog (tela desligada /
                         // economia de energia), não um travamento — não reporta
+                        // Ociosa = só o laço de mensagens do Android no topo (MessageQueue.next, nativePollOnce, ou
+                        // PerfettoTrace dentro do Looper no Android 16), nenhum código do app ou de UI
                         val idle = trace.take(3).any { it.className == "android.os.MessageQueue" && it.methodName.startsWith("next") } ||
-                            trace.firstOrNull()?.methodName == "nativePollOnce"
+                            trace.firstOrNull()?.methodName == "nativePollOnce" ||
+                            trace.take(4).all { it.className.startsWith("android.os.") }
                         if (idle) continue
                         reported = true
                         val stack = trace.take(25).joinToString("\n    at ")
