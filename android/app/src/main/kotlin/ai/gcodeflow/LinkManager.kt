@@ -1,26 +1,41 @@
 package ai.gcodeflow
 
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothServerSocket
+import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.util.Log
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.InputStream
 import java.io.InputStreamReader
+import java.io.OutputStream
 import java.io.PrintWriter
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Ligação PERMANENTE entre os aparelhos (tablet ↔ celular no carro), pela rede local (Wi-Fi / roteador do celular).
- * Cada aparelho mantém um servidor na porta [PORT] enquanto o serviço de acessibilidade estiver ativo.
+ * Ligação PERMANENTE entre os aparelhos (tablet ↔ celular no carro). Dois caminhos para o MESMO protocolo:
+ *  - Wi-Fi / rede local: servidor TCP na porta [PORT] (rápido; exige os dois na mesma rede)
+ *  - Bluetooth: servidor RFCOMM com UUID próprio (funciona sem Wi-Fi, só com os aparelhos pareados)
+ * Cada aparelho mantém os dois servidores enquanto o serviço de acessibilidade estiver ativo.
  *
  * Comandos (1 linha JSON por conexão):
- *  - {"cmd":"hello"}                                       → {"ok":true,"app":"amigao","device":"SM-S711B"}
+ *  - {"cmd":"hello"}                                        → {"ok":true,"app":"amigao","device":"SM-S711B"}
  *  - {"cmd":"open","action":"navigate"|"map","address":"…"} → abre o GPS padrão (navegação) ou o mapa/Street View
  *
  * A navegação aberta no celular aparece no Android Auto (o Waze/Google Maps do celular é o que roda na multimídia).
@@ -30,20 +45,64 @@ object LinkManager {
     const val PORT = 8989
     private const val CONNECT_TIMEOUT_MS = 300
     private const val READ_TIMEOUT_MS = 4000
+    private const val BT_TOTAL_TIMEOUT_MS = 9000L
 
-    @Volatile
-    private var server: ServerSocket? = null
-    @Volatile
-    private var serverThread: Thread? = null
-    @Volatile
-    private var cachedPeer: String? = null
+    /** UUID exclusivo da ligação (diferente do UUID da sincronização de histórico). */
+    private val LINK_UUID: UUID = UUID.fromString("5b0f6d3a-7c1e-4d52-9a3b-1e8c4f2a9d70")
+
+    const val TRANSPORT_AUTO = "auto"
+    const val TRANSPORT_WIFI = "wifi"
+    const val TRANSPORT_BLUETOOTH = "bluetooth"
+
+    @Volatile private var server: ServerSocket? = null
+    @Volatile private var serverThread: Thread? = null
+    @Volatile private var btServer: BluetoothServerSocket? = null
+    @Volatile private var btThread: Thread? = null
+    @Volatile private var keeper: Thread? = null
+    @Volatile private var running = false
+    @Volatile private var cachedPeer: String? = null
+    @Volatile private var cachedBtAddress: String? = null
+    /** Último caminho que funcionou: tentado primeiro no modo automático. */
+    @Volatile private var lastTransport: String = TRANSPORT_WIFI
+
     private val pool = Executors.newCachedThreadPool()
+    private val closer = Executors.newSingleThreadScheduledExecutor()
 
-    // ---------------------------------------------------------------- servidor
+    // ---------------------------------------------------------------- servidores
 
+    /**
+     * Inicia a ligação. Um vigia reinicia os servidores se caírem e liga o do Bluetooth assim que o Bluetooth/a
+     * permissão ficarem disponíveis (o motorista pode ligar o Bluetooth depois de abrir o app).
+     */
     fun start(context: Context) {
-        if (serverThread?.isAlive == true) return
+        running = true
         val app = context.applicationContext
+        startWifiServer(app)
+        startBluetoothServer(app)
+        if (keeper?.isAlive == true) return
+        keeper = Thread({
+            while (running) {
+                try { Thread.sleep(30_000L) } catch (_: InterruptedException) { break }
+                if (serverThread?.isAlive != true) startWifiServer(app)
+                if (btThread?.isAlive != true) startBluetoothServer(app)
+            }
+        }, "AmigaoLinkKeeper").apply { isDaemon = true; start() }
+    }
+
+    fun stop() {
+        running = false
+        try { server?.close() } catch (_: Exception) {}
+        try { btServer?.close() } catch (_: Exception) {}
+        server = null
+        btServer = null
+        serverThread = null
+        btThread = null
+        keeper?.interrupt()
+        keeper = null
+    }
+
+    private fun startWifiServer(app: Context) {
+        if (serverThread?.isAlive == true) return
         serverThread = Thread({
             try {
                 val ss = ServerSocket().apply {
@@ -51,48 +110,81 @@ object LinkManager {
                     bind(InetSocketAddress(PORT))
                 }
                 server = ss
-                Log.i(TAG, "Servidor de ligação ativo na porta $PORT")
+                Log.i(TAG, "Servidor Wi-Fi da ligação ativo na porta $PORT")
                 while (!ss.isClosed) {
                     val socket = try { ss.accept() } catch (_: Exception) { break }
-                    pool.execute { handleClient(app, socket) }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Servidor de ligação não iniciou: ${e.message}")
-            }
-        }, "AmigaoLinkServer").apply { isDaemon = true; start() }
-    }
-
-    fun stop() {
-        try { server?.close() } catch (_: Exception) {}
-        server = null
-        serverThread = null
-    }
-
-    private fun handleClient(context: Context, socket: Socket) {
-        socket.use { s ->
-            try {
-                s.soTimeout = READ_TIMEOUT_MS
-                val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
-                val writer = PrintWriter(s.getOutputStream().bufferedWriter(Charsets.UTF_8), true)
-                val line = reader.readLine() ?: return
-                val req = JSONObject(line)
-                val resp = JSONObject().put("ok", true).put("app", "amigao").put("device", Build.MODEL)
-                when (req.optString("cmd")) {
-                    "hello" -> Unit
-                    "open" -> {
-                        val action = req.optString("action", "navigate")
-                        val address = req.optString("address", "")
-                        val opened = openLocal(context, action, address)
-                        resp.put("ok", opened)
-                        Log.i(TAG, "📲 Pedido recebido de ${s.inetAddress?.hostAddress}: $action \"$address\" → ${if (opened) "aberto" else "falhou"}")
-                        DiagLog.log("LINK", "recebido $action \"$address\" de ${s.inetAddress?.hostAddress}: ${if (opened) "aberto" else "falhou"}")
+                    pool.execute {
+                        socket.use { s ->
+                            s.soTimeout = READ_TIMEOUT_MS
+                            handleStreams(app, s.getInputStream(), s.getOutputStream(), "Wi-Fi ${s.inetAddress?.hostAddress}")
+                        }
                     }
-                    else -> resp.put("ok", false).put("error", "comando desconhecido")
                 }
-                writer.println(resp.toString())
             } catch (e: Exception) {
-                Log.w(TAG, "Erro ao atender ligação: ${e.message}")
+                Log.w(TAG, "Servidor Wi-Fi da ligação não iniciou: ${e.message}")
             }
+        }, "AmigaoLinkWifi").apply { isDaemon = true; start() }
+    }
+
+    private fun startBluetoothServer(app: Context) {
+        if (btThread?.isAlive == true) return
+        if (!btReady(app)) return
+        val adapter = btAdapter(app) ?: return
+        btThread = Thread({
+            try {
+                val ss = adapter.listenUsingInsecureRfcommWithServiceRecord("AmigaoLink", LINK_UUID)
+                btServer = ss
+                Log.i(TAG, "Servidor Bluetooth da ligação ativo")
+                while (running) {
+                    val socket = try { ss.accept() } catch (_: Exception) { break }
+                    pool.execute { handleBluetoothClient(app, socket) }
+                }
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Sem permissão de Bluetooth para a ligação: ${e.message}")
+            } catch (e: Exception) {
+                Log.w(TAG, "Servidor Bluetooth da ligação não iniciou: ${e.message}")
+            } finally {
+                try { btServer?.close() } catch (_: Exception) {}
+                btServer = null
+            }
+        }, "AmigaoLinkBluetooth").apply { isDaemon = true; start() }
+    }
+
+    private fun handleBluetoothClient(context: Context, socket: BluetoothSocket) {
+        // BluetoothSocket não tem timeout de leitura: fecha à força se o cliente não mandar nada
+        val killer = closer.schedule({ try { socket.close() } catch (_: Exception) {} }, 10, TimeUnit.SECONDS)
+        try {
+            val who = try { "Bluetooth ${socket.remoteDevice?.name ?: socket.remoteDevice?.address}" } catch (_: SecurityException) { "Bluetooth" }
+            handleStreams(context, socket.inputStream, socket.outputStream, who)
+        } finally {
+            killer.cancel(false)
+            try { socket.close() } catch (_: Exception) {}
+        }
+    }
+
+    /** Atende UM pedido (1 linha JSON) e responde (1 linha JSON) — igual nos dois caminhos. */
+    private fun handleStreams(context: Context, input: InputStream, output: OutputStream, who: String) {
+        try {
+            val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8))
+            val writer = PrintWriter(output.bufferedWriter(Charsets.UTF_8), true)
+            val line = reader.readLine() ?: return
+            val req = JSONObject(line)
+            val resp = JSONObject().put("ok", true).put("app", "amigao").put("device", Build.MODEL)
+            when (req.optString("cmd")) {
+                "hello" -> Unit
+                "open" -> {
+                    val action = req.optString("action", "navigate")
+                    val address = req.optString("address", "")
+                    val opened = openLocal(context, action, address)
+                    resp.put("ok", opened)
+                    Log.i(TAG, "📲 Pedido recebido de $who: $action \"$address\" → ${if (opened) "aberto" else "falhou"}")
+                    DiagLog.log("LINK", "recebido $action \"$address\" de $who: ${if (opened) "aberto" else "falhou"}")
+                }
+                else -> resp.put("ok", false).put("error", "comando desconhecido")
+            }
+            writer.println(resp.toString())
+        } catch (e: Exception) {
+            Log.w(TAG, "Erro ao atender ligação ($who): ${e.message}")
         }
     }
 
@@ -139,24 +231,50 @@ object LinkManager {
 
     // ---------------------------------------------------------------- cliente
 
-    data class Result(val success: Boolean, val message: String, val peer: String? = null, val device: String? = null)
+    data class Result(
+        val success: Boolean,
+        val message: String,
+        val peer: String? = null,
+        val device: String? = null,
+        /** "Wi-Fi" ou "Bluetooth": por onde a ligação respondeu. */
+        val via: String? = null,
+    )
+
+    private class Reply(val json: JSONObject, val via: String, val peer: String?)
+
+    /** Caminhos a tentar, na ordem, conforme a preferência (Automático / Wi-Fi / Bluetooth). */
+    private fun transportsFor(preference: String): List<String> = when (preference) {
+        TRANSPORT_WIFI -> listOf(TRANSPORT_WIFI)
+        TRANSPORT_BLUETOOTH -> listOf(TRANSPORT_BLUETOOTH)
+        else -> if (lastTransport == TRANSPORT_BLUETOOTH) listOf(TRANSPORT_BLUETOOTH, TRANSPORT_WIFI)
+        else listOf(TRANSPORT_WIFI, TRANSPORT_BLUETOOTH)
+    }
+
+    /** Envia o pedido ao OUTRO aparelho pelo primeiro caminho que responder. */
+    private fun requestPeer(context: Context, req: JSONObject, preference: String): Reply? {
+        for (t in transportsFor(preference)) {
+            val reply = if (t == TRANSPORT_WIFI) requestWifi(context, req) else requestBluetooth(context, req)
+            if (reply != null) {
+                lastTransport = t
+                return reply
+            }
+        }
+        return null
+    }
 
     /** Envia ao OUTRO aparelho. Chame fora da main thread (ou use [sendAsync]). */
-    fun send(context: Context, action: String, address: String): Result {
+    fun send(context: Context, action: String, address: String, transport: String? = null): Result {
         if (address.isBlank()) return Result(false, "Endereço vazio")
-        val peer = findPeer(context) ?: return Result(
-            false,
-            "Outro aparelho não encontrado na rede. Os dois precisam estar no mesmo Wi-Fi (ou o tablet no roteador do celular) com o Amigão ativo.",
-        )
-        val resp = request(peer, JSONObject().put("cmd", "open").put("action", action).put("address", address))
-            ?: return Result(false, "Sem resposta do outro aparelho ($peer)").also { cachedPeer = null }
-        val ok = resp.optBoolean("ok", false)
-        val device = resp.optString("device", "outro aparelho")
-        DiagLog.log("LINK", "enviado $action \"$address\" para $device ($peer): ${if (ok) "ok" else "falhou"}")
+        val pref = transport ?: Store(context).settings().linkTransport
+        val reply = requestPeer(context, JSONObject().put("cmd", "open").put("action", action).put("address", address), pref)
+            ?: return Result(false, notFoundMessage(pref))
+        val ok = reply.json.optBoolean("ok", false)
+        val device = reply.json.optString("device", "outro aparelho")
+        DiagLog.log("LINK", "enviado $action \"$address\" para $device via ${reply.via}: ${if (ok) "ok" else "falhou"}")
         return if (ok) {
-            Result(true, if (action == "navigate") "Navegação enviada ao GPS do $device" else "Mapa aberto no $device", peer, device)
+            Result(true, if (action == "navigate") "Navegação enviada ao GPS do $device (${reply.via})" else "Mapa aberto no $device (${reply.via})", reply.peer, device, reply.via)
         } else {
-            Result(false, "O $device não conseguiu abrir o ${if (action == "navigate") "GPS" else "mapa"} (app instalado?)", peer, device)
+            Result(false, "O $device não conseguiu abrir o ${if (action == "navigate") "GPS" else "mapa"} (app instalado?)", reply.peer, device, reply.via)
         }
     }
 
@@ -164,27 +282,40 @@ object LinkManager {
         pool.execute { callback(send(context.applicationContext, action, address)) }
     }
 
-    /** Testa a ligação: encontra o outro aparelho e devolve o modelo dele. */
-    fun test(context: Context): Result {
-        val peer = findPeer(context) ?: return Result(false, "Outro aparelho não encontrado na rede local")
-        val resp = request(peer, JSONObject().put("cmd", "hello"))
-        return if (resp != null) Result(true, "Ligado ao ${resp.optString("device")} ($peer)", peer, resp.optString("device"))
-        else Result(false, "Sem resposta de $peer")
+    /** Testa a ligação: encontra o outro aparelho e informa o modelo e o caminho (Wi-Fi ou Bluetooth). */
+    fun test(context: Context, transport: String? = null): Result {
+        val pref = transport ?: Store(context).settings().linkTransport
+        val reply = requestPeer(context, JSONObject().put("cmd", "hello"), pref) ?: return Result(false, notFoundMessage(pref))
+        val device = reply.json.optString("device")
+        return Result(true, "Ligado ao $device por ${reply.via}", reply.peer, device, reply.via)
     }
 
-    private fun request(ip: String, req: JSONObject): JSONObject? = try {
-        Socket().use { s ->
-            s.connect(InetSocketAddress(ip, PORT), 1500)
-            s.soTimeout = READ_TIMEOUT_MS
-            PrintWriter(s.getOutputStream().bufferedWriter(Charsets.UTF_8), true).println(req.toString())
-            val line = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8)).readLine()
-            line?.let { JSONObject(it) }?.takeIf { it.optString("app") == "amigao" }
+    private fun notFoundMessage(pref: String) = when (pref) {
+        TRANSPORT_WIFI -> "Outro aparelho não encontrado no Wi-Fi. Os dois precisam estar na mesma rede, com o Amigão ativo."
+        TRANSPORT_BLUETOOTH -> "Outro aparelho não encontrado por Bluetooth. Pareie os dois no Bluetooth do Android, deixe o Bluetooth ligado e o Amigão ativo."
+        else -> "Outro aparelho não encontrado (Wi-Fi e Bluetooth). Mesma rede Wi-Fi ou aparelhos pareados no Bluetooth, com o Amigão ativo nos dois."
+    }
+
+    // ---------------------------------------------------------------- cliente: Wi-Fi
+
+    private fun requestWifi(context: Context, req: JSONObject): Reply? {
+        val peer = findWifiPeer(context) ?: return null
+        val json = try {
+            Socket().use { s ->
+                s.connect(InetSocketAddress(peer, PORT), 1500)
+                s.soTimeout = READ_TIMEOUT_MS
+                PrintWriter(s.getOutputStream().bufferedWriter(Charsets.UTF_8), true).println(req.toString())
+                val line = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8)).readLine()
+                line?.let { JSONObject(it) }?.takeIf { it.optString("app") == "amigao" }
+            }
+        } catch (_: Exception) {
+            null
         }
-    } catch (_: Exception) {
-        null
+        if (json == null) cachedPeer = null
+        return json?.let { Reply(it, "Wi-Fi", peer) }
     }
 
-    private fun isPeer(ip: String): Boolean = try {
+    private fun isWifiPeer(ip: String): Boolean = try {
         Socket().use { s ->
             s.connect(InetSocketAddress(ip, PORT), CONNECT_TIMEOUT_MS)
             s.soTimeout = 1500
@@ -196,8 +327,9 @@ object LinkManager {
     }
 
     /** IP do outro aparelho: cache → IP salvo na sincronização → gateway (roteador do celular) → varredura /24. */
-    private fun findPeer(context: Context): String? {
+    private fun findWifiPeer(context: Context): String? {
         val localIps = DeviceSyncManager.getLocalIpAddresses().toSet()
+        if (localIps.isEmpty()) return null // sem Wi-Fi: não varre nada
         val store = Store(context)
         val ordered = linkedSetOf<String>()
         cachedPeer?.let { ordered.add(it) }
@@ -205,7 +337,7 @@ object LinkManager {
         DeviceSyncManager.getGatewayIpPublic(context)?.let { ordered.add(it) }
         ordered.removeAll(localIps)
         for (ip in ordered) {
-            if (isPeer(ip)) return ip.also { remember(store, it) }
+            if (isWifiPeer(ip)) return ip.also { rememberWifi(store, it) }
         }
         // Varredura paralela da sub-rede
         val found = AtomicReference<String?>(null)
@@ -216,17 +348,84 @@ object LinkManager {
                 (1..254).map { prefix + it }
             }.filter { it !in localIps && it !in ordered }
             tasks.map { ip ->
-                scan.submit { if (found.get() == null && isPeer(ip)) found.compareAndSet(null, ip) }
+                scan.submit { if (found.get() == null && isWifiPeer(ip)) found.compareAndSet(null, ip) }
             }.forEach { f -> try { f.get() } catch (_: Exception) {} }
         } finally {
             scan.shutdownNow()
         }
-        return found.get()?.also { remember(store, it) }
+        return found.get()?.also { rememberWifi(store, it) }
     }
 
-    private fun remember(store: Store, ip: String) {
+    private fun rememberWifi(store: Store, ip: String) {
         cachedPeer = ip
         val s = store.settings()
         if (s.peerSyncIp != ip) store.save(s.copy(peerSyncIp = ip))
+    }
+
+    // ---------------------------------------------------------------- cliente: Bluetooth
+
+    private fun btAdapter(context: Context): BluetoothAdapter? =
+        (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+
+    /** Bluetooth ligado e permissão concedida (Android 12+ exige BLUETOOTH_CONNECT em tempo de execução). */
+    fun btReady(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        ) return false
+        return try { btAdapter(context)?.isEnabled == true } catch (_: SecurityException) { false }
+    }
+
+    /**
+     * Tenta TODOS os aparelhos pareados em paralelo (computador e multimídia recusam na hora; o aparelho com o
+     * Amigão responde) e devolve a primeira resposta válida. O endereço vencedor fica em cache.
+     */
+    private fun requestBluetooth(context: Context, req: JSONObject): Reply? {
+        if (!btReady(context)) return null
+        val adapter = btAdapter(context) ?: return null
+        val candidates = try {
+            adapter.bondedDevices.orEmpty().filter { d ->
+                val major = d.bluetoothClass?.majorDeviceClass ?: -1
+                major != BluetoothClass.Device.Major.AUDIO_VIDEO &&
+                    major != BluetoothClass.Device.Major.WEARABLE &&
+                    major != BluetoothClass.Device.Major.PERIPHERAL
+            }.sortedByDescending { it.address == cachedBtAddress }
+        } catch (_: SecurityException) {
+            return null
+        }
+        if (candidates.isEmpty()) return null
+        try { adapter.cancelDiscovery() } catch (_: SecurityException) {} // descoberta ativa deixa a conexão lenta
+
+        val winner = AtomicReference<Pair<JSONObject, BluetoothDevice>?>(null)
+        val latch = CountDownLatch(candidates.size)
+        val sockets = CopyOnWriteArrayList<BluetoothSocket>()
+        val workers = Executors.newFixedThreadPool(candidates.size)
+        try {
+            candidates.forEach { dev ->
+                workers.execute {
+                    try {
+                        val sock = dev.createInsecureRfcommSocketToServiceRecord(LINK_UUID)
+                        sockets.add(sock)
+                        sock.connect()
+                        PrintWriter(sock.outputStream.bufferedWriter(Charsets.UTF_8), true).println(req.toString())
+                        val line = BufferedReader(InputStreamReader(sock.inputStream, Charsets.UTF_8)).readLine()
+                        val json = line?.let { JSONObject(it) }?.takeIf { it.optString("app") == "amigao" }
+                        if (json != null) winner.compareAndSet(null, json to dev)
+                    } catch (_: Throwable) {
+                    } finally {
+                        latch.countDown()
+                    }
+                }
+            }
+            val deadline = System.currentTimeMillis() + BT_TOTAL_TIMEOUT_MS
+            while (winner.get() == null && latch.count > 0 && System.currentTimeMillis() < deadline) {
+                try { Thread.sleep(50) } catch (_: InterruptedException) { break }
+            }
+        } finally {
+            sockets.forEach { try { it.close() } catch (_: Exception) {} }
+            workers.shutdownNow()
+        }
+        val (json, dev) = winner.get() ?: return null
+        cachedBtAddress = try { dev.address } catch (_: SecurityException) { null }
+        return Reply(json, "Bluetooth", cachedBtAddress)
     }
 }

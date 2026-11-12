@@ -82,6 +82,8 @@ data class Settings(
     val tabletSplitMode: Boolean = false,
     /** GPS padrão para navegação enviada ao aparelho: "gmaps" (Google Maps) ou "waze". */
     val gpsApp: String = "gmaps",
+    /** Caminho da ligação entre aparelhos: "auto" (Wi-Fi e Bluetooth), "wifi" ou "bluetooth". */
+    val linkTransport: String = "auto",
     /** Botões de mapa das notificações abrem "local" (este aparelho) ou no "peer" (outro aparelho ligado). */
     val notifMapsTarget: String = "local",
     /** Popup "sem corridas há X min" para enviar um destino de demanda ao GPS do outro aparelho. */
@@ -136,6 +138,7 @@ data class Settings(
         "peerSyncIp" to peerSyncIp,
         "tabletSplitMode" to tabletSplitMode,
         "gpsApp" to gpsApp,
+        "linkTransport" to linkTransport,
         "notifMapsTarget" to notifMapsTarget,
         "idlePopupEnabled" to idlePopupEnabled,
         "idlePopupMinutes" to idlePopupMinutes,
@@ -190,6 +193,7 @@ data class Settings(
             .put("peerSyncIp", peerSyncIp)
             .put("tabletSplitMode", tabletSplitMode)
             .put("gpsApp", gpsApp)
+            .put("linkTransport", linkTransport)
             .put("notifMapsTarget", notifMapsTarget)
             .put("idlePopupEnabled", idlePopupEnabled)
             .put("idlePopupMinutes", idlePopupMinutes)
@@ -244,6 +248,7 @@ data class Settings(
                 peerSyncIp = (m["peerSyncIp"] as? String)?.takeIf { it.isNotBlank() },
                 tabletSplitMode = (m["tabletSplitMode"] as? Boolean) ?: false,
                 gpsApp = (m["gpsApp"] as? String)?.takeIf { it == "waze" || it == "gmaps" } ?: "gmaps",
+                linkTransport = (m["linkTransport"] as? String)?.takeIf { it == "wifi" || it == "bluetooth" } ?: "auto",
                 notifMapsTarget = (m["notifMapsTarget"] as? String)?.takeIf { it == "peer" } ?: "local",
                 idlePopupEnabled = (m["idlePopupEnabled"] as? Boolean) ?: false,
                 idlePopupMinutes = ((m["idlePopupMinutes"] as? Number)?.toInt() ?: 5).coerceIn(1, 120),
@@ -317,6 +322,7 @@ data class Settings(
                     peerSyncIp = if (o.isNull("peerSyncIp")) null else o.optString("peerSyncIp").takeIf { it.isNotBlank() },
                     tabletSplitMode = o.optBoolean("tabletSplitMode", false),
                     gpsApp = o.optString("gpsApp", "gmaps").takeIf { it == "waze" || it == "gmaps" } ?: "gmaps",
+                    linkTransport = o.optString("linkTransport", "auto").takeIf { it == "wifi" || it == "bluetooth" } ?: "auto",
                     notifMapsTarget = o.optString("notifMapsTarget", "local").takeIf { it == "peer" } ?: "local",
                     idlePopupEnabled = o.optBoolean("idlePopupEnabled", false),
                     idlePopupMinutes = o.optInt("idlePopupMinutes", 5).coerceIn(1, 120),

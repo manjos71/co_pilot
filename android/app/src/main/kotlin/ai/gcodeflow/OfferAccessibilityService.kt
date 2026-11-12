@@ -146,6 +146,17 @@ class OfferAccessibilityService : AccessibilityService() {
     private val testReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
+            if (action == "ai.gcodeflow.LINK_TEST") {
+                // Diagnóstico: testa a ligação com o outro aparelho (só "hello": não abre nada lá).
+                // adb shell am broadcast -a ai.gcodeflow.LINK_TEST -p ai.gcodeflow.copilot --es transport bluetooth
+                val transport = intent.getStringExtra("transport")
+                Thread {
+                    val r = LinkManager.test(this@OfferAccessibilityService, transport)
+                    android.util.Log.i("CoPilot", "🔗 Teste de ligação (${transport ?: "preferência"}): ${if (r.success) "OK" else "FALHOU"} — ${r.message}")
+                    DiagLog.log("LINK", "teste ${transport ?: "preferência"}: ${r.message}")
+                }.start()
+                return
+            }
             if (action == "ai.gcodeflow.NOTIFY_ACCEPTED_ITEM") {
                 val time = intent.getLongExtra("time", 0L)
                 if (time > 0L) {
@@ -244,6 +255,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 addAction("ai.gcodeflow.copilot.TEST_OVERLAY")
                 addAction("ai.gcodeflow.TEST_NOTIFICATION")
                 addAction("ai.gcodeflow.NOTIFY_ACCEPTED_ITEM")
+                addAction("ai.gcodeflow.LINK_TEST")
                 addAction("ai.gcodeflow.CANCEL_NOTIFICATION")
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

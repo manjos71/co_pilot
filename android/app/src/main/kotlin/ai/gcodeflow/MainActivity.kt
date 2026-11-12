@@ -124,6 +124,21 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /** Android 12+: a ligação por Bluetooth precisa da permissão BLUETOOTH_CONNECT (pedida na 1ª vez). */
+    private fun requestLinkBluetoothPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val s = store.settings().linkTransport
+        if (s == "wifi") return
+        if (checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            runOnUiThread {
+                requestPermissions(
+                    arrayOf(android.Manifest.permission.BLUETOOTH_CONNECT, android.Manifest.permission.BLUETOOTH_SCAN),
+                    902,
+                )
+            }
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -237,12 +252,14 @@ class MainActivity : FlutterActivity() {
                     // Envia endereço ao OUTRO aparelho: action "navigate" (GPS padrão) ou "map" (mapa/Street View)
                     val action = call.argument<String>("action") ?: "navigate"
                     val address = call.argument<String>("address") ?: ""
+                    requestLinkBluetoothPermissionIfNeeded()
                     LinkManager.sendAsync(this, action, address) { r ->
                         runOnUiThread { result.success(mapOf("success" to r.success, "message" to r.message)) }
                     }
                 }
 
                 "linkTest" -> {
+                    requestLinkBluetoothPermissionIfNeeded()
                     Thread {
                         val r = LinkManager.test(this)
                         runOnUiThread { result.success(mapOf("success" to r.success, "message" to r.message)) }

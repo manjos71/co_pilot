@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.bluetooth_connected_rounded,
+                  iconColor: const Color(0xFF38BDF8),
+                  title: 'Ligação por Bluetooth (v1.3.53)',
+                  description:
+                      'Tablet e celular agora se falam também por Bluetooth, sem precisar de Wi-Fi. Em Settings escolha Automático, Wi-Fi ou Bluetooth; o Automático usa o que responder.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.devices_rounded,
                   iconColor: Neon.lime,
                   title: 'Tablet e Celular Conectados (v1.3.52)',

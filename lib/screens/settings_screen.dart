@@ -1646,10 +1646,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _cardTitle(Icons.devices_rounded, Neon.lime, 'Aparelho Conectado e GPS'),
         const SizedBox(height: 4),
         const Text(
-          'Tablet e celular se falam pela rede local (mesmo Wi-Fi ou tablet no roteador do celular). '
-          'Endereços enviados abrem o GPS do celular, que aparece no Android Auto.',
+          'Tablet e celular se falam pelo Wi-Fi (mesma rede ou tablet no roteador do celular) ou pelo Bluetooth '
+          '(aparelhos pareados). No Automático, usa o que responder. Endereços enviados abrem o GPS do celular, '
+          'que aparece no Android Auto.',
           style: TextStyle(color: Neon.textDim, fontSize: 12),
         ),
+        const SizedBox(height: 10),
+        const Text('Conexão entre os aparelhos',
+            style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 4),
+        Wrap(spacing: 8, children: [
+          ChoiceChip(
+            label: const Text('Automático'),
+            selected: _s.linkTransport == 'auto',
+            onSelected: (_) => _updateSettings(_s.copyWith(linkTransport: 'auto')),
+          ),
+          ChoiceChip(
+            label: const Text('Wi-Fi'),
+            selected: _s.linkTransport == 'wifi',
+            onSelected: (_) => _updateSettings(_s.copyWith(linkTransport: 'wifi')),
+          ),
+          ChoiceChip(
+            label: const Text('Bluetooth'),
+            selected: _s.linkTransport == 'bluetooth',
+            onSelected: (_) => _updateSettings(_s.copyWith(linkTransport: 'bluetooth')),
+          ),
+        ]),
         const SizedBox(height: 10),
         const Text('GPS padrão', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700)),
         const SizedBox(height: 4),

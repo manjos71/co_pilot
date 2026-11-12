@@ -92,6 +92,7 @@ class AppSettings {
     this.peerSyncIp,
     this.tabletSplitMode = false,
     this.gpsApp = 'gmaps',
+    this.linkTransport = 'auto',
     this.notifMapsTarget = 'local',
     this.idlePopupEnabled = false,
     this.idlePopupMinutes = 5,
@@ -128,6 +129,7 @@ class AppSettings {
   final String? peerSyncIp; // IP opcional do outro aparelho no Wi-Fi Local (ex: 192.168.15.103)
   final bool tabletSplitMode; // Tablet em tela dividida: lê cards que ultrapassam a janela da plataforma
   final String gpsApp; // GPS padrão para navegação enviada: 'gmaps' | 'waze'
+  final String linkTransport; // Ligação entre aparelhos: 'auto' | 'wifi' | 'bluetooth'
   final String notifMapsTarget; // Botões de mapa das notificações: 'local' | 'peer' (outro aparelho)
   final bool idlePopupEnabled; // Popup "sem corridas há X min"
   final int idlePopupMinutes;
@@ -189,6 +191,7 @@ class AppSettings {
     String? peerSyncIp,
     bool? tabletSplitMode,
     String? gpsApp,
+    String? linkTransport,
     String? notifMapsTarget,
     bool? idlePopupEnabled,
     int? idlePopupMinutes,
@@ -225,6 +228,7 @@ class AppSettings {
       peerSyncIp: peerSyncIp ?? this.peerSyncIp,
       tabletSplitMode: tabletSplitMode ?? this.tabletSplitMode,
       gpsApp: gpsApp ?? this.gpsApp,
+      linkTransport: linkTransport ?? this.linkTransport,
       notifMapsTarget: notifMapsTarget ?? this.notifMapsTarget,
       idlePopupEnabled: idlePopupEnabled ?? this.idlePopupEnabled,
       idlePopupMinutes: idlePopupMinutes ?? this.idlePopupMinutes,
@@ -263,6 +267,7 @@ class AppSettings {
         'peerSyncIp': peerSyncIp,
         'tabletSplitMode': tabletSplitMode,
         'gpsApp': gpsApp,
+        'linkTransport': linkTransport,
         'notifMapsTarget': notifMapsTarget,
         'idlePopupEnabled': idlePopupEnabled,
         'idlePopupMinutes': idlePopupMinutes,
@@ -304,6 +309,9 @@ class AppSettings {
       peerSyncIp: m['peerSyncIp'] as String?,
       tabletSplitMode: (m['tabletSplitMode'] as bool?) ?? false,
       gpsApp: (m['gpsApp'] as String?) == 'waze' ? 'waze' : 'gmaps',
+      linkTransport: ((m['linkTransport'] as String?) == 'wifi' || (m['linkTransport'] as String?) == 'bluetooth')
+          ? m['linkTransport'] as String
+          : 'auto',
       notifMapsTarget: (m['notifMapsTarget'] as String?) == 'peer' ? 'peer' : 'local',
       idlePopupEnabled: (m['idlePopupEnabled'] as bool?) ?? false,
       idlePopupMinutes: ((m['idlePopupMinutes'] as num?)?.toInt() ?? 5).clamp(1, 120),
