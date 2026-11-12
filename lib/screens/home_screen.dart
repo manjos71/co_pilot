@@ -409,6 +409,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.devices_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Tablet e Celular Conectados (v1.3.52)',
+                  description:
+                      'Envie embarque, paradas e destino ao GPS do celular (Android Auto), abra o Street View das notificações e do histórico no outro aparelho e receba o popup "sem corridas" com o local de demanda. Configure em Settings.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
+                  icon: Icons.edit_note_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Histórico Editável e Novos Motores de IA',
+                  description:
+                      'Toque longo no card para editar valores, trechos, endereços e horários. O Assistente agora aceita Gemini, GPT, Qwen ou outro motor compatível com OpenAI.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.verified_rounded,
                   iconColor: const Color(0xFF22C55E),
                   title: 'Leitura Mais Precisa (v1.3.51)',

@@ -80,6 +80,18 @@ data class Settings(
     // Modo Tablet / Tela Dividida: lê cards que ultrapassam a janela da plataforma
     // (ex: oferta encadeada durante corrida em andamento) varrendo todas as janelas do app.
     val tabletSplitMode: Boolean = false,
+    /** GPS padrão para navegação enviada ao aparelho: "gmaps" (Google Maps) ou "waze". */
+    val gpsApp: String = "gmaps",
+    /** Botões de mapa das notificações abrem "local" (este aparelho) ou no "peer" (outro aparelho ligado). */
+    val notifMapsTarget: String = "local",
+    /** Popup "sem corridas há X min" para enviar um destino de demanda ao GPS do outro aparelho. */
+    val idlePopupEnabled: Boolean = false,
+    val idlePopupMinutes: Int = 5,
+    val idlePopupRepeat: Boolean = true,
+    /** Configuração do motor de IA do Assistente (JSON gerido pelo Flutter). */
+    val aiConfigJson: String? = null,
+    /** Endereços salvos para envio ao GPS (JSON gerido pelo Flutter). */
+    val gpsAddressesJson: String? = null,
 ) {
     fun getThresholdsFor(source: String): SemaforoThresholds {
         val base = when (source.lowercase().trim()) {
@@ -123,6 +135,13 @@ data class Settings(
         "syncMethod" to syncMethod,
         "peerSyncIp" to peerSyncIp,
         "tabletSplitMode" to tabletSplitMode,
+        "gpsApp" to gpsApp,
+        "notifMapsTarget" to notifMapsTarget,
+        "idlePopupEnabled" to idlePopupEnabled,
+        "idlePopupMinutes" to idlePopupMinutes,
+        "idlePopupRepeat" to idlePopupRepeat,
+        "aiConfigJson" to aiConfigJson,
+        "gpsAddressesJson" to gpsAddressesJson,
         // Retrocompatibilidade
         "minPerKm" to global.kmBom,
         "minPerHour" to global.horaBom,
@@ -170,6 +189,13 @@ data class Settings(
             .put("syncMethod", syncMethod)
             .put("peerSyncIp", peerSyncIp)
             .put("tabletSplitMode", tabletSplitMode)
+            .put("gpsApp", gpsApp)
+            .put("notifMapsTarget", notifMapsTarget)
+            .put("idlePopupEnabled", idlePopupEnabled)
+            .put("idlePopupMinutes", idlePopupMinutes)
+            .put("idlePopupRepeat", idlePopupRepeat)
+            .put("aiConfigJson", aiConfigJson ?: JSONObject.NULL)
+            .put("gpsAddressesJson", gpsAddressesJson ?: JSONObject.NULL)
         return o.toString()
     }
 
@@ -217,6 +243,13 @@ data class Settings(
                 syncMethod = (m["syncMethod"] as? String) ?: "bluetooth",
                 peerSyncIp = (m["peerSyncIp"] as? String)?.takeIf { it.isNotBlank() },
                 tabletSplitMode = (m["tabletSplitMode"] as? Boolean) ?: false,
+                gpsApp = (m["gpsApp"] as? String)?.takeIf { it == "waze" || it == "gmaps" } ?: "gmaps",
+                notifMapsTarget = (m["notifMapsTarget"] as? String)?.takeIf { it == "peer" } ?: "local",
+                idlePopupEnabled = (m["idlePopupEnabled"] as? Boolean) ?: false,
+                idlePopupMinutes = ((m["idlePopupMinutes"] as? Number)?.toInt() ?: 5).coerceIn(1, 120),
+                idlePopupRepeat = (m["idlePopupRepeat"] as? Boolean) ?: true,
+                aiConfigJson = m["aiConfigJson"] as? String,
+                gpsAddressesJson = m["gpsAddressesJson"] as? String,
             )
         }
 
@@ -283,6 +316,13 @@ data class Settings(
                     syncMethod = o.optString("syncMethod", "bluetooth"),
                     peerSyncIp = if (o.isNull("peerSyncIp")) null else o.optString("peerSyncIp").takeIf { it.isNotBlank() },
                     tabletSplitMode = o.optBoolean("tabletSplitMode", false),
+                    gpsApp = o.optString("gpsApp", "gmaps").takeIf { it == "waze" || it == "gmaps" } ?: "gmaps",
+                    notifMapsTarget = o.optString("notifMapsTarget", "local").takeIf { it == "peer" } ?: "local",
+                    idlePopupEnabled = o.optBoolean("idlePopupEnabled", false),
+                    idlePopupMinutes = o.optInt("idlePopupMinutes", 5).coerceIn(1, 120),
+                    idlePopupRepeat = o.optBoolean("idlePopupRepeat", true),
+                    aiConfigJson = if (o.isNull("aiConfigJson")) null else o.optString("aiConfigJson"),
+                    gpsAddressesJson = if (o.isNull("gpsAddressesJson")) null else o.optString("gpsAddressesJson"),
                 )
             } catch (_: Exception) {
                 Settings()
@@ -589,6 +629,71 @@ class Store(context: Context) {
             }
             prefs.edit().putString("history", arr.toString()).apply()
             return !canceled
+        }
+        return false
+    }
+
+    /**
+     * Edição de um card do histórico (toque longo → Editar). Campos aceitos: price, pickupKm, pickupMin, tripKm,
+     * tripMin, rating, pickupAddress, dropoffAddress, note, acceptedAt, arrivedAt, tripStartedAt, tripEndedAt
+     * (0 = limpar). Recalcula R$/km, R$/hora e semáforo.
+     */
+    @Synchronized
+    fun updateHistoryItem(time: Long, m: Map<*, *>): Boolean {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (o.optLong("time", 0L) != time) continue
+            fun num(k: String): Double? = (m[k] as? Number)?.toDouble()
+            num("price")?.let { o.put("price", it) }
+            num("pickupKm")?.let { o.put("pickupKm", it) }
+            num("pickupMin")?.let { o.put("pickupMin", it.toInt()) }
+            num("tripKm")?.let { o.put("tripKm", it) }
+            num("tripMin")?.let { o.put("tripMin", it.toInt()) }
+            if (m.containsKey("rating")) o.put("rating", num("rating") ?: JSONObject.NULL)
+            for (k in listOf("pickupAddress", "dropoffAddress", "note")) {
+                if (m.containsKey(k)) o.put(k, (m[k] as? String)?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+            }
+            for (k in listOf("acceptedAt", "arrivedAt", "tripStartedAt", "tripEndedAt")) {
+                if (!m.containsKey(k)) continue
+                val v = (m[k] as? Number)?.toLong() ?: 0L
+                if (v > 0L) {
+                    o.put(k, v).put(k + "Text", formatDateTime(v))
+                    if (k == "acceptedAt") o.put("accepted", true)
+                } else {
+                    o.put(k, JSONObject.NULL).put(k + "Text", JSONObject.NULL)
+                }
+            }
+            if (o.optString("entryType", "offer") != "bonus") {
+                val offer = Offer(
+                    source = o.optString("source", ""),
+                    price = o.optDouble("price", 0.0),
+                    pickupKm = o.optDouble("pickupKm", 0.0),
+                    pickupMin = o.optInt("pickupMin", 0),
+                    tripKm = o.optDouble("tripKm", 0.0),
+                    tripMin = o.optInt("tripMin", 0),
+                    rating = if (o.isNull("rating")) null else o.optDouble("rating"),
+                )
+                val e = DecisionEngine.evaluate(offer, settings())
+                o.put("totalKm", e.totalKm).put("totalMin", e.totalMin)
+                    .put("perKm", e.perKm).put("perHour", if (offer.pickupMin + offer.tripMin == 0) 0.0 else e.perHour)
+                    .put("kmStatus", e.kmStatus.name).put("hourStatus", e.hourStatus.name)
+                    .put("ratingStatus", e.ratingStatus.name).put("overallStatus", e.overallStatus.name)
+                    .put("verdict", e.verdict.name).put("score", e.score)
+                // Duração real recalculada se houver fim
+                val end = if (o.isNull("tripEndedAt")) 0L else o.optLong("tripEndedAt", 0L)
+                if (end > 0L) {
+                    val from = listOf("tripStartedAt", "acceptedAt").map { if (o.isNull(it)) 0L else o.optLong(it, 0L) }
+                        .firstOrNull { it > 0L } ?: o.optLong("time")
+                    val elapsed = ((end - from) / 60000L).toInt().coerceAtLeast(1)
+                    o.put("actualDurationMin", elapsed).put("durationDiffMin", elapsed - e.totalMin)
+                        .put("durationArrow", when { elapsed < e.totalMin -> "UP"; elapsed > e.totalMin -> "DOWN"; else -> "EQUAL" })
+                }
+            }
+            o.put("edited", true)
+            prefs.edit().putString("history", arr.toString()).apply()
+            android.util.Log.i("CoPilot", "✏️ Card do histórico editado: time=$time")
+            return true
         }
         return false
     }

@@ -233,6 +233,34 @@ class MainActivity : FlutterActivity() {
                     }.start()
                 }
 
+                "linkSend" -> {
+                    // Envia endereço ao OUTRO aparelho: action "navigate" (GPS padrão) ou "map" (mapa/Street View)
+                    val action = call.argument<String>("action") ?: "navigate"
+                    val address = call.argument<String>("address") ?: ""
+                    LinkManager.sendAsync(this, action, address) { r ->
+                        runOnUiThread { result.success(mapOf("success" to r.success, "message" to r.message)) }
+                    }
+                }
+
+                "linkTest" -> {
+                    Thread {
+                        val r = LinkManager.test(this)
+                        runOnUiThread { result.success(mapOf("success" to r.success, "message" to r.message)) }
+                    }.start()
+                }
+
+                "openLocal" -> {
+                    val action = call.argument<String>("action") ?: "navigate"
+                    val address = call.argument<String>("address") ?: ""
+                    result.success(LinkManager.openLocal(this, action, address))
+                }
+
+                "updateHistoryItem" -> {
+                    val time = (call.argument<Number>("time"))?.toLong() ?: 0L
+                    val data = call.argument<Map<String, Any?>>("data") ?: emptyMap()
+                    result.success(store.updateHistoryItem(time, data))
+                }
+
                 "toggleCanceled" -> {
                     val time = (call.argument<Number>("time"))?.toLong() ?: 0L
                     val canceled = store.toggleCanceled(time)

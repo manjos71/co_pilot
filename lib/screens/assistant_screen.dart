@@ -127,6 +127,131 @@ class _AssistantScreenState extends State<AssistantScreen> {
     );
   }
 
+  /// Escolha do motor de IA: Gemini (diálogo próprio) ou GPT / Qwen / outro compatível OpenAI.
+  void _showAiProviderDialog() {
+    final cfg = AiConfig.fromSettings(_settings);
+    var selected = AiProvider.byId(cfg.provider);
+    final keyCtrl = TextEditingController();
+    final modelCtrl = TextEditingController();
+    final baseCtrl = TextEditingController(text: cfg.customBaseUrl);
+    void loadFields() {
+      keyCtrl.text = cfg.keys[selected.id] ?? '';
+      modelCtrl.text = cfg.modelFor(selected);
+    }
+
+    loadFields();
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlg) => AlertDialog(
+          backgroundColor: Neon.surfaceHi,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: Color(0xFFA855F7)),
+          ),
+          title: const Text('Motor de IA do Assistente',
+              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final p in AiProvider.all)
+                      ChoiceChip(
+                        label: Text(p.label),
+                        selected: selected.id == p.id,
+                        onSelected: (_) => setDlg(() {
+                          cfg.keys[selected.id] = keyCtrl.text.trim();
+                          cfg.models[selected.id] = modelCtrl.text.trim();
+                          selected = p;
+                          loadFields();
+                        }),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                if (selected.id == 'gemini')
+                  const Text('O Gemini tem configuração própria (chave e modelo).',
+                      style: TextStyle(color: Neon.textDim, fontSize: 12.5))
+                else ...[
+                  TextField(
+                    controller: keyCtrl,
+                    obscureText: true,
+                    style: const TextStyle(color: Colors.white),
+                    decoration: const InputDecoration(labelText: 'Chave da API (API key)'),
+                  ),
+                  TextField(
+                    controller: modelCtrl,
+                    style: const TextStyle(color: Colors.white),
+                    decoration: InputDecoration(
+                      labelText: 'Modelo',
+                      hintText: selected.defaultModel.isEmpty ? 'ex: deepseek-chat' : selected.defaultModel,
+                    ),
+                  ),
+                  if (selected.id == 'custom')
+                    TextField(
+                      controller: baseCtrl,
+                      style: const TextStyle(color: Colors.white),
+                      decoration: const InputDecoration(
+                        labelText: 'URL base (compatível OpenAI)',
+                        hintText: 'ex: https://api.deepseek.com/v1',
+                      ),
+                    ),
+                  const SizedBox(height: 8),
+                  Text(
+                    selected.id == 'qwen'
+                        ? 'Chave do Alibaba Cloud Model Studio (DashScope internacional).'
+                        : selected.id == 'openai'
+                            ? 'Chave da OpenAI (platform.openai.com).'
+                            : 'DeepSeek, Groq, OpenRouter ou servidor próprio com endpoint /chat/completions.',
+                    style: const TextStyle(color: Neon.textDim, fontSize: 11.5),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('CANCELAR', style: TextStyle(color: Neon.textDim)),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                if (selected.id == 'gemini') {
+                  Navigator.pop(ctx);
+                  _showGeminiConfigDialog();
+                  return;
+                }
+                cfg.provider = selected.id;
+                cfg.keys[selected.id] = keyCtrl.text.trim();
+                cfg.models[selected.id] = modelCtrl.text.trim();
+                cfg.customBaseUrl = baseCtrl.text.trim();
+                final updated = _settings.copyWith(aiConfigJson: cfg.toJson());
+                await Native.saveSettings(updated);
+                GeminiAssistantService.instance.configure(updated);
+                if (!mounted) return;
+                setState(() => _settings = updated);
+                Navigator.pop(ctx);
+                final ok = GeminiAssistantService.instance.isConfigured;
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  content: Text(ok
+                      ? 'Motor ativado: ${GeminiAssistantService.instance.activeLabel}'
+                      : 'Informe a chave${selected.id == 'custom' ? ', o modelo e a URL base' : ''}.'),
+                  backgroundColor: ok ? const Color(0xFFA855F7) : Neon.red,
+                ));
+              },
+              child: Text(selected.id == 'gemini' ? 'CONFIGURAR GEMINI' : 'SALVAR'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showGeminiConfigDialog() {
     final keyController = TextEditingController(text: _settings.geminiApiKey ?? '');
     final activeModels = [
@@ -304,15 +429,18 @@ class _AssistantScreenState extends State<AssistantScreen> {
             ElevatedButton(
               onPressed: () async {
                 final key = keyController.text.trim();
+                final cfg = AiConfig.fromSettings(_settings)..provider = 'gemini';
                 final updated = _settings.copyWith(
                   geminiApiKey: key,
                   geminiModel: selectedModel,
+                  aiConfigJson: cfg.toJson(),
                 );
                 await Native.saveSettings(updated);
                 GeminiAssistantService.instance.init(
                   apiKey: key,
                   modelName: selectedModel,
                 );
+                GeminiAssistantService.instance.configure(updated);
                 if (mounted) {
                   setState(() => _settings = updated);
                   Navigator.pop(ctx);
@@ -438,12 +566,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
       final h = await Native.getHistory();
       final prompts = await Native.getSavedPrompts();
       final s = await Native.getSettings();
-      if (s.geminiApiKey != null && s.geminiApiKey!.isNotEmpty) {
-        GeminiAssistantService.instance.init(
-          apiKey: s.geminiApiKey!,
-          modelName: s.geminiModel,
-        );
-      }
+      // Motor de IA escolhido (Gemini, GPT, Qwen ou outro compatível OpenAI)
+      GeminiAssistantService.instance.configure(s);
       if (mounted) {
         setState(() {
           _history = h.where((o) => o.price >= 4.0).toList();
@@ -908,8 +1032,10 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   color: GeminiAssistantService.instance.isConfigured ? const Color(0xFFA855F7) : Neon.textDim,
                   size: 20,
                 ),
-                tooltip: GeminiAssistantService.instance.isConfigured ? 'Motor Gemini Ativo' : 'Configurar Chave Gemini API',
-                onPressed: _showGeminiConfigDialog,
+                tooltip: GeminiAssistantService.instance.isConfigured
+                    ? 'Motor ativo: ${GeminiAssistantService.instance.activeLabel}'
+                    : 'Configurar motor de IA',
+                onPressed: _showAiProviderDialog,
               ),
               IconButton(
                 icon: const Icon(Icons.delete_sweep_outlined, color: Neon.textDim, size: 22),

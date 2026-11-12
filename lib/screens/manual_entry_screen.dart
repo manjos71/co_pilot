@@ -10,9 +10,12 @@ enum ManualEntryType { ride, bonus }
 /// - Corrida: todas as informações cabíveis (valor, trechos, nota, endereços, aceite/início/fim)
 /// - Bônus da plataforma: valor, data e descrição
 class ManualEntryScreen extends StatefulWidget {
-  const ManualEntryScreen({super.key, required this.type});
+  const ManualEntryScreen({super.key, required this.type, this.editing});
 
   final ManualEntryType type;
+
+  /// Card existente do histórico a editar (null = criar novo).
+  final OfferRecord? editing;
 
   @override
   State<ManualEntryScreen> createState() => _ManualEntryScreenState();
@@ -38,6 +41,29 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
   final _note = TextEditingController();
 
   bool get _isBonus => widget.type == ManualEntryType.bonus;
+  bool get _isEdit => widget.editing != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.editing;
+    if (e == null) return;
+    String n(num v) => v == 0 ? '' : (v % 1 == 0 ? v.toInt().toString() : v.toString().replaceAll('.', ','));
+    _source = e.source;
+    _price.text = n(e.price);
+    _pickupKm.text = n(e.pickupKm);
+    _pickupMin.text = n(e.pickupMin);
+    _tripKm.text = n(e.tripKm);
+    _tripMin.text = n(e.tripMin);
+    _rating.text = e.rating != null ? n(e.rating!) : '';
+    _pickupAddress.text = e.pickupAddress ?? '';
+    _dropoffAddress.text = e.dropoffAddress ?? '';
+    _note.text = e.note ?? '';
+    _acceptedAt = DateTime.fromMillisecondsSinceEpoch(e.acceptedAt ?? e.time);
+    if (e.tripStartedAt != null) _startedAt = DateTime.fromMillisecondsSinceEpoch(e.tripStartedAt!);
+    if (e.tripEndedAt != null) _endedAt = DateTime.fromMillisecondsSinceEpoch(e.tripEndedAt!);
+    _reservation = e.reservation;
+  }
 
   @override
   void dispose() {
@@ -101,6 +127,31 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
       });
     }
     try {
+      if (_isEdit) {
+        final e = widget.editing!;
+        final upd = <String, dynamic>{
+          'price': _num(_price.text) ?? e.price,
+          'note': _note.text.trim(),
+        };
+        if (!_isBonus) {
+          upd.addAll({
+            'pickupKm': _num(_pickupKm.text) ?? 0.0,
+            'pickupMin': (_num(_pickupMin.text) ?? 0).round(),
+            'tripKm': _num(_tripKm.text) ?? 0.0,
+            'tripMin': (_num(_tripMin.text) ?? 0).round(),
+            'rating': _num(_rating.text),
+            'pickupAddress': _pickupAddress.text.trim(),
+            'dropoffAddress': _dropoffAddress.text.trim(),
+            // só grava aceite se já existia ou se o motorista alterou
+            if (e.acceptedAt != null || e.accepted) 'acceptedAt': _acceptedAt.millisecondsSinceEpoch,
+            'tripStartedAt': _startedAt?.millisecondsSinceEpoch ?? 0,
+            'tripEndedAt': _endedAt?.millisecondsSinceEpoch ?? 0,
+          });
+        }
+        await Native.updateHistoryItem(e.time, upd);
+        if (mounted) Navigator.pop(context, true);
+        return;
+      }
       await Native.addManualHistoryEntry(data);
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
@@ -184,7 +235,9 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
       backgroundColor: Neon.bg,
       appBar: AppBar(
         backgroundColor: Neon.surface,
-        title: Text(_isBonus ? 'Novo bônus da plataforma' : 'Nova corrida (manual)'),
+        title: Text(_isEdit
+            ? (_isBonus ? 'Editar bônus' : 'Editar corrida')
+            : (_isBonus ? 'Novo bônus da plataforma' : 'Nova corrida (manual)')),
       ),
       body: Form(
         key: _formKey,
@@ -258,7 +311,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
               icon: _saving
                   ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                   : const Icon(Icons.check_rounded),
-              label: Text(_isBonus ? 'Salvar bônus' : 'Salvar corrida'),
+              label: Text(_isEdit ? 'Salvar alterações' : (_isBonus ? 'Salvar bônus' : 'Salvar corrida')),
             ),
           ],
         ),

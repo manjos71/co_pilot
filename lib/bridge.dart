@@ -91,6 +91,13 @@ class AppSettings {
     this.syncMethod = 'bluetooth',
     this.peerSyncIp,
     this.tabletSplitMode = false,
+    this.gpsApp = 'gmaps',
+    this.notifMapsTarget = 'local',
+    this.idlePopupEnabled = false,
+    this.idlePopupMinutes = 5,
+    this.idlePopupRepeat = true,
+    this.aiConfigJson,
+    this.gpsAddressesJson,
   });
 
   final bool overlayEnabled;
@@ -120,6 +127,13 @@ class AppSettings {
   final String syncMethod; // 'bluetooth' ou 'wifi'
   final String? peerSyncIp; // IP opcional do outro aparelho no Wi-Fi Local (ex: 192.168.15.103)
   final bool tabletSplitMode; // Tablet em tela dividida: lê cards que ultrapassam a janela da plataforma
+  final String gpsApp; // GPS padrão para navegação enviada: 'gmaps' | 'waze'
+  final String notifMapsTarget; // Botões de mapa das notificações: 'local' | 'peer' (outro aparelho)
+  final bool idlePopupEnabled; // Popup "sem corridas há X min"
+  final int idlePopupMinutes;
+  final bool idlePopupRepeat; // Reabrir o popup se continuar sem corridas
+  final String? aiConfigJson; // Motor de IA do Assistente (provedor, chaves, modelos)
+  final String? gpsAddressesJson; // Endereços salvos (embarque, paradas, destino) para enviar ao GPS
 
   // Compatibilidade com código legado
   double get minPerKm => global.kmBom;
@@ -174,6 +188,13 @@ class AppSettings {
     String? syncMethod,
     String? peerSyncIp,
     bool? tabletSplitMode,
+    String? gpsApp,
+    String? notifMapsTarget,
+    bool? idlePopupEnabled,
+    int? idlePopupMinutes,
+    bool? idlePopupRepeat,
+    String? aiConfigJson,
+    String? gpsAddressesJson,
   }) {
     return AppSettings(
       overlayEnabled: overlayEnabled ?? this.overlayEnabled,
@@ -203,6 +224,13 @@ class AppSettings {
       syncMethod: syncMethod ?? this.syncMethod,
       peerSyncIp: peerSyncIp ?? this.peerSyncIp,
       tabletSplitMode: tabletSplitMode ?? this.tabletSplitMode,
+      gpsApp: gpsApp ?? this.gpsApp,
+      notifMapsTarget: notifMapsTarget ?? this.notifMapsTarget,
+      idlePopupEnabled: idlePopupEnabled ?? this.idlePopupEnabled,
+      idlePopupMinutes: idlePopupMinutes ?? this.idlePopupMinutes,
+      idlePopupRepeat: idlePopupRepeat ?? this.idlePopupRepeat,
+      aiConfigJson: aiConfigJson ?? this.aiConfigJson,
+      gpsAddressesJson: gpsAddressesJson ?? this.gpsAddressesJson,
     );
   }
 
@@ -234,6 +262,13 @@ class AppSettings {
         'syncMethod': syncMethod,
         'peerSyncIp': peerSyncIp,
         'tabletSplitMode': tabletSplitMode,
+        'gpsApp': gpsApp,
+        'notifMapsTarget': notifMapsTarget,
+        'idlePopupEnabled': idlePopupEnabled,
+        'idlePopupMinutes': idlePopupMinutes,
+        'idlePopupRepeat': idlePopupRepeat,
+        'aiConfigJson': aiConfigJson,
+        'gpsAddressesJson': gpsAddressesJson,
       };
 
   factory AppSettings.fromMap(Map<dynamic, dynamic> m) {
@@ -268,6 +303,13 @@ class AppSettings {
       syncMethod: (m['syncMethod'] as String?) ?? 'bluetooth',
       peerSyncIp: m['peerSyncIp'] as String?,
       tabletSplitMode: (m['tabletSplitMode'] as bool?) ?? false,
+      gpsApp: (m['gpsApp'] as String?) == 'waze' ? 'waze' : 'gmaps',
+      notifMapsTarget: (m['notifMapsTarget'] as String?) == 'peer' ? 'peer' : 'local',
+      idlePopupEnabled: (m['idlePopupEnabled'] as bool?) ?? false,
+      idlePopupMinutes: ((m['idlePopupMinutes'] as num?)?.toInt() ?? 5).clamp(1, 120),
+      idlePopupRepeat: (m['idlePopupRepeat'] as bool?) ?? true,
+      aiConfigJson: m['aiConfigJson'] as String?,
+      gpsAddressesJson: m['gpsAddressesJson'] as String?,
     );
   }
 }
@@ -560,6 +602,28 @@ class Native {
     final res = await _channel.invokeMethod<bool>('toggleCanceled', {'time': time});
     return res ?? false;
   }
+
+  // ---------------------------------------------------------------- ligação com o outro aparelho
+
+  /// Envia um endereço ao OUTRO aparelho: action 'navigate' (GPS padrão) ou 'map' (mapa/Street View).
+  static Future<({bool success, String message})> linkSend(String action, String address) async {
+    final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('linkSend', {'action': action, 'address': address});
+    return (success: (r?['success'] as bool?) ?? false, message: (r?['message'] as String?) ?? 'Falha no envio');
+  }
+
+  /// Procura o outro aparelho na rede e informa qual é.
+  static Future<({bool success, String message})> linkTest() async {
+    final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('linkTest');
+    return (success: (r?['success'] as bool?) ?? false, message: (r?['message'] as String?) ?? 'Falha');
+  }
+
+  /// Abre neste aparelho: 'navigate' (GPS padrão) ou 'map'.
+  static Future<bool> openLocal(String action, String address) async =>
+      (await _channel.invokeMethod<bool>('openLocal', {'action': action, 'address': address})) ?? false;
+
+  /// Edita um card do histórico (recalcula R\$/km, R\$/hora e semáforo).
+  static Future<bool> updateHistoryItem(int time, Map<String, dynamic> data) async =>
+      (await _channel.invokeMethod<bool>('updateHistoryItem', {'time': time, 'data': data})) ?? false;
 
   static Future<List<OfferRecord>> getHistory() async {
     final l = await _channel.invokeMethod<List<dynamic>>('getHistory') ?? const [];

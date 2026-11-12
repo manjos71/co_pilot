@@ -67,7 +67,7 @@ class _ShellState extends State<Shell> {
           NavigationDestination(
             icon: Icon(Icons.tune_rounded),
             selectedIcon: Icon(Icons.tune),
-            label: 'Filtro',
+            label: 'Settings',
           ),
           NavigationDestination(
             icon: Icon(Icons.map_outlined),

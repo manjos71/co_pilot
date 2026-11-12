@@ -231,6 +231,9 @@ class OfferAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         store = Store(this)
         DiagLog.init(this)
+        // Ligação permanente com o outro aparelho (mapas/GPS enviados do tablet ao celular e vice-versa)
+        LinkManager.start(this)
+        IdleWatcher.start(this, store)
         overlay = OverlayController(this)
         notificationController = OfferNotificationController(this)
         instance = this
@@ -1165,6 +1168,7 @@ class OfferAccessibilityService : AccessibilityService() {
 
         nullScansCount[platformKey] = 0
         lastOfferSeenAt[platformKey] = now
+        IdleWatcher.markActivity()
         // Assinatura essencial (sem endereços): os textos de endereço variam entre leituras do mesmo card
         // e faziam a mesma oferta ser reexibida (e re-printada) a cada varredura.
         val sig = coreSignature(offer)
@@ -2093,6 +2097,7 @@ class OfferAccessibilityService : AccessibilityService() {
         if (isArrivedScreen(texts)) handleArrivedScreen(source)
         val prevTripSeen = lastTripScreenAt[platformKey] ?: 0L
         lastTripScreenAt[platformKey] = now
+        IdleWatcher.markActivity() // corrida em andamento não conta como tempo sem corridas
 
         val offerTime = lastOfferTimes[platformKey] ?: 0L
         val chainedOfferActive = offerDuringTrip[platformKey] == true && now - offerTime < CHAINED_OFFER_WINDOW_MS
@@ -2620,6 +2625,8 @@ class OfferAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         watchdogRunning = false
+        LinkManager.stop()
+        IdleWatcher.stop()
         try {
             unregisterReceiver(testReceiver)
         } catch (_: Exception) {}

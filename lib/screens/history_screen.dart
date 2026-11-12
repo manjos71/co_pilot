@@ -364,6 +364,38 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 ),
                 onTap: () => Navigator.pop(ctx, 'toggle'),
               ),
+              ListTile(
+                leading: const Icon(Icons.edit_rounded, color: Neon.cyan, size: 24),
+                title: Text(item.isBonus ? 'Editar Bônus' : 'Editar Corrida',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                subtitle: const Text('Valor, trechos, endereços, horários e observação',
+                    style: TextStyle(color: Neon.textDim, fontSize: 12)),
+                onTap: () => Navigator.pop(ctx, 'edit'),
+              ),
+              if ((item.pickupAddress ?? '').isNotEmpty)
+                ListTile(
+                  leading: const Icon(Icons.send_to_mobile_rounded, color: Neon.lime, size: 24),
+                  title: const Text('Embarque → GPS do celular', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                  subtitle: Text(item.pickupAddress!, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Neon.textDim, fontSize: 12)),
+                  onTap: () => Navigator.pop(ctx, 'gps_pickup'),
+                ),
+              if ((item.dropoffAddress ?? '').isNotEmpty)
+                ListTile(
+                  leading: const Icon(Icons.send_to_mobile_rounded, color: Neon.magenta, size: 24),
+                  title: const Text('Destino → GPS do celular', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                  subtitle: Text(item.dropoffAddress!, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Neon.textDim, fontSize: 12)),
+                  onTap: () => Navigator.pop(ctx, 'gps_dropoff'),
+                ),
+              if ((item.pickupAddress ?? '').isNotEmpty || (item.dropoffAddress ?? '').isNotEmpty)
+                ListTile(
+                  leading: const Icon(Icons.streetview_rounded, color: Neon.amber, size: 24),
+                  title: const Text('Street View no outro aparelho', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                  subtitle: const Text('Abre o local de embarque no mapa do aparelho ligado',
+                      style: TextStyle(color: Neon.textDim, fontSize: 12)),
+                  onTap: () => Navigator.pop(ctx, 'map_peer'),
+                ),
               if (!item.isBonus && item.accepted)
                 ListTile(
                   leading: Icon(
@@ -397,7 +429,32 @@ class _HistoryScreenState extends State<HistoryScreen> {
       ),
     );
 
-    if (action == 'cancel') {
+    Future<void> linkSend(String act, String address) async {
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.showSnackBar(const SnackBar(content: Text('Enviando ao outro aparelho…'), duration: Duration(seconds: 8)));
+      final r = await Native.linkSend(act, address);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(SnackBar(content: Text(r.message), backgroundColor: r.success ? const Color(0xFF15803D) : Neon.red));
+    }
+
+    if (action == 'edit') {
+      final saved = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ManualEntryScreen(
+            type: item.isBonus ? ManualEntryType.bonus : ManualEntryType.ride,
+            editing: item,
+          ),
+        ),
+      );
+      if (saved == true) await _load();
+    } else if (action == 'gps_pickup') {
+      await linkSend('navigate', item.pickupAddress!);
+    } else if (action == 'gps_dropoff') {
+      await linkSend('navigate', item.dropoffAddress!);
+    } else if (action == 'map_peer') {
+      await linkSend('map', (item.pickupAddress ?? '').isNotEmpty ? item.pickupAddress! : item.dropoffAddress!);
+    } else if (action == 'cancel') {
       await Native.toggleCanceled(item.time);
       await _load();
     } else if (action == 'toggle') {
@@ -684,7 +741,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      'Toque longo no card para marcar corrida aceita ou excluir.',
+                      'Toque longo no card: editar, enviar endereço ao GPS do celular, marcar aceita/cancelada ou excluir.',
                       style: TextStyle(color: Neon.textDim, fontSize: 11.5),
                     ),
                   ),

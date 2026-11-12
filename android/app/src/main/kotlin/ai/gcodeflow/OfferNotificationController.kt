@@ -119,20 +119,7 @@ class OfferNotificationController(private val context: Context) {
                 remoteViews.setTextViewText(R.id.text_pickup, pickup)
                 remoteViews.setViewVisibility(R.id.btn_mapa_emb, View.VISIBLE)
 
-                val mapUri = Uri.parse("geo:0,0?q=" + Uri.encode(pickup))
-                val mapIntent = Intent(Intent.ACTION_VIEW, mapUri).apply {
-                    setPackage("com.google.android.apps.maps")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                if (mapIntent.resolveActivity(context.packageManager) == null) {
-                    mapIntent.setPackage(null)
-                }
-                val pIntent = PendingIntent.getActivity(
-                    context,
-                    notifId * 10 + 1,
-                    mapIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
+                val pIntent = mapPendingIntent(pickup, notifId * 10 + 1)
                 remoteViews.setOnClickPendingIntent(R.id.btn_mapa_emb, pIntent)
             } else {
                 remoteViews.setViewVisibility(R.id.layout_pickup, View.GONE)
@@ -145,20 +132,7 @@ class OfferNotificationController(private val context: Context) {
                 remoteViews.setTextViewText(R.id.text_dropoff, dropoff)
                 remoteViews.setViewVisibility(R.id.btn_mapa_dest, View.VISIBLE)
 
-                val mapUri = Uri.parse("geo:0,0?q=" + Uri.encode(dropoff))
-                val mapIntent = Intent(Intent.ACTION_VIEW, mapUri).apply {
-                    setPackage("com.google.android.apps.maps")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                if (mapIntent.resolveActivity(context.packageManager) == null) {
-                    mapIntent.setPackage(null)
-                }
-                val dIntent = PendingIntent.getActivity(
-                    context,
-                    notifId * 10 + 2,
-                    mapIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
+                val dIntent = mapPendingIntent(dropoff, notifId * 10 + 2)
                 remoteViews.setOnClickPendingIntent(R.id.btn_mapa_dest, dIntent)
             } else {
                 remoteViews.setViewVisibility(R.id.layout_dropoff, View.GONE)
@@ -207,6 +181,28 @@ class OfferNotificationController(private val context: Context) {
         try {
             notificationManager.cancel(notificationId(source, true))
         } catch (_: Exception) {}
+    }
+
+    /**
+     * Botão de mapa: abre neste aparelho, ou — com "Mapas das notificações: outro aparelho" nas Settings —
+     * envia o endereço pela ligação para abrir o mapa/Street View no celular/tablet ligado.
+     */
+    private fun mapPendingIntent(address: String, requestCode: Int): PendingIntent {
+        val toPeer = Store(context).settings().notifMapsTarget == "peer"
+        if (toPeer) {
+            val i = Intent(context, LinkActionReceiver::class.java).apply {
+                action = LinkActionReceiver.ACTION_SEND
+                putExtra(LinkActionReceiver.EXTRA_ACTION, "map")
+                putExtra(LinkActionReceiver.EXTRA_ADDRESS, address)
+            }
+            return PendingIntent.getBroadcast(context, requestCode, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        }
+        val mapIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(address))).apply {
+            setPackage("com.google.android.apps.maps")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (mapIntent.resolveActivity(context.packageManager) == null) mapIntent.setPackage(null)
+        return PendingIntent.getActivity(context, requestCode, mapIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
     private fun getStatusColor(status: SemaforoStatus): Int {

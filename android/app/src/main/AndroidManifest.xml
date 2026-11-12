@@ -42,6 +42,20 @@
             </intent-filter>
         </activity>
 
+        <!-- Popup "sem corridas há X min" (envia local de demanda ao GPS do outro aparelho) -->
+        <activity
+            android:name="ai.gcodeflow.IdlePopupActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="ai.gcodeflow.idle"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar"
+            android:windowSoftInputMode="stateVisible|adjustResize" />
+
+        <!-- Botões de mapa das notificações enviando ao outro aparelho -->
+        <receiver
+            android:name="ai.gcodeflow.LinkActionReceiver"
+            android:exported="false" />
+
         <service
             android:name="ai.gcodeflow.OfferAccessibilityService"
             android:exported="true"

@@ -462,6 +462,8 @@ object DeviceSyncManager {
         }
     }
 
+    fun getGatewayIpPublic(context: Context): String? = getGatewayIp(context)
+
     private fun getGatewayIp(context: Context): String? {
         return try {
             val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager

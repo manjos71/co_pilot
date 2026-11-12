@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../bridge.dart';
 import '../theme.dart';
+import 'gps_addresses_sheet.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -433,6 +434,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                 // Modo Tablet / Tela Dividida (leitura de cards que ultrapassam a janela da plataforma)
                 _buildTabletSplitModeCard(),
+                const SizedBox(height: 14),
+
+                // Aparelho conectado (tablet ↔ celular), GPS padrão e endereços para o GPS
+                _buildLinkGpsCard(),
+                const SizedBox(height: 14),
+
+                // Popup "sem corridas há X min"
+                _buildIdlePopupCard(),
                 const SizedBox(height: 14),
 
                 // Configurações de Cores da Tarja (Overlay Preferences)
@@ -1602,6 +1611,150 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  void _updateSettings(AppSettings updated) {
+    setState(() => _s = updated);
+    Native.saveSettings(updated);
+  }
+
+  Widget _cardBox({required Color accent, required List<Widget> children}) => Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.04),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: accent.withValues(alpha: 0.5)),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+      );
+
+  Widget _cardTitle(IconData icon, Color color, String title) => Row(
+        children: [
+          Icon(icon, color: color, size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(title, style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w800)),
+          ),
+        ],
+      );
+
+  Widget _buildLinkGpsCard() {
+    return _cardBox(
+      accent: Neon.lime,
+      children: [
+        _cardTitle(Icons.devices_rounded, Neon.lime, 'Aparelho Conectado e GPS'),
+        const SizedBox(height: 4),
+        const Text(
+          'Tablet e celular se falam pela rede local (mesmo Wi-Fi ou tablet no roteador do celular). '
+          'Endereços enviados abrem o GPS do celular, que aparece no Android Auto.',
+          style: TextStyle(color: Neon.textDim, fontSize: 12),
+        ),
+        const SizedBox(height: 10),
+        const Text('GPS padrão', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 4),
+        Wrap(spacing: 8, children: [
+          ChoiceChip(
+            label: const Text('Google Maps'),
+            selected: _s.gpsApp == 'gmaps',
+            onSelected: (_) => _updateSettings(_s.copyWith(gpsApp: 'gmaps')),
+          ),
+          ChoiceChip(
+            label: const Text('Waze'),
+            selected: _s.gpsApp == 'waze',
+            onSelected: (_) => _updateSettings(_s.copyWith(gpsApp: 'waze')),
+          ),
+        ]),
+        const SizedBox(height: 10),
+        const Text('Botões de mapa das notificações abrem',
+            style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 4),
+        Wrap(spacing: 8, children: [
+          ChoiceChip(
+            label: const Text('Neste aparelho'),
+            selected: _s.notifMapsTarget != 'peer',
+            onSelected: (_) => _updateSettings(_s.copyWith(notifMapsTarget: 'local')),
+          ),
+          ChoiceChip(
+            label: const Text('No outro aparelho'),
+            selected: _s.notifMapsTarget == 'peer',
+            onSelected: (_) => _updateSettings(_s.copyWith(notifMapsTarget: 'peer')),
+          ),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              icon: const Icon(Icons.wifi_tethering_rounded, size: 18),
+              label: const Text('Testar conexão'),
+              onPressed: () async {
+                final messenger = ScaffoldMessenger.of(context);
+                messenger.showSnackBar(const SnackBar(content: Text('Procurando o outro aparelho na rede…')));
+                final r = await Native.linkTest();
+                messenger.hideCurrentSnackBar();
+                messenger.showSnackBar(SnackBar(
+                  content: Text(r.message),
+                  backgroundColor: r.success ? const Color(0xFF15803D) : Neon.red,
+                ));
+              },
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: FilledButton.icon(
+              icon: const Icon(Icons.alt_route_rounded, size: 18),
+              label: const Text('Endereços p/ GPS'),
+              onPressed: () async {
+                await GpsAddressesSheet.show(context, _s);
+                final fresh = await Native.getSettings();
+                if (mounted) setState(() => _s = fresh);
+              },
+            ),
+          ),
+        ]),
+      ],
+    );
+  }
+
+  Widget _buildIdlePopupCard() {
+    return _cardBox(
+      accent: Neon.amber,
+      children: [
+        Row(children: [
+          Expanded(child: _cardTitle(Icons.hourglass_bottom_rounded, Neon.amber, 'Popup "Sem Corridas"')),
+          Switch(
+            value: _s.idlePopupEnabled,
+            activeTrackColor: Neon.amber,
+            onChanged: (v) => _updateSettings(_s.copyWith(idlePopupEnabled: v)),
+          ),
+        ]),
+        Text(
+          'Depois de ${_s.idlePopupMinutes} min sem corridas, abre um popup para informar o local de maior demanda '
+          'e enviar ao GPS do celular.',
+          style: const TextStyle(color: Neon.textDim, fontSize: 12),
+        ),
+        if (_s.idlePopupEnabled) ...[
+          Slider(
+            value: _s.idlePopupMinutes.toDouble().clamp(1, 60),
+            min: 1,
+            max: 60,
+            divisions: 59,
+            label: '${_s.idlePopupMinutes} min',
+            activeColor: Neon.amber,
+            onChanged: (v) => setState(() => _s = _s.copyWith(idlePopupMinutes: v.round())),
+            onChangeEnd: (v) => _updateSettings(_s.copyWith(idlePopupMinutes: v.round())),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _s.idlePopupRepeat,
+            activeTrackColor: Neon.amber,
+            onChanged: (v) => _updateSettings(_s.copyWith(idlePopupRepeat: v)),
+            title: const Text('Reabrir se continuar sem corridas', style: TextStyle(color: Colors.white, fontSize: 13)),
+            subtitle: Text('Se fechar o popup, um novo aparece a cada ${_s.idlePopupMinutes} min',
+                style: const TextStyle(color: Neon.textDim, fontSize: 11.5)),
+          ),
+        ],
+      ],
     );
   }
 
