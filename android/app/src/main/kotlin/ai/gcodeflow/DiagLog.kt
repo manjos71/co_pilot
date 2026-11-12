@@ -16,9 +16,15 @@ object DiagLog {
     private val fmt = ThreadLocal.withInitial { SimpleDateFormat("dd/MM/yy HH:mm:ss.SSS", Locale("pt", "BR")) }
     @Volatile
     private var dir: File? = null
+    @Volatile
+    private var version: String = "?"
 
     fun init(context: Context) {
         dir = context.applicationContext.filesDir
+        version = try {
+            val pi = context.packageManager.getPackageInfo(context.packageName, 0)
+            "${pi.versionName}+${if (android.os.Build.VERSION.SDK_INT >= 28) pi.longVersionCode else 0}"
+        } catch (_: Exception) { "?" }
     }
 
     @Synchronized
@@ -31,7 +37,8 @@ object DiagLog {
                 old.delete()
                 f.renameTo(old)
             }
-            f.appendText("${fmt.get()!!.format(Date())} [$tag] $message\n")
+            // Versão em cada linha: permite comparar a eficiência de leitura entre versões
+            f.appendText("${fmt.get()!!.format(Date())} [v$version] [$tag] $message\n")
         } catch (_: Exception) {}
     }
 }

@@ -131,7 +131,24 @@ object OfferParser {
      * a regex genérica casava antes com o km de um pino do mapa ("2,0 km | 7 min | ... | PIX") e invertia
      * embarque e viagem.
      */
-    private fun inDriveCardPickupKm(text: String): Double? {
+    /**
+     * Pinos do inDrive lidos por BLOCO do OCR (cada balão do mapa traz o seu "X min" e "Y km" juntos).
+     * O embarque é o balão cuja distância bate com o "~X km" do card. Evita casar tempos e distâncias pela
+     * ordem em que o OCR leu as linhas — o que invertia o tempo de embarque e o de viagem.
+     * Retorna (embarque, viagem) ou null.
+     */
+    fun assignInDriveBubbleLegs(bubbleLegs: List<Pair<Double, Int>>, ocrJoined: String): Pair<Pair<Double, Int>, Pair<Double, Int>>? {
+        val legs = bubbleLegs.distinct()
+        if (legs.size != 2) return null
+        val cardKm = inDriveCardPickupKm(sanitizeOcrText(ocrJoined)) ?: return null
+        val pickup = legs.minByOrNull { abs(it.first - cardKm) } ?: return null
+        val trip = legs.first { it !== pickup && it != pickup }
+        // Se as duas distâncias forem quase iguais, o "~X km" não decide com segurança
+        if (abs(legs[0].first - legs[1].first) < 0.15) return null
+        return pickup to trip
+    }
+
+    fun inDriveCardPickupKm(text: String): Double? {
         inDriveCardPerKmTildeRe.find(text)?.let { m -> toDouble(m.groupValues[1])?.let { return it } }
         val m = inDriveCardPickupKmRe.find(text) ?: return null
         return toDouble(m.groupValues[1].ifEmpty { m.groupValues[2] })
@@ -247,6 +264,12 @@ object OfferParser {
             }
         }
 
+        // 99: navegação de uma corrida JÁ aceita ("Chegue antes de", "Corrida aceita", "km/h", "Tempo semelhante")
+        // não é card de oferta — a rota e o valor da corrida em andamento viravam tarja sem oferta.
+        if (source.equals("99", ignoreCase = true) && is99NavigationScreen(joined)) {
+            return reject("99: tela de navegação (corrida em andamento)")
+        }
+
         // 2. Extração do Preço da Corrida
         val price = parsePrice(texts, joined, source) ?: return reject("preço não encontrado")
         if (price < 4.0) return reject("preço < R$ 4")
@@ -317,6 +340,15 @@ object OfferParser {
                 android.util.Log.w("CoPilot", "Descartando leitura parcial da 99 (preço R$ $price com trecho único de ${dt.tripKm}km)")
                 return reject("99: só trecho minúsculo com preço alto")
             }
+        }
+
+        // Plausibilidade física de cada trecho (minutos mal lidos pelo OCR: "23,7 km em 2 min", "0,2 km em 92 min")
+        implausibleLeg(dt.pickupKm, dt.pickupMin)?.let { return reject("embarque implausível: $it") }
+        if (!tripMinUnknown) implausibleLeg(dt.tripKm, dt.tripMin)?.let { return reject("viagem implausível: $it") }
+
+        // R$/hora acima de 150 não é real (confirmado pelo motorista): leitura parcial de tempo
+        if (!tripMinUnknown && calcPerHour > MAX_PLAUSIBLE_PER_HOUR) {
+            return reject("R$/hora irreal (${calcPerHour.toInt()}/h > ${MAX_PLAUSIBLE_PER_HOUR.toInt()})")
         }
 
         // Valor hora absurdo gerado por leitura parcial de tempo (ex: R$ 36 lendo apenas 2 min de busca)
@@ -723,6 +755,29 @@ object OfferParser {
         return null
     }
 
+    /** Teto de R$/hora plausível: acima disso é leitura parcial (minutos faltando). */
+    const val MAX_PLAUSIBLE_PER_HOUR = 150.0
+
+    private val nav99Markers = listOf(
+        "chegue antes de", "corrida aceita", "tempo semelhante", "distância semelhante", "distancia semelhante",
+        "siga em frente", "km/h",
+    )
+    private val offer99Markers = Regex("""pgto|pagto|dinheiro|corridas|negocia|solicitaç|solicitac|aceitar|perfil""", RegexOption.IGNORE_CASE)
+
+    private fun is99NavigationScreen(joined: String): Boolean {
+        val l = joined.lowercase()
+        return nav99Markers.any { l.contains(it) } && !offer99Markers.containsMatchIn(l)
+    }
+
+    /** Trecho fisicamente impossível: > 100 km/h, ou ≥ 15 min andando < 2 km/h. Null = plausível. */
+    private fun implausibleLeg(km: Double, min: Int): String? {
+        if (min <= 0 || km <= 0.0) return null
+        val speed = km / (min / 60.0)
+        if (km >= 1.0 && speed > 100.0) return "%.1f km em %d min (%.0f km/h)".format(km, min, speed)
+        if (min >= 15 && speed < 2.0) return "%.2f km em %d min (%.1f km/h)".format(km, min, speed)
+        return null
+    }
+
     private val perKmCardRe = Regex("""R\$\s*(\d+[.,]\d+)\s*/\s*km""", RegexOption.IGNORE_CASE)
     private val singleLegRe = Regex(
         """\(\s*(\d{1,3})\s*min[\s,.]*(\d+(?:[.,]\d+)?)\s*(km|m)\b""",
@@ -745,8 +800,19 @@ object OfferParser {
         val raw = toDouble(leg.groupValues[2]) ?: return null
         val pickupKm = if (leg.groupValues[3].equals("m", ignoreCase = true)) raw / 1000.0 else raw
         val totalKm = price / perKm
-        if (totalKm <= pickupKm + 0.2) return null // card normal com só 1 trecho legível: não é compacto
-        return DistanceTimeResult(pickupKm, pickupMin, totalKm - pickupKm, 0)
+        // OCR perdeu a vírgula ("9 min 23 km" em vez de "2,3 km"): distância maior que o total do card
+        var pkm = pickupKm
+        if (pkm >= totalKm && !leg.groupValues[2].contains(',') && !leg.groupValues[2].contains('.') && pkm / 10.0 < totalKm) {
+            pkm /= 10.0
+        }
+        if (totalKm <= pkm + 0.2) return null // card normal com só 1 trecho legível: não é compacto
+        return DistanceTimeResult(pkm, pickupMin, totalKm - pkm, 0)
+    }
+
+    /** Mesmo trecho repetido logo em seguida (texto + contentDesc do mesmo nó). */
+    private fun isDuplicateLeg(legs: List<Pair<Double, Int>>, km: Double, min: Int, gap: Int): Boolean {
+        val last = legs.lastOrNull() ?: return false
+        return gap < 15 && abs(last.first - km) < 0.01 && last.second == min
     }
 
     private fun parseDistanceAndTime(
@@ -777,26 +843,24 @@ object OfferParser {
         val parenthesesLegs = ArrayList<Pair<Double, Int>>()
         var lastParenthesesEnd = -100
         for (m in durationKmOrMetersParenthesesRe.findAll(sanitizedText)) {
-            // Ignora duplicata imediata do mesmo nó (ex: parent contentDesc + child text colados, < 15 chars)
-            if (m.range.first - lastParenthesesEnd < 15 && parenthesesLegs.isNotEmpty()) {
-                continue
-            }
-            lastParenthesesEnd = m.range.last
             val minVal = extractMinutes(m.groupValues[1], m.groupValues[2], m.groupValues[3], m.groupValues[4]) ?: continue
             val numVal = toDouble(m.groupValues[5]) ?: continue
             val unit = m.groupValues[6].lowercase()
             val kmVal = if (unit == "m") numVal / 1000.0 else numVal
+            // Duplicata do MESMO trecho (contentDesc + texto do nó colados): mesmo valor logo em seguida.
+            // Antes bastava estar a < 15 caracteres — e o trecho da viagem da 99 ("3 min (814 m) | 17 min (4 km)")
+            // era descartado, virando leitura de 1 trecho com R$/hora irreal.
+            if (isDuplicateLeg(parenthesesLegs, kmVal, minVal, m.range.first - lastParenthesesEnd)) continue
+            lastParenthesesEnd = m.range.last
             parenthesesLegs.add(Pair(kmVal, minVal))
         }
         for (m in kmOrMetersDurationParenthesesRe.findAll(sanitizedText)) {
-            if (m.range.first - lastParenthesesEnd < 15 && parenthesesLegs.isNotEmpty()) {
-                continue
-            }
-            lastParenthesesEnd = m.range.last
             val numVal = toDouble(m.groupValues[1]) ?: continue
             val unit = m.groupValues[2].lowercase()
             val minVal = extractMinutes(m.groupValues[3], m.groupValues[4], m.groupValues[5], m.groupValues[6]) ?: continue
             val kmVal = if (unit == "m") numVal / 1000.0 else numVal
+            if (isDuplicateLeg(parenthesesLegs, kmVal, minVal, m.range.first - lastParenthesesEnd)) continue
+            lastParenthesesEnd = m.range.last
             parenthesesLegs.add(Pair(kmVal, minVal))
         }
 
@@ -806,22 +870,20 @@ object OfferParser {
             val tKm = parenthesesLegs[1].first
             val tMin = parenthesesLegs[1].second
             return DistanceTimeResult(pKm, pMin, tKm, tMin)
-        } else if (parenthesesLegs.size == 1 && !source.equals("inDrive", ignoreCase = true) && !source.equals("Uber", ignoreCase = true)) {
-            return DistanceTimeResult(0.0, 0, parenthesesLegs[0].first, parenthesesLegs[0].second)
         }
+        // 1 trecho só NÃO é a corrida inteira (Uber/99/inDrive mostram embarque + viagem): é leitura parcial.
+        // O card compacto da 99 (só embarque + R$/km) é tratado antes, em parse99Compact.
 
         // Passo 1: Busca trechos combinados com tempo seguido de "km" ou "m" (inDrive pins, Uber, 99)
         // ex: "1h e 44 min | 85 km", "17 min | 4,9 km", "19 min | B | 17,4 km", "31 min | 17,4 km", "3 min | 650 m"
         var lastLegEnd = -100
         for (m in durationThenKmRe.findAll(sanitizedText)) {
-            if (m.range.first - lastLegEnd < 15 && legs.isNotEmpty()) {
-                continue
-            }
-            lastLegEnd = m.range.last
             val minVal = extractMinutes(m.groupValues[1], m.groupValues[2], m.groupValues[3], m.groupValues[4]) ?: continue
             val numVal = toDouble(m.groupValues[5]) ?: continue
             val unit = m.groupValues[6].lowercase()
             val kmVal = if (unit == "m") numVal / 1000.0 else numVal
+            if (isDuplicateLeg(legs, kmVal, minVal, m.range.first - lastLegEnd)) continue
+            lastLegEnd = m.range.last
             legs.add(Pair(kmVal, minVal))
         }
 
@@ -831,14 +893,12 @@ object OfferParser {
             val kmFirstLegs = ArrayList<Pair<Double, Int>>()
             var lastKmFirstEnd = -100
             for (m in kmThenDurationRe.findAll(sanitizedText)) {
-                if (m.range.first - lastKmFirstEnd < 15 && kmFirstLegs.isNotEmpty()) {
-                    continue
-                }
-                lastKmFirstEnd = m.range.last
                 val numVal = toDouble(m.groupValues[1]) ?: continue
                 val unit = m.groupValues[2].lowercase()
                 val kmVal = if (unit == "m") numVal / 1000.0 else numVal
                 val minVal = extractMinutes(m.groupValues[3], m.groupValues[4], m.groupValues[5], m.groupValues[6]) ?: continue
+                if (isDuplicateLeg(kmFirstLegs, kmVal, minVal, m.range.first - lastKmFirstEnd)) continue
+                lastKmFirstEnd = m.range.last
                 kmFirstLegs.add(Pair(kmVal, minVal))
             }
             if (kmFirstLegs.size > legs.size) {
@@ -945,7 +1005,8 @@ object OfferParser {
         // Regra Estrita para inDrive e Uber:
         // Exigem OBRIGATORIAMENTE 2 leituras de tempo e 2 de deslocamento (Embarque e Viagem).
         // Se não obteve 2 trechos válidos até aqui, a leitura é parcial e NUNCA deve ser estimada nem aceita com 1 trecho só.
-        if (source.equals("inDrive", ignoreCase = true) || source.equals("Uber", ignoreCase = true)) {
+        if (source.equals("inDrive", ignoreCase = true) || source.equals("Uber", ignoreCase = true) ||
+            source.equals("99", ignoreCase = true)) {
             return null
         }
 

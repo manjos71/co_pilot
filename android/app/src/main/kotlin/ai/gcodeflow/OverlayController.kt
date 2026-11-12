@@ -33,6 +33,11 @@ class OverlayController(private val context: Context) {
     private val bannerExpireAt = ConcurrentHashMap<String, Long>()
     // Todas as views já adicionadas ao WindowManager (inclusive substituídas), para nunca deixar tarja órfã na tela
     private val attachedViews = java.util.Collections.newSetFromMap(ConcurrentHashMap<View, Boolean>())
+    /** Área de cada tarja na tela: o OCR (99/inDrive) pinta essas áreas de preto para não ler a própria tarja. */
+    private val screenRects = ConcurrentHashMap<View, Rect>()
+
+    /** Retângulos (coordenadas de tela) das tarjas visíveis agora. */
+    fun visibleOverlayRects(): List<Rect> = screenRects.values.map { Rect(it) }
 
     fun isShowing(source: String? = null): Boolean {
         return if (source != null) {
@@ -331,6 +336,17 @@ class OverlayController(private val context: Context) {
             val added = tryAddView(card, params, preferredType)
             if (added) {
                 activeViews[platformKey] = card
+                // Área provisória (antes do layout) e, após o desenho, a área exata na tela
+                screenRects[card] = Rect(params.x, params.y, params.x + bannerWidth, params.y + dp(260))
+                card.post {
+                    try {
+                        val loc = IntArray(2)
+                        card.getLocationOnScreen(loc)
+                        if (card.width > 0 && card.height > 0 && attachedViews.contains(card)) {
+                            screenRects[card] = Rect(loc[0], loc[1], loc[0] + card.width, loc[1] + card.height)
+                        }
+                    } catch (_: Exception) {}
+                }
                 // Timer ligado a ESTA view: mesmo que a chave tenha sido substituída, a view é removida.
                 val hideTask = Runnable {
                     android.util.Log.i("CoPilot", "Duração da tarja de $source expirou (${displayMs}ms). Fechando automaticamente.")
@@ -472,6 +488,7 @@ class OverlayController(private val context: Context) {
     }
 
     private fun removeViewSafely(v: View) {
+        screenRects.remove(v)
         if (!attachedViews.remove(v)) return
         try {
             v.visibility = View.GONE

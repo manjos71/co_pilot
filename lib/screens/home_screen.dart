@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.verified_rounded,
+                  iconColor: const Color(0xFF22C55E),
+                  title: 'Leitura Mais Precisa (v1.3.51)',
+                  description:
+                      'Fim das tarjas sem oferta e dos valores irreais: o app não lê mais a própria tarja, ignora a navegação da 99, descarta R\$/hora acima de 150 e tempos impossíveis, lê os 2 trechos da 99 e não inverte mais embarque/viagem no inDrive.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.tablet_android_rounded,
                   iconColor: const Color(0xFF38BDF8),
                   title: 'Tablet em Tela Dividida',

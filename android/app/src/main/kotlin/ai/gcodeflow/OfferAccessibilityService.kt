@@ -937,10 +937,12 @@ class OfferAccessibilityService : AccessibilityService() {
                                         } else bitmap
                                     } else bitmap
 
-                                    val softwareBitmap = croppedBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                    val softwareBitmap = croppedBitmap.copy(Bitmap.Config.ARGB_8888, true)
                                     if (croppedBitmap !== bitmap) {
                                         croppedBitmap.recycle()
                                     }
+                                    // Não ler a própria tarja do Amigão que está sobre o mapa
+                                    maskOwnOverlays(softwareBitmap, if (croppedBitmap !== bitmap) bounds else null)
 
                                     val image = InputImage.fromBitmap(softwareBitmap, 0)
                                     textRecognizer.process(image)
@@ -949,7 +951,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                             for (block in visionText.textBlocks) {
                                                 for (line in block.lines) {
                                                     val t = line.text.trim()
-                                                    if (t.isNotEmpty()) ocrTexts.add(t)
+                                                    if (t.isNotEmpty() && !isOwnOverlayText(t)) ocrTexts.add(t)
                                                 }
                                             }
 
@@ -984,6 +986,23 @@ class OfferAccessibilityService : AccessibilityService() {
                                                             }
                                                         }
                                                     }
+                                                }
+                                            }
+
+                                            // Cor dos balões não identificada: pareia tempo+km pelo BLOCO do balão (não pela
+                                            // ordem das linhas do OCR, que invertia embarque e viagem) e decide o embarque
+                                            // pelo "~X km" do card
+                                            if (blueLeg == null || limeLeg == null) {
+                                                val bubbleLegs = visionText.textBlocks.mapNotNull { b ->
+                                                    val t = b.text
+                                                    if (Regex("""\d\s*min""", RegexOption.IGNORE_CASE).containsMatchIn(t) &&
+                                                        Regex("""\d\s*(km|m)\b""", RegexOption.IGNORE_CASE).containsMatchIn(t) &&
+                                                        !t.contains("/km")) OfferParser.extractLeg(t) else null
+                                                }
+                                                OfferParser.assignInDriveBubbleLegs(bubbleLegs, ocrTexts.joinToString(" | "))?.let { (p, t) ->
+                                                    blueLeg = p
+                                                    limeLeg = t
+                                                    android.util.Log.i("CoPilot", "📍 Pinos inDrive pareados por bloco: embarque ${p.first}km/${p.second}min, viagem ${t.first}km/${t.second}min")
                                                 }
                                             }
 
@@ -1316,8 +1335,11 @@ class OfferAccessibilityService : AccessibilityService() {
                                         val height = bounds.height().coerceAtMost(bitmap.height - top)
                                         if (width > 50 && height > 50) Bitmap.createBitmap(bitmap, left, top, width, height) else bitmap
                                     } else bitmap
-                                    val softwareBitmap = cropped.copy(Bitmap.Config.ARGB_8888, false)
+                                    val softwareBitmap = cropped.copy(Bitmap.Config.ARGB_8888, true)
                                     if (cropped !== bitmap) cropped.recycle()
+                                    // Não ler a própria tarja do Amigão (lia "7,9 km • 30 min • R$ 18,88", "Valor ideal R$ 14"
+                                    // como oferta: tarjas sem oferta e preços errados)
+                                    maskOwnOverlays(softwareBitmap, if (cropped !== bitmap) bounds else null)
                                     val image = InputImage.fromBitmap(softwareBitmap, 0)
                                     textRecognizer.process(image)
                                         .addOnSuccessListener(ocr99Executor) { visionText ->
@@ -1330,6 +1352,7 @@ class OfferAccessibilityService : AccessibilityService() {
 
                                                     val lineBox = line.boundingBox
                                                     // Imagem já recortada no painel da 99: não há textos de outros apps
+                                                    if (isOwnOverlayText(t)) continue
 
                                                     // Filtra pílula de saldo no topo da tela (ex: "R$ 25,96" na barra superior)
                                                     // para não contaminar o valor da oferta de corrida:
@@ -2290,6 +2313,29 @@ class OfferAccessibilityService : AccessibilityService() {
         if (!debuggable || !loggedOfferTextSigs.add(sig)) return
         android.util.Log.d("CoPilot", "📋 Textos da oferta $source R$ ${offer.price}: ${offer.rawTexts.take(60)}")
     }
+
+    /** Pinta de preto as tarjas do próprio app no print (coordenadas de tela → recorte [cropBounds]). */
+    private fun maskOwnOverlays(bmp: Bitmap, cropBounds: Rect?) {
+        if (!::overlay.isInitialized || !bmp.isMutable) return
+        val rects = overlay.visibleOverlayRects()
+        if (rects.isEmpty()) return
+        try {
+            val canvas = android.graphics.Canvas(bmp)
+            val paint = android.graphics.Paint().apply { color = Color.BLACK }
+            val dx = cropBounds?.left ?: 0
+            val dy = cropBounds?.top ?: 0
+            for (r in rects) {
+                canvas.drawRect((r.left - dx).toFloat(), (r.top - dy).toFloat(), (r.right - dx).toFloat(), (r.bottom - dy).toFloat(), paint)
+            }
+        } catch (_: Exception) {}
+    }
+
+    /** Linhas com a assinatura da tarja do Amigão (reserva caso a máscara falhe). */
+    private val ownOverlayTextRe = Regex(
+        """\d\s*min\s*•\s*R|oferta\s*m[ií]n|valor\s*ideal|/h\s*R\$|embarque\s*\d+\s*min\s*•""",
+        RegexOption.IGNORE_CASE,
+    )
+    private fun isOwnOverlayText(t: String): Boolean = ownOverlayTextRe.containsMatchIn(t)
 
     private fun coreSignature(offer: Offer): String =
         "${offer.source}|${offer.price}|${offer.pickupKm}|${offer.pickupMin}|${offer.tripKm}|${offer.tripMin}"
