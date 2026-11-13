@@ -413,7 +413,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   iconColor: const Color(0xFF38BDF8),
                   title: 'Ligação por Bluetooth (v1.3.53)',
                   description:
-                      'Tablet e celular agora se falam também por Bluetooth, sem precisar de Wi-Fi. Em Settings escolha Automático, Wi-Fi ou Bluetooth; o Automático usa o que responder.',
+                      'Tablet e celular agora se falam também por Bluetooth, sem precisar de Wi-Fi. Em Settings escolha Automático, Wi-Fi ou Bluetooth; o Automático usa o que responder. Os cards da leitura ganharam os botões MAPA EMB. e MAPA DEST., como na notificação.',
                 ),
                 const SizedBox(height: 10),
                 _whatsNewItem(
@@ -1328,6 +1328,60 @@ class OfferTile extends StatelessWidget {
     }
   }
 
+  /// Botão de mapa do card: abre o endereço no mapa deste aparelho — ou no OUTRO aparelho, se assim estiver
+  /// configurado em Settings (Botões de mapa das notificações). O ícone ao lado envia sempre ao outro aparelho.
+  Widget _mapButton(BuildContext context, String label, String address, Color color) {
+    final messenger = ScaffoldMessenger.of(context);
+    Future<void> toPeer() async {
+      messenger.showSnackBar(const SnackBar(content: Text('Enviando ao outro aparelho…'), duration: Duration(seconds: 6)));
+      final r = await Native.linkSend('map', address);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(SnackBar(content: Text(r.message), backgroundColor: r.success ? const Color(0xFF15803D) : Neon.red));
+    }
+
+    Future<void> open() async {
+      final s = await Native.getSettings();
+      if (s.notifMapsTarget == 'peer') {
+        await toPeer();
+      } else {
+        final ok = await Native.openLocal('map', address);
+        if (!ok) {
+          messenger.showSnackBar(const SnackBar(content: Text('Não foi possível abrir o mapa'), backgroundColor: Neon.red));
+        }
+      }
+    }
+
+    return Row(
+      children: [
+        Expanded(
+          child: SizedBox(
+            height: 34,
+            child: OutlinedButton.icon(
+              onPressed: open,
+              icon: Icon(Icons.map_rounded, size: 15, color: color),
+              label: Text(label, style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w800)),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                side: BorderSide(color: color.withValues(alpha: 0.6)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+            ),
+          ),
+        ),
+        SizedBox(
+          width: 34,
+          height: 34,
+          child: IconButton(
+            tooltip: 'Abrir no outro aparelho',
+            padding: EdgeInsets.zero,
+            icon: Icon(Icons.send_to_mobile_rounded, size: 18, color: color),
+            onPressed: toPeer,
+          ),
+        ),
+      ],
+    );
+  }
+
   /// Data e hora completas: dd/MM/yy HH:mm:ss (ex: 10/11/26 14:03:21)
   static String _formatDateTime(int epochMs) {
     if (epochMs <= 0) return '';
@@ -1540,6 +1594,18 @@ class OfferTile extends StatelessWidget {
             if ((offer.dropoffAddress ?? '').isNotEmpty)
               Text('● ${offer.dropoffAddress}',
                   style: const TextStyle(color: Neon.textDim, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
+            const SizedBox(height: 6),
+            // Mesmos botões da notificação: MAPA EMB. e MAPA DEST. (abre o mapa/Street View do endereço)
+            Row(
+              children: [
+                if ((offer.pickupAddress ?? '').isNotEmpty)
+                  Expanded(child: _mapButton(context, 'MAPA EMB.', offer.pickupAddress!, Neon.cyan)),
+                if ((offer.pickupAddress ?? '').isNotEmpty && (offer.dropoffAddress ?? '').isNotEmpty)
+                  const SizedBox(width: 8),
+                if ((offer.dropoffAddress ?? '').isNotEmpty)
+                  Expanded(child: _mapButton(context, 'MAPA DEST.', offer.dropoffAddress!, Neon.magenta)),
+              ],
+            ),
           ],
           if (offer.reservation) ...[
             const SizedBox(height: 4),
