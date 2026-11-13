@@ -1651,6 +1651,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
           'que aparece no Android Auto.',
           style: TextStyle(color: Neon.textDim, fontSize: 12),
         ),
+        const SizedBox(height: 8),
+        // Aparelho sem Android Auto (ex.: tablet): o celular ligado vira visor do Street View e ponte para o GPS
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          activeTrackColor: Neon.lime,
+          title: const Text('Este aparelho não tem Android Auto',
+              style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w800)),
+          subtitle: const Text(
+            'Usa o celular ligado como visor do Street View e como ponte: ao aceitar a corrida o embarque vai '
+            'sozinho para o GPS do celular (multimídia do carro) e, ao iniciar a viagem, o destino.',
+            style: TextStyle(color: Neon.textDim, fontSize: 11.5),
+          ),
+          value: _s.autoGpsBridge && _s.notifMapsTarget == 'peer',
+          onChanged: (v) => _updateSettings(
+            _s.copyWith(autoGpsBridge: v, notifMapsTarget: v ? 'peer' : 'local'),
+          ),
+        ),
         const SizedBox(height: 10),
         const Text('Conexão entre os aparelhos',
             style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700)),
@@ -1688,7 +1706,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ]),
         const SizedBox(height: 10),
-        const Text('Botões de mapa das notificações abrem',
+        const Text('Botões de mapa mostram', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 4),
+        Wrap(spacing: 8, children: [
+          ChoiceChip(
+            label: const Text('Street View'),
+            selected: _s.mapMode != 'map',
+            onSelected: (_) => _updateSettings(_s.copyWith(mapMode: 'streetview')),
+          ),
+          ChoiceChip(
+            label: const Text('Mapa'),
+            selected: _s.mapMode == 'map',
+            onSelected: (_) => _updateSettings(_s.copyWith(mapMode: 'map')),
+          ),
+        ]),
+        const SizedBox(height: 10),
+        const Text('Botões de mapa (notificações e histórico) abrem',
             style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700)),
         const SizedBox(height: 4),
         Wrap(spacing: 8, children: [
@@ -1703,6 +1736,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onSelected: (_) => _updateSettings(_s.copyWith(notifMapsTarget: 'peer')),
           ),
         ]),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          activeTrackColor: Neon.lime,
+          title: const Text('Enviar endereços sozinho ao GPS do outro aparelho',
+              style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700)),
+          subtitle: const Text('Embarque ao aceitar a corrida e destino ao iniciar a viagem.',
+              style: TextStyle(color: Neon.textDim, fontSize: 11.5)),
+          value: _s.autoGpsBridge,
+          onChanged: (v) => _updateSettings(_s.copyWith(autoGpsBridge: v)),
+        ),
         const SizedBox(height: 10),
         Row(children: [
           Expanded(

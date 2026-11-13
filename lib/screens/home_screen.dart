@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.streetview_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Celular como Visor e Ponte de GPS (v1.3.55)',
+                  description:
+                      'Em Settings, ligue "Este aparelho não tem Android Auto": os botões de mapa abrem o Street View no celular ligado e os endereços vão sozinhos ao GPS dele (embarque ao aceitar, destino ao iniciar), aparecendo na multimídia. inDrive: embarque e viagem não se invertem mais. Histórico: filtro "Realizadas", atualização automática da lista e botão de mapa corrigido.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.bluetooth_connected_rounded,
                   iconColor: const Color(0xFF38BDF8),
                   title: 'Ligação por Bluetooth (v1.3.53)',

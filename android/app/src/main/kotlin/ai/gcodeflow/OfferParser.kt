@@ -121,10 +121,131 @@ object OfferParser {
     private val ocrCurrencyRe = Regex("""\bR[S5]\s*(?=\d)""")
 
     // Formato explícito do card selecionado: "R$ 1,8/km ~3,5 km" (o "~X km" é a distância até o embarque)
+    // Embarque curto vem em METROS ("R$ 2,1/km ~821 m"): sem isso a regex genérica pegava o km da VIAGEM no pino.
     private val inDriveCardPerKmTildeRe = Regex(
-        """R\$\s*[\d.,]+\s*/\s*km\s*~\s*(\d+(?:[.,]\d+)?)\s*km""",
+        """R\$\s*[\d.,]+\s*/\s*km\s*[~\-–]?\s*(\d+(?:[.,]\d+)?)\s*(km|m)\b""",
         RegexOption.IGNORE_CASE
     )
+
+    /** Palavra lida pelo OCR com a sua caixa na imagem. */
+    data class OcrWord(val text: String, val left: Int, val top: Int, val right: Int, val bottom: Int)
+
+    /** Balão do mapa do inDrive: "X min" em cima e "Y km" logo abaixo, com a caixa que cobre os dois. */
+    data class BubbleLeg(val km: Double, val min: Int, val left: Int, val top: Int, val right: Int, val bottom: Int)
+
+    private val bubbleDurationRe = Regex(
+        """(\d{1,2})\s*h\b(?:\s*(?:e\s*)?(\d{1,2})\s*min\b)?|(\d{1,3})\s*min\b""", RegexOption.IGNORE_CASE)
+    private val bubbleDistanceRe = Regex(
+        """(?<![/\d.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*(km|krn|m)\b""", RegexOption.IGNORE_CASE)
+
+    private class BubbleToken(val value: Double, val l: Int, val t: Int, val r: Int, val b: Int) {
+        val cx get() = (l + r) / 2.0
+        val h get() = (b - t).coerceAtLeast(1)
+        val w get() = (r - l).coerceAtLeast(1)
+    }
+
+    /**
+     * Pareia tempo e distância dos balões do mapa do inDrive pela POSIÇÃO na tela: a distância de um balão fica
+     * logo abaixo do seu tempo. Com os dois balões lado a lado o OCR devolve "2 min 8 min" e "483 m 2,9 km" em
+     * linhas únicas — parear pela ordem do texto trocava os minutos (e às vezes os km) de embarque e viagem.
+     */
+    fun pairInDriveBubbles(lines: List<List<OcrWord>>): List<BubbleLeg> {
+        val durations = ArrayList<BubbleToken>()
+        val distances = ArrayList<BubbleToken>()
+        for (words in lines) {
+            if (words.isEmpty()) continue
+            val sb = StringBuilder()
+            val starts = IntArray(words.size)
+            for ((i, w) in words.withIndex()) {
+                if (i > 0) sb.append(' ')
+                starts[i] = sb.length
+                sb.append(w.text)
+            }
+            val line = sb.toString()
+            fun token(range: IntRange, value: Double): BubbleToken? {
+                val hit = words.indices.filter { i -> starts[i] <= range.last && starts[i] + words[i].text.length > range.first }
+                if (hit.isEmpty()) return null
+                return BubbleToken(value, hit.minOf { words[it].left }, hit.minOf { words[it].top },
+                    hit.maxOf { words[it].right }, hit.maxOf { words[it].bottom })
+            }
+            for (m in bubbleDurationRe.findAll(line)) {
+                val mins = if (m.groupValues[1].isNotEmpty()) {
+                    m.groupValues[1].toInt() * 60 + (m.groupValues[2].toIntOrNull() ?: 0)
+                } else m.groupValues[3].toIntOrNull() ?: continue
+                if (mins <= 0) continue
+                token(m.range, mins.toDouble())?.let { durations.add(it) }
+            }
+            for (m in bubbleDistanceRe.findAll(line)) {
+                val raw = m.groupValues[1]
+                val num = toDouble(raw) ?: continue
+                var km = if (m.groupValues[2].equals("m", ignoreCase = true)) num / 1000.0 else num
+                // Ponto decimal perdido pelo OCR ("225 km" → 22,5 km), como em extractLeg
+                if (km in 60.0..999.0 && !raw.contains('.') && !raw.contains(',')) km /= 10.0
+                if (km <= 0.0) continue
+                token(m.range, km)?.let { distances.add(it) }
+            }
+        }
+        // Candidatos (tempo, distância logo abaixo e alinhada); fecha primeiro os pares mais próximos
+        val candidates = ArrayList<Triple<Double, BubbleToken, BubbleToken>>()
+        for (d in durations) for (k in distances) {
+            val gap = k.t - d.b
+            if (k.t <= d.t || gap > 1.6 * d.h || gap < -0.5 * d.h) continue
+            val dx = abs(k.cx - d.cx)
+            if (dx > 0.75 * maxOf(d.w, k.w)) continue
+            candidates.add(Triple(dx + abs(gap), d, k))
+        }
+        val usedD = HashSet<BubbleToken>()
+        val usedK = HashSet<BubbleToken>()
+        val out = ArrayList<BubbleLeg>()
+        for ((_, d, k) in candidates.sortedBy { it.first }) {
+            if (d in usedD || k in usedK) continue
+            usedD.add(d); usedK.add(k)
+            out.add(BubbleLeg(k.value, d.value.toInt(), minOf(d.l, k.l), d.t, maxOf(d.r, k.r), k.b))
+        }
+        return out.sortedBy { it.left }
+    }
+
+    /**
+     * Decide qual dos 2 balões é o EMBARQUE. Vale primeiro o "~X km" do card (é a distância até o embarque, o
+     * mesmo número do balão); sem ele, a cor do balão ('B' azul = embarque, 'L' verde-limão = viagem).
+     * Retorna (embarque, viagem) ou null quando não dá para decidir com segurança.
+     */
+    fun assignInDriveLegs(
+        legs: List<Pair<Double, Int>>,
+        colorHints: List<Char?>,
+        cardPickupKm: Double?,
+    ): Pair<Pair<Double, Int>, Pair<Double, Int>>? {
+        if (legs.size != 2 || colorHints.size != 2) return null
+        var pickupIdx: Int? = null
+        if (cardPickupKm != null) {
+            val tol = maxOf(0.06, cardPickupKm * 0.04)
+            val d0 = abs(legs[0].first - cardPickupKm)
+            val d1 = abs(legs[1].first - cardPickupKm)
+            pickupIdx = when {
+                d0 <= tol && d1 > tol -> 0
+                d1 <= tol && d0 > tol -> 1
+                else -> null
+            }
+        }
+        if (pickupIdx == null) {
+            val (h0, h1) = colorHints
+            pickupIdx = when {
+                h0 == 'B' && h1 != 'B' -> 0
+                h1 == 'B' && h0 != 'B' -> 1
+                h0 == 'L' && h1 == null -> 1
+                h1 == 'L' && h0 == null -> 0
+                else -> null
+            }
+        }
+        if (pickupIdx == null && cardPickupKm != null && abs(legs[0].first - legs[1].first) >= 0.15) {
+            pickupIdx = if (abs(legs[0].first - cardPickupKm) <= abs(legs[1].first - cardPickupKm)) 0 else 1
+        }
+        val p = pickupIdx ?: return null
+        return legs[p] to legs[1 - p]
+    }
+
+    /** "~X km" / "~X m" do card do inDrive a partir do texto bruto do OCR. */
+    fun inDriveCardPickupKmFromOcr(ocrJoined: String): Double? = inDriveCardPickupKm(sanitizeOcrText(ocrJoined))
 
     /**
      * Distância até o embarque informada no card do inDrive. Prioriza o formato explícito "R$ x/km ~y km";
@@ -149,7 +270,9 @@ object OfferParser {
     }
 
     fun inDriveCardPickupKm(text: String): Double? {
-        inDriveCardPerKmTildeRe.find(text)?.let { m -> toDouble(m.groupValues[1])?.let { return it } }
+        inDriveCardPerKmTildeRe.find(text)?.let { m ->
+            toDouble(m.groupValues[1])?.let { return if (m.groupValues[2].equals("m", ignoreCase = true)) it / 1000.0 else it }
+        }
         val m = inDriveCardPickupKmRe.find(text) ?: return null
         return toDouble(m.groupValues[1].ifEmpty { m.groupValues[2] })
     }

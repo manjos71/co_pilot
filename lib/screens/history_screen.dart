@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../bridge.dart';
@@ -19,11 +21,22 @@ class _HistoryScreenState extends State<HistoryScreen> {
   final Set<String> _selectedPlatforms = {}; // vazio = todos os apps
   final Set<String> _selectedStatuses = {}; // vazio = todos os status
   bool _isSyncing = false;
+  Timer? _timer;
 
   @override
   void initState() {
     super.initState();
     _load();
+    // Com a aba aberta, o histórico se atualiza sozinho: a oferta lida agora aparece sem sair e voltar da tela
+    _timer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (widget.active && !_isSyncing) _load();
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
   }
 
   @override
@@ -103,6 +116,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
             (o.badReason != null && o.badReason!.toLowerCase().contains('embarque distante'));
       case 'accepted':
         return o.accepted;
+      case 'completed':
+        // Realizadas: chegaram ao destino final (fim registrado e sem cancelamento); corrida manual conta
+        return !o.isCanceled && (o.tripEndedAt != null || o.manual);
       case 'faster':
         return o.durationArrow == 'UP';
       case 'slower':
@@ -684,6 +700,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   count: _countForStatus('accepted'),
                   activeColor: Neon.lime,
                   icon: Icons.check_box_rounded,
+                ),
+                _buildFilterChip(
+                  id: 'completed',
+                  label: 'Realizadas',
+                  count: _countForStatus('completed'),
+                  activeColor: const Color(0xFF38BDF8),
+                  icon: Icons.flag_rounded,
                 ),
                 if (_countForStatus('canceled') > 0)
                   _buildFilterChip(

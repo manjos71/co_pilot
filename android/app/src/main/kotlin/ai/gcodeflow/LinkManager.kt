@@ -175,7 +175,7 @@ object LinkManager {
                 "open" -> {
                     val action = req.optString("action", "navigate")
                     val address = req.optString("address", "")
-                    val opened = openLocal(context, action, address)
+                    val opened = openAction(context, action, address)
                     resp.put("ok", opened)
                     Log.i(TAG, "📲 Pedido recebido de $who: $action \"$address\" → ${if (opened) "aberto" else "falhou"}")
                     DiagLog.log("LINK", "recebido $action \"$address\" de $who: ${if (opened) "aberto" else "falhou"}")
@@ -194,7 +194,30 @@ object LinkManager {
      * Abre neste aparelho: "navigate" → GPS padrão (Waze/Google Maps) em navegação; "map" → mapa/Street View.
      * Abrir Activity a partir de segundo plano é permitido porque o app tem a permissão de sobreposição.
      */
-    fun openLocal(context: Context, action: String, address: String): Boolean {
+    fun openLocal(context: Context, action: String, address: String): Boolean =
+        openAction(context, if (action == "map") mapAction(context) else action, address)
+
+    /** Ação dos botões de mapa conforme as Settings DESTE aparelho (quem pede decide): "streetview" ou "map". */
+    fun mapAction(context: Context): String = if (Store(context).settings().mapMode == "map") "map" else "streetview"
+
+    /** Endereço → coordenadas (o Street View só abre por coordenada). Espera no máximo 3 s. */
+    private fun geocode(context: Context, address: String): Pair<Double, Double>? {
+        var out: Pair<Double, Double>? = null
+        val t = Thread {
+            try {
+                @Suppress("DEPRECATION")
+                val r = android.location.Geocoder(context, java.util.Locale("pt", "BR")).getFromLocationName(address, 1)
+                r?.firstOrNull()?.let { out = it.latitude to it.longitude }
+            } catch (e: Exception) {
+                Log.w(TAG, "Geocodificação falhou: ${e.message}")
+            }
+        }
+        t.start()
+        try { t.join(3000) } catch (_: InterruptedException) {}
+        return out
+    }
+
+    private fun openAction(context: Context, action: String, address: String): Boolean {
         if (address.isBlank()) return false
         val enc = Uri.encode(address)
         val gps = Store(context).settings().gpsApp
@@ -211,17 +234,28 @@ object LinkManager {
                 )
             }
         } else {
-            listOf(
+            val mapOnly = listOf(
                 Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$enc")).setPackage("com.google.android.apps.maps"),
                 Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$enc")),
             )
+            // Street View de verdade (imagem da rua); sem coordenada ou sem Google Maps, cai no mapa do endereço
+            val ll = if (action == "streetview") geocode(context, address) else null
+            if (ll != null) {
+                listOf(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("google.streetview:cbll=${ll.first},${ll.second}"))
+                        .setPackage("com.google.android.apps.maps"),
+                ) + mapOnly
+            } else mapOnly
         }
+        // Abre direto e trata a falha. NÃO usa resolveActivity: no Android 11+ ele não enxerga outros apps sem
+        // <queries> no manifesto e dizia "nenhum app" com o Google Maps instalado ("não foi possível abrir o mapa").
         for (intent in candidates) {
             try {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                if (intent.resolveActivity(context.packageManager) == null) continue
                 context.startActivity(intent)
                 return true
+            } catch (e: android.content.ActivityNotFoundException) {
+                Log.w(TAG, "App não instalado para ${intent.data} (${intent.`package`})")
             } catch (e: Exception) {
                 Log.w(TAG, "Falha ao abrir ${intent.data}: ${e.message}")
             }
@@ -265,6 +299,8 @@ object LinkManager {
     /** Envia ao OUTRO aparelho. Chame fora da main thread (ou use [sendAsync]). */
     fun send(context: Context, action: String, address: String, transport: String? = null): Result {
         if (address.isBlank()) return Result(false, "Endereço vazio")
+        @Suppress("NAME_SHADOWING")
+        val action = if (action == "map") mapAction(context) else action
         val pref = transport ?: Store(context).settings().linkTransport
         val reply = requestPeer(context, JSONObject().put("cmd", "open").put("action", action).put("address", address), pref)
             ?: return Result(false, notFoundMessage(pref))
@@ -272,7 +308,11 @@ object LinkManager {
         val device = reply.json.optString("device", "outro aparelho")
         DiagLog.log("LINK", "enviado $action \"$address\" para $device via ${reply.via}: ${if (ok) "ok" else "falhou"}")
         return if (ok) {
-            Result(true, if (action == "navigate") "Navegação enviada ao GPS do $device (${reply.via})" else "Mapa aberto no $device (${reply.via})", reply.peer, device, reply.via)
+            Result(true, when (action) {
+                "navigate" -> "Navegação enviada ao GPS do $device (${reply.via})"
+                "streetview" -> "Street View aberto no $device (${reply.via})"
+                else -> "Mapa aberto no $device (${reply.via})"
+            }, reply.peer, device, reply.via)
         } else {
             Result(false, "O $device não conseguiu abrir o ${if (action == "navigate") "GPS" else "mapa"} (app instalado?)", reply.peer, device, reply.via)
         }

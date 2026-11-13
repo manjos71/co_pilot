@@ -976,7 +976,38 @@ class OfferAccessibilityService : AccessibilityService() {
                                             var blueLeg: Pair<Double, Int>? = null
                                             var limeLeg: Pair<Double, Int>? = null
 
-                                            for (block in visionText.textBlocks) {
+                                            // 1º: pareia tempo+distância pela POSIÇÃO na tela (distância logo abaixo do tempo) e
+                                            // decide o embarque pelo "~X km" do card e pela cor do balão
+                                            var legsVia = "antigo"
+                                            try {
+                                                val wordLines = visionText.textBlocks.flatMap { b -> b.lines }.map { ln ->
+                                                    ln.elements.mapNotNull { e ->
+                                                        val bx = e.boundingBox ?: return@mapNotNull null
+                                                        OfferParser.OcrWord(e.text, bx.left, bx.top, bx.right, bx.bottom)
+                                                    }
+                                                }
+                                                val bubbles = OfferParser.pairInDriveBubbles(wordLines)
+                                                if (bubbles.size == 2) {
+                                                    val hints = bubbles.map { bl ->
+                                                        when (detectBubbleType(softwareBitmap, Rect(bl.left, bl.top, bl.right, bl.bottom))) {
+                                                            InDriveBubbleType.BLUE_PICKUP -> 'B'
+                                                            InDriveBubbleType.LIME_TRIP -> 'L'
+                                                            else -> null
+                                                        }
+                                                    }
+                                                    val cardKm = OfferParser.inDriveCardPickupKmFromOcr(ocrTexts.joinToString(" | "))
+                                                    val assigned = OfferParser.assignInDriveLegs(bubbles.map { it.km to it.min }, hints, cardKm)
+                                                    if (assigned != null) {
+                                                        blueLeg = assigned.first
+                                                        limeLeg = assigned.second
+                                                        legsVia = "posição (card ~${cardKm ?: "?"} km, cores $hints)"
+                                                    }
+                                                }
+                                            } catch (e: Exception) {
+                                                android.util.Log.w("CoPilot", "Pareamento dos balões inDrive falhou: ${e.message}")
+                                            }
+
+                                            if (blueLeg == null || limeLeg == null) for (block in visionText.textBlocks) {
                                                 val leg = OfferParser.extractLeg(block.text)
                                                 if (leg != null) {
                                                     val bType = detectBubbleType(softwareBitmap, block.boundingBox)
@@ -1036,6 +1067,13 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     explicitTripMin = limeLeg?.second,
                                                     inDriveSelectionConfirmed = currentInDriveRideKey != null,
                                                 )
+                                                val diagLine = if (parsedOffer != null) {
+                                                    "OFERTA R$ ${parsedOffer.price} emb ${parsedOffer.pickupKm}km/${parsedOffer.pickupMin}min + viagem ${parsedOffer.tripKm}km/${parsedOffer.tripMin}min via $legsVia"
+                                                } else "DESCARTADA (${OfferParser.lastRejectReason ?: "leitura parcial"})"
+                                                if (diagLine != lastInDriveDiagLine) {
+                                                    lastInDriveDiagLine = diagLine
+                                                    DiagLog.log("inDrive-OCR", "$diagLine | ${ocrTexts.take(40)}")
+                                                }
                                                 if (parsedOffer != null) {
                                                     android.util.Log.i("CoPilot", "✅ Oferta inDrive lida via OCR com sucesso: R$ ${parsedOffer.price}, ${(parsedOffer.pickupKm + parsedOffer.tripKm)}km, ${(parsedOffer.pickupMin + parsedOffer.tripMin)}min")
                                                     // Tarja primeiro; o print em disco vem depois
@@ -1043,7 +1081,10 @@ class OfferAccessibilityService : AccessibilityService() {
                                                         handleDetectedOffer("inDrive", parsedOffer, bounds)
                                                     }
                                                     val settings = store.settings()
-                                                    if (settings.saveScreenshots) {
+                                                    // Um print por oferta: antes a mesma oferta parada na tela gerava um arquivo a cada ~2 s
+                                                    val samePrint = parsedOffer.signature() == lastCapturedSignature &&
+                                                        System.currentTimeMillis() - lastScreenshotTime < 90_000L
+                                                    if (settings.saveScreenshots && !samePrint) {
                                                         try {
                                                             val savedUri = ScreenshotHelper.saveBitmap(
                                                                 this@OfferAccessibilityService,
@@ -1094,6 +1135,8 @@ class OfferAccessibilityService : AccessibilityService() {
         }
     }
 
+    @Volatile
+    private var lastInDriveDiagLine: String? = null
     @Volatile
     private var inDriveOcrRetryKey: String? = null
     @Volatile
@@ -1251,7 +1294,7 @@ class OfferAccessibilityService : AccessibilityService() {
             if (::notificationController.isInitialized) {
                 mainHandler.post { notificationController.show(offer, evaluation, accepted = false) }
             }
-            if (source == "99") DiagLog.log("99-OFERTA", "histórico: $result (R$ ${offer.price}, ${evaluation.totalKm}km, ${evaluation.totalMin}min)")
+            DiagLog.log("$source-OFERTA", "histórico: $result (R$ ${offer.price}, ${evaluation.totalKm}km, ${evaluation.totalMin}min)")
         }
 
         // No modo Tablet, o card pode estar numa janela flutuante que ultrapassa o painel da plataforma:
@@ -1590,6 +1633,7 @@ class OfferAccessibilityService : AccessibilityService() {
             if (startedItem != null && store.isReservation(startedItem)) {
                 notifyAcceptedRide(platformKey, source, startedItem)
             }
+            if (startedItem != null) bridgeToGps(startedItem, pickup = false)
             return
         }
         if (allClickTexts.any { matchesTripEnd(it) }) {
@@ -2015,8 +2059,34 @@ class OfferAccessibilityService : AccessibilityService() {
      * Notificação de corrida ACEITA. Chamada apenas quando o histórico registrou um aceite novo
      * ([acceptedItemTime] = "time" da oferta aceita): os dados exibidos são os DESSA oferta.
      */
+    private val bridgedToGps = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /**
+     * Ponte de GPS (opcional, Settings): este aparelho não tem Android Auto, então manda o endereço ao celular
+     * ligado, que abre a navegação e a mostra na multimídia — embarque ao aceitar, destino ao iniciar a viagem.
+     */
+    private fun bridgeToGps(itemTime: Long, pickup: Boolean) {
+        try {
+            if (!store.settings().autoGpsBridge) return
+            if (!bridgedToGps.add("$itemTime-$pickup")) return
+            val item = store.history().firstOrNull { (it["time"] as? Long) == itemTime } ?: return
+            val address = ((if (pickup) item["pickupAddress"] else item["dropoffAddress"]) as? String)
+                ?.takeIf { it.isNotBlank() } ?: run {
+                DiagLog.log("LINK", "ponte GPS: sem endereço de ${if (pickup) "embarque" else "destino"} na corrida")
+                return
+            }
+            LinkManager.sendAsync(this, "navigate", address) { r ->
+                DiagLog.log("LINK", "ponte GPS (${if (pickup) "embarque" else "destino"}): ${r.message}")
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("CoPilot", "Ponte GPS falhou: ${e.message}")
+        }
+    }
+
     private fun notifyAcceptedRide(platformKey: String, source: String, acceptedItemTime: Long) {
         if (!notifiedAcceptedItems.add(acceptedItemTime)) return
+        // Reserva só chega aqui no INÍCIO da corrida: aí o que interessa é o destino
+        bridgeToGps(acceptedItemTime, pickup = !store.isReservation(acceptedItemTime))
         var offer: Offer? = null
         var eval: Evaluation? = null
         val memOffer = lastOffers[platformKey]
@@ -2239,6 +2309,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 if (startedItem != null && store.isReservation(startedItem)) {
                     notifyAcceptedRide(platformKey, source, startedItem)
                 }
+                if (startedItem != null) bridgeToGps(startedItem, pickup = false)
             } catch (e: Exception) {
                 android.util.Log.w("CoPilot", "Erro ao registrar início de corrida $source: ${e.message}")
             }

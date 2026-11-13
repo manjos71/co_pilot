@@ -197,6 +197,14 @@ class OfferNotificationController(private val context: Context) {
             }
             return PendingIntent.getBroadcast(context, requestCode, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }
+        if (LinkManager.mapAction(context) == "streetview") {
+            // Street View precisa converter o endereço em coordenada antes de abrir: passa pela MapOpenActivity
+            val i = Intent(context, MapOpenActivity::class.java).apply {
+                putExtra(MapOpenActivity.EXTRA_ADDRESS, address)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            return PendingIntent.getActivity(context, requestCode, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        }
         val mapIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(address))).apply {
             setPackage("com.google.android.apps.maps")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

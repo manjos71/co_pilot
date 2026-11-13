@@ -86,6 +86,10 @@ data class Settings(
     val linkTransport: String = "auto",
     /** Botões de mapa das notificações abrem "local" (este aparelho) ou no "peer" (outro aparelho ligado). */
     val notifMapsTarget: String = "local",
+    /** Botões de mapa abrem o "streetview" (imagem da rua) ou o "map" (mapa comum) do endereço. */
+    val mapMode: String = "streetview",
+    /** Ponte de GPS: envia sozinho ao celular ligado o embarque (ao aceitar) e o destino (ao iniciar). */
+    val autoGpsBridge: Boolean = false,
     /** Popup "sem corridas há X min" para enviar um destino de demanda ao GPS do outro aparelho. */
     val idlePopupEnabled: Boolean = false,
     val idlePopupMinutes: Int = 5,
@@ -140,6 +144,8 @@ data class Settings(
         "gpsApp" to gpsApp,
         "linkTransport" to linkTransport,
         "notifMapsTarget" to notifMapsTarget,
+        "mapMode" to mapMode,
+        "autoGpsBridge" to autoGpsBridge,
         "idlePopupEnabled" to idlePopupEnabled,
         "idlePopupMinutes" to idlePopupMinutes,
         "idlePopupRepeat" to idlePopupRepeat,
@@ -195,6 +201,8 @@ data class Settings(
             .put("gpsApp", gpsApp)
             .put("linkTransport", linkTransport)
             .put("notifMapsTarget", notifMapsTarget)
+            .put("mapMode", mapMode)
+            .put("autoGpsBridge", autoGpsBridge)
             .put("idlePopupEnabled", idlePopupEnabled)
             .put("idlePopupMinutes", idlePopupMinutes)
             .put("idlePopupRepeat", idlePopupRepeat)
@@ -250,6 +258,8 @@ data class Settings(
                 gpsApp = (m["gpsApp"] as? String)?.takeIf { it == "waze" || it == "gmaps" } ?: "gmaps",
                 linkTransport = (m["linkTransport"] as? String)?.takeIf { it == "wifi" || it == "bluetooth" } ?: "auto",
                 notifMapsTarget = (m["notifMapsTarget"] as? String)?.takeIf { it == "peer" } ?: "local",
+                mapMode = (m["mapMode"] as? String)?.takeIf { it == "map" } ?: "streetview",
+                autoGpsBridge = (m["autoGpsBridge"] as? Boolean) ?: false,
                 idlePopupEnabled = (m["idlePopupEnabled"] as? Boolean) ?: false,
                 idlePopupMinutes = ((m["idlePopupMinutes"] as? Number)?.toInt() ?: 5).coerceIn(1, 120),
                 idlePopupRepeat = (m["idlePopupRepeat"] as? Boolean) ?: true,
@@ -324,6 +334,8 @@ data class Settings(
                     gpsApp = o.optString("gpsApp", "gmaps").takeIf { it == "waze" || it == "gmaps" } ?: "gmaps",
                     linkTransport = o.optString("linkTransport", "auto").takeIf { it == "wifi" || it == "bluetooth" } ?: "auto",
                     notifMapsTarget = o.optString("notifMapsTarget", "local").takeIf { it == "peer" } ?: "local",
+                    mapMode = o.optString("mapMode", "streetview").takeIf { it == "map" } ?: "streetview",
+                    autoGpsBridge = o.optBoolean("autoGpsBridge", false),
                     idlePopupEnabled = o.optBoolean("idlePopupEnabled", false),
                     idlePopupMinutes = o.optInt("idlePopupMinutes", 5).coerceIn(1, 120),
                     idlePopupRepeat = o.optBoolean("idlePopupRepeat", true),

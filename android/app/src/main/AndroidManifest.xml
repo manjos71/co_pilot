@@ -51,6 +51,15 @@
             android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar"
             android:windowSoftInputMode="stateVisible|adjustResize" />
 
+        <!-- Botão de mapa da notificação: abre o Street View/mapa do endereço neste aparelho e se fecha -->
+        <activity
+            android:name="ai.gcodeflow.MapOpenActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="ai.gcodeflow.mapopen"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Botões de mapa das notificações enviando ao outro aparelho -->
         <receiver
             android:name="ai.gcodeflow.LinkActionReceiver"
@@ -97,6 +106,24 @@
         </intent>
         <intent>
             <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <package android:name="com.google.android.apps.maps" />
+        <package android:name="com.waze" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="geo" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="google.navigation" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="google.streetview" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
         </intent>
     </queries>
 </manifest>

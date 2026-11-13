@@ -94,6 +94,8 @@ class AppSettings {
     this.gpsApp = 'gmaps',
     this.linkTransport = 'auto',
     this.notifMapsTarget = 'local',
+    this.mapMode = 'streetview',
+    this.autoGpsBridge = false,
     this.idlePopupEnabled = false,
     this.idlePopupMinutes = 5,
     this.idlePopupRepeat = true,
@@ -131,6 +133,8 @@ class AppSettings {
   final String gpsApp; // GPS padrão para navegação enviada: 'gmaps' | 'waze'
   final String linkTransport; // Ligação entre aparelhos: 'auto' | 'wifi' | 'bluetooth'
   final String notifMapsTarget; // Botões de mapa das notificações: 'local' | 'peer' (outro aparelho)
+  final String mapMode; // Botões de mapa abrem: 'streetview' (imagem da rua) | 'map' (mapa comum)
+  final bool autoGpsBridge; // Ponte de GPS: envia sozinho embarque (aceite) e destino (início) ao celular ligado
   final bool idlePopupEnabled; // Popup "sem corridas há X min"
   final int idlePopupMinutes;
   final bool idlePopupRepeat; // Reabrir o popup se continuar sem corridas
@@ -193,6 +197,8 @@ class AppSettings {
     String? gpsApp,
     String? linkTransport,
     String? notifMapsTarget,
+    String? mapMode,
+    bool? autoGpsBridge,
     bool? idlePopupEnabled,
     int? idlePopupMinutes,
     bool? idlePopupRepeat,
@@ -230,6 +236,8 @@ class AppSettings {
       gpsApp: gpsApp ?? this.gpsApp,
       linkTransport: linkTransport ?? this.linkTransport,
       notifMapsTarget: notifMapsTarget ?? this.notifMapsTarget,
+      mapMode: mapMode ?? this.mapMode,
+      autoGpsBridge: autoGpsBridge ?? this.autoGpsBridge,
       idlePopupEnabled: idlePopupEnabled ?? this.idlePopupEnabled,
       idlePopupMinutes: idlePopupMinutes ?? this.idlePopupMinutes,
       idlePopupRepeat: idlePopupRepeat ?? this.idlePopupRepeat,
@@ -269,6 +277,8 @@ class AppSettings {
         'gpsApp': gpsApp,
         'linkTransport': linkTransport,
         'notifMapsTarget': notifMapsTarget,
+        'mapMode': mapMode,
+        'autoGpsBridge': autoGpsBridge,
         'idlePopupEnabled': idlePopupEnabled,
         'idlePopupMinutes': idlePopupMinutes,
         'idlePopupRepeat': idlePopupRepeat,
@@ -313,6 +323,8 @@ class AppSettings {
           ? m['linkTransport'] as String
           : 'auto',
       notifMapsTarget: (m['notifMapsTarget'] as String?) == 'peer' ? 'peer' : 'local',
+      mapMode: (m['mapMode'] as String?) == 'map' ? 'map' : 'streetview',
+      autoGpsBridge: (m['autoGpsBridge'] as bool?) ?? false,
       idlePopupEnabled: (m['idlePopupEnabled'] as bool?) ?? false,
       idlePopupMinutes: ((m['idlePopupMinutes'] as num?)?.toInt() ?? 5).clamp(1, 120),
       idlePopupRepeat: (m['idlePopupRepeat'] as bool?) ?? true,

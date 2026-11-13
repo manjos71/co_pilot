@@ -269,7 +269,11 @@ class MainActivity : FlutterActivity() {
                 "openLocal" -> {
                     val action = call.argument<String>("action") ?: "navigate"
                     val address = call.argument<String>("address") ?: ""
-                    result.success(LinkManager.openLocal(this, action, address))
+                    // Fora da main thread: o Street View converte o endereço em coordenada (rede) antes de abrir
+                    Thread {
+                        val ok = try { LinkManager.openLocal(this, action, address) } catch (_: Exception) { false }
+                        runOnUiThread { result.success(ok) }
+                    }.start()
                 }
 
                 "updateHistoryItem" -> {
