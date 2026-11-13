@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.send_to_mobile_rounded,
+                  iconColor: const Color(0xFF38BDF8),
+                  title: 'Street View no Celular (v1.3.56)',
+                  description:
+                      'No tablet, os botões de mapa abrem o Street View direto no celular ligado; sem celular por perto, abrem aqui. As corridas lidas do inDrive agora trazem os endereços de embarque e destino, com os botões MAPA EMB. e MAPA DEST. A 99 offline ("Conectar") passa a ser lida só a cada 15 s.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.streetview_rounded,
                   iconColor: Neon.lime,
                   title: 'Celular como Visor e Ponte de GPS (v1.3.55)',
@@ -1348,14 +1356,10 @@ class OfferTile extends StatelessWidget {
     }
 
     Future<void> open() async {
-      final s = await Native.getSettings();
-      if (s.notifMapsTarget == 'peer') {
-        await toPeer();
-      } else {
-        final ok = await Native.openLocal('map', address);
-        if (!ok) {
-          messenger.showSnackBar(const SnackBar(content: Text('Não foi possível abrir o mapa'), backgroundColor: Neon.red));
-        }
+      final r = await Native.openMap(address);
+      if (r.message.isNotEmpty) {
+        messenger.showSnackBar(
+            SnackBar(content: Text(r.message), backgroundColor: r.success ? const Color(0xFF15803D) : Neon.red));
       }
     }
 

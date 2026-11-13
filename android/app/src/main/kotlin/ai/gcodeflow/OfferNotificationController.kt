@@ -188,29 +188,12 @@ class OfferNotificationController(private val context: Context) {
      * envia o endereço pela ligação para abrir o mapa/Street View no celular/tablet ligado.
      */
     private fun mapPendingIntent(address: String, requestCode: Int): PendingIntent {
-        val toPeer = Store(context).settings().notifMapsTarget == "peer"
-        if (toPeer) {
-            val i = Intent(context, LinkActionReceiver::class.java).apply {
-                action = LinkActionReceiver.ACTION_SEND
-                putExtra(LinkActionReceiver.EXTRA_ACTION, "map")
-                putExtra(LinkActionReceiver.EXTRA_ADDRESS, address)
-            }
-            return PendingIntent.getBroadcast(context, requestCode, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        }
-        if (LinkManager.mapAction(context) == "streetview") {
-            // Street View precisa converter o endereço em coordenada antes de abrir: passa pela MapOpenActivity
-            val i = Intent(context, MapOpenActivity::class.java).apply {
-                putExtra(MapOpenActivity.EXTRA_ADDRESS, address)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            return PendingIntent.getActivity(context, requestCode, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        }
-        val mapIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(address))).apply {
-            setPackage("com.google.android.apps.maps")
+        // A MapOpenActivity decide onde abrir (celular ligado ou este aparelho) e se fecha
+        val i = Intent(context, MapOpenActivity::class.java).apply {
+            putExtra(MapOpenActivity.EXTRA_ADDRESS, address)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        if (mapIntent.resolveActivity(context.packageManager) == null) mapIntent.setPackage(null)
-        return PendingIntent.getActivity(context, requestCode, mapIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        return PendingIntent.getActivity(context, requestCode, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
     private fun getStatusColor(status: SemaforoStatus): Int {

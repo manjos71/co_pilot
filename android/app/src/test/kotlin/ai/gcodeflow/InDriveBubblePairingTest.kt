@@ -54,4 +54,33 @@ class InDriveBubblePairingTest {
         )
         assertEquals(listOf(62.4 to 65), OfferParser.pairInDriveBubbles(lines).map { it.km to it.min })
     }
+
+    @Test
+    fun enderecosDoCardPelaPosicao() {
+        // Card real (630 px de largura): passageiro à esquerda, endereços à direita, parada no meio
+        val lines = listOf(
+            listOf(w("Pauli", 250, 150, 330, 180)),
+            listOf(w("R$", 88, 298, 130, 328), w("2,1/km", 136, 298, 244, 328), w("~821", 262, 298, 336, 328), w("m", 344, 298, 372, 328)),
+            listOf(w("R$", 88, 365, 150, 410), w("90", 160, 365, 236, 410), w("Preço", 284, 370, 380, 405), w("justo", 388, 370, 490, 405)),
+            listOf(w("7", 12, 440, 24, 458), w("min.", 28, 440, 72, 458), w("Rua", 122, 446, 190, 480), w("Manuel", 198, 446, 320, 480), w("Gadelho", 328, 446, 462, 480), w("36", 470, 446, 518, 480)),
+            listOf(w("(Penha", 122, 492, 234, 526), w("de", 242, 492, 284, 526), w("França)", 292, 492, 420, 526)),
+            listOf(w("Avenida", 122, 562, 252, 596), w("Piedade", 260, 562, 392, 596)),
+            listOf(w("Osasco", 122, 654, 240, 688), w("-", 248, 654, 262, 688), w("SP)", 270, 654, 334, 688)),
+            listOf(w("García", 122, 608, 232, 642), w("Arcos,", 240, 608, 346, 642), w("9", 354, 608, 372, 642)),
+            listOf(w("Rua", 122, 724, 190, 758), w("Vênus,", 198, 724, 310, 758), w("137", 318, 724, 372, 758)),
+            listOf(w("PIX", 96, 832, 146, 858)),
+            listOf(w("Aceitar", 136, 960, 280, 1004), w("por", 290, 960, 360, 1004), w("R$", 370, 960, 420, 1004), w("90", 430, 960, 498, 1004)),
+            listOf(w("Ofereça", 150, 1064, 290, 1098), w("sua", 300, 1064, 360, 1098), w("tarifa", 370, 1064, 484, 1098)),
+        )
+        assertEquals(
+            listOf("Rua Manuel Gadelho 36 (Penha de França)", "Avenida Piedade García Arcos, 9 Osasco - SP)", "Rua Vênus, 137"),
+            OfferParser.extractInDriveAddressesByGeometry(lines, 630),
+        )
+    }
+
+    @Test
+    fun cardComVirgulaPerdida() {
+        // "~73 km" no lugar de "~7,3 km": ainda decide o embarque pelo card
+        assertEquals((7.3 to 18) to (59.4 to 81), OfferParser.assignInDriveLegs(listOf(59.4 to 81, 7.3 to 18), listOf(null, null), 73.0))
+    }
 }

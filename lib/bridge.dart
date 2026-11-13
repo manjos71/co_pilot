@@ -93,7 +93,7 @@ class AppSettings {
     this.tabletSplitMode = false,
     this.gpsApp = 'gmaps',
     this.linkTransport = 'auto',
-    this.notifMapsTarget = 'local',
+    this.notifMapsTarget = 'auto',
     this.mapMode = 'streetview',
     this.autoGpsBridge = false,
     this.idlePopupEnabled = false,
@@ -132,7 +132,7 @@ class AppSettings {
   final bool tabletSplitMode; // Tablet em tela dividida: lê cards que ultrapassam a janela da plataforma
   final String gpsApp; // GPS padrão para navegação enviada: 'gmaps' | 'waze'
   final String linkTransport; // Ligação entre aparelhos: 'auto' | 'wifi' | 'bluetooth'
-  final String notifMapsTarget; // Botões de mapa das notificações: 'local' | 'peer' (outro aparelho)
+  final String notifMapsTarget; // Botões de mapa abrem: 'auto' (tablet → celular ligado) | 'this' | 'peer'
   final String mapMode; // Botões de mapa abrem: 'streetview' (imagem da rua) | 'map' (mapa comum)
   final bool autoGpsBridge; // Ponte de GPS: envia sozinho embarque (aceite) e destino (início) ao celular ligado
   final bool idlePopupEnabled; // Popup "sem corridas há X min"
@@ -322,7 +322,7 @@ class AppSettings {
       linkTransport: ((m['linkTransport'] as String?) == 'wifi' || (m['linkTransport'] as String?) == 'bluetooth')
           ? m['linkTransport'] as String
           : 'auto',
-      notifMapsTarget: (m['notifMapsTarget'] as String?) == 'peer' ? 'peer' : 'local',
+      notifMapsTarget: (m['notifMapsTarget'] == 'peer' || m['notifMapsTarget'] == 'this') ? m['notifMapsTarget'] as String : 'auto',
       mapMode: (m['mapMode'] as String?) == 'map' ? 'map' : 'streetview',
       autoGpsBridge: (m['autoGpsBridge'] as bool?) ?? false,
       idlePopupEnabled: (m['idlePopupEnabled'] as bool?) ?? false,
@@ -624,6 +624,12 @@ class Native {
   }
 
   // ---------------------------------------------------------------- ligação com o outro aparelho
+
+  /// Botão de mapa: o nativo decide onde abrir (celular ligado ou este aparelho, conforme as Settings).
+  static Future<({bool success, String message})> openMap(String address) async {
+    final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('openMap', {'address': address});
+    return (success: (r?['success'] as bool?) ?? false, message: (r?['message'] as String?) ?? '');
+  }
 
   /// Envia um endereço ao OUTRO aparelho: action 'navigate' (GPS padrão) ou 'map' (mapa/Street View).
   static Future<({bool success, String message})> linkSend(String action, String address) async {

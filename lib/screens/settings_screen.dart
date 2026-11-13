@@ -1666,7 +1666,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           value: _s.autoGpsBridge && _s.notifMapsTarget == 'peer',
           onChanged: (v) => _updateSettings(
-            _s.copyWith(autoGpsBridge: v, notifMapsTarget: v ? 'peer' : 'local'),
+            _s.copyWith(autoGpsBridge: v, notifMapsTarget: v ? 'peer' : 'auto'),
           ),
         ),
         const SizedBox(height: 10),
@@ -1726,9 +1726,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const SizedBox(height: 4),
         Wrap(spacing: 8, children: [
           ChoiceChip(
+            label: const Text('Automático'),
+            tooltip: 'No tablet abre no celular ligado; sem celular, abre aqui',
+            selected: _s.notifMapsTarget == 'auto',
+            onSelected: (_) => _updateSettings(_s.copyWith(notifMapsTarget: 'auto')),
+          ),
+          ChoiceChip(
             label: const Text('Neste aparelho'),
-            selected: _s.notifMapsTarget != 'peer',
-            onSelected: (_) => _updateSettings(_s.copyWith(notifMapsTarget: 'local')),
+            selected: _s.notifMapsTarget == 'this',
+            onSelected: (_) => _updateSettings(_s.copyWith(notifMapsTarget: 'this')),
           ),
           ChoiceChip(
             label: const Text('No outro aparelho'),

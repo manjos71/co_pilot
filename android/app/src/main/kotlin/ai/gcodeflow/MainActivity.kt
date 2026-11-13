@@ -258,6 +258,16 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                "openMap" -> {
+                    // Botão de mapa: o nativo decide onde abrir (celular ligado ou este aparelho)
+                    val address = call.argument<String>("address") ?: ""
+                    requestLinkBluetoothPermissionIfNeeded()
+                    Thread {
+                        val r = try { LinkManager.openMap(this, address) } catch (_: Exception) { LinkManager.Result(false, "Não foi possível abrir o mapa") }
+                        runOnUiThread { result.success(mapOf("success" to r.success, "message" to r.message)) }
+                    }.start()
+                }
+
                 "linkTest" -> {
                     requestLinkBluetoothPermissionIfNeeded()
                     Thread {

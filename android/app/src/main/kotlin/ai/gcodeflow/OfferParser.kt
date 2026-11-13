@@ -217,10 +217,12 @@ object OfferParser {
     ): Pair<Pair<Double, Int>, Pair<Double, Int>>? {
         if (legs.size != 2 || colorHints.size != 2) return null
         var pickupIdx: Int? = null
-        if (cardPickupKm != null) {
-            val tol = maxOf(0.06, cardPickupKm * 0.04)
-            val d0 = abs(legs[0].first - cardPickupKm)
-            val d1 = abs(legs[1].first - cardPickupKm)
+        // O OCR às vezes perde a vírgula do card ("~73 km" para 7,3 km): testa também o valor ÷ 10
+        for (card in listOfNotNull(cardPickupKm, cardPickupKm?.takeIf { it >= 10.0 }?.div(10.0))) {
+            if (pickupIdx != null) break
+            val tol = maxOf(0.06, card * 0.04)
+            val d0 = abs(legs[0].first - card)
+            val d1 = abs(legs[1].first - card)
             pickupIdx = when {
                 d0 <= tol && d1 > tol -> 0
                 d1 <= tol && d0 > tol -> 1
@@ -242,6 +244,57 @@ object OfferParser {
         }
         val p = pickupIdx ?: return null
         return legs[p] to legs[1 - p]
+    }
+
+    private val inDrivePerKmLineRe = Regex("""R\$\s*[\d.,]+\s*/\s*km""", RegexOption.IGNORE_CASE)
+    private val inDriveAcceptLineRe = Regex("""aceitar\s+por""", RegexOption.IGNORE_CASE)
+    private val inDriveNotAddressRe = Regex(
+        """^(pix|dinheiro|cart[aã]o.*|pre[cç]o justo|agora|\d+\s*min\.?|[\d.,()★*\s]+)$""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Endereços do card do inDrive pela POSIÇÃO na tela: ficam entre a linha "R$ x/km ~y km" e o botão
+     * "Aceitar por", à direita da coluna do passageiro (foto, nome, nota, "N min."). Linhas coladas formam um
+     * endereço; um espaço maior separa o próximo. A ordem do texto do OCR não serve: ele mistura nomes do mapa
+     * e a coluna do passageiro ("7 min. Rua Nino Fantini…"). Retorna na ordem: embarque, paradas…, destino.
+     */
+    fun extractInDriveAddressesByGeometry(lines: List<List<OcrWord>>, imageWidth: Int): List<String> {
+        if (imageWidth <= 0) return emptyList()
+        fun text(ws: List<OcrWord>) = ws.joinToString(" ") { it.text }
+        val perKm = lines.filter { it.isNotEmpty() && inDrivePerKmLineRe.containsMatchIn(text(it)) }
+            .minByOrNull { l -> l.minOf { it.top } } ?: return emptyList()
+        val topLimit = perKm.maxOf { it.bottom }
+        val bottomLimit = lines.filter { it.isNotEmpty() && inDriveAcceptLineRe.containsMatchIn(text(it)) && it.minOf { w -> w.top } > topLimit }
+            .minOfOrNull { l -> l.minOf { it.top } } ?: Int.MAX_VALUE
+        val minLeft = (imageWidth * 0.17).toInt()
+        class Row(val text: String, val top: Int, val bottom: Int)
+        val rows = ArrayList<Row>()
+        for (ws in lines) {
+            if (ws.isEmpty()) continue
+            if (ws.minOf { it.top } < topLimit || ws.maxOf { it.bottom } > bottomLimit) continue
+            // Linha do preço ("R$ 79,50 Preço justo") não é endereço
+            if (Regex("""R\$\s*\d""").containsMatchIn(text(ws))) continue
+            val kept = ws.filter { it.left >= minLeft }
+            if (kept.isEmpty()) continue
+            val t = text(kept).trim()
+            if (t.count { it.isLetter() } < 2 || inDriveNotAddressRe.matches(t)) continue
+            rows.add(Row(t, kept.minOf { it.top }, kept.maxOf { it.bottom }))
+        }
+        rows.sortBy { it.top }
+        val out = ArrayList<String>()
+        var cur = StringBuilder()
+        var prev: Row? = null
+        for (r in rows) {
+            val p = prev
+            if (p != null && r.top - p.bottom > 0.7 * (p.bottom - p.top).coerceAtLeast(1)) {
+                out.add(cur.toString()); cur = StringBuilder()
+            }
+            if (cur.isNotEmpty()) cur.append(' ')
+            cur.append(r.text)
+            prev = r
+        }
+        if (cur.isNotEmpty()) out.add(cur.toString())
+        return out.map { it.replace(Regex("""\s+-\s+"""), " - ").replace(Regex("""\s{2,}"""), " ").replace(Regex("""\(\s+"""), "(").trim(' ', ',', '-') }
+            .filter { it.length >= 5 }
     }
 
     /** "~X km" / "~X m" do card do inDrive a partir do texto bruto do OCR. */

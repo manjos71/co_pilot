@@ -84,8 +84,8 @@ data class Settings(
     val gpsApp: String = "gmaps",
     /** Caminho da ligação entre aparelhos: "auto" (Wi-Fi e Bluetooth), "wifi" ou "bluetooth". */
     val linkTransport: String = "auto",
-    /** Botões de mapa das notificações abrem "local" (este aparelho) ou no "peer" (outro aparelho ligado). */
-    val notifMapsTarget: String = "local",
+    /** Botões de mapa abrem: "auto" (no tablet → celular ligado, com retorno a este aparelho se não houver), "this" (este aparelho) ou "peer" (sempre no outro). */
+    val notifMapsTarget: String = "auto",
     /** Botões de mapa abrem o "streetview" (imagem da rua) ou o "map" (mapa comum) do endereço. */
     val mapMode: String = "streetview",
     /** Ponte de GPS: envia sozinho ao celular ligado o embarque (ao aceitar) e o destino (ao iniciar). */
@@ -257,7 +257,7 @@ data class Settings(
                 tabletSplitMode = (m["tabletSplitMode"] as? Boolean) ?: false,
                 gpsApp = (m["gpsApp"] as? String)?.takeIf { it == "waze" || it == "gmaps" } ?: "gmaps",
                 linkTransport = (m["linkTransport"] as? String)?.takeIf { it == "wifi" || it == "bluetooth" } ?: "auto",
-                notifMapsTarget = (m["notifMapsTarget"] as? String)?.takeIf { it == "peer" } ?: "local",
+                notifMapsTarget = (m["notifMapsTarget"] as? String)?.takeIf { it == "peer" || it == "this" } ?: "auto",
                 mapMode = (m["mapMode"] as? String)?.takeIf { it == "map" } ?: "streetview",
                 autoGpsBridge = (m["autoGpsBridge"] as? Boolean) ?: false,
                 idlePopupEnabled = (m["idlePopupEnabled"] as? Boolean) ?: false,
@@ -333,7 +333,7 @@ data class Settings(
                     tabletSplitMode = o.optBoolean("tabletSplitMode", false),
                     gpsApp = o.optString("gpsApp", "gmaps").takeIf { it == "waze" || it == "gmaps" } ?: "gmaps",
                     linkTransport = o.optString("linkTransport", "auto").takeIf { it == "wifi" || it == "bluetooth" } ?: "auto",
-                    notifMapsTarget = o.optString("notifMapsTarget", "local").takeIf { it == "peer" } ?: "local",
+                    notifMapsTarget = o.optString("notifMapsTarget", "auto").takeIf { it == "peer" || it == "this" } ?: "auto",
                     mapMode = o.optString("mapMode", "streetview").takeIf { it == "map" } ?: "streetview",
                     autoGpsBridge = o.optBoolean("autoGpsBridge", false),
                     idlePopupEnabled = o.optBoolean("idlePopupEnabled", false),

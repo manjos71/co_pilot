@@ -197,6 +197,30 @@ object LinkManager {
     fun openLocal(context: Context, action: String, address: String): Boolean =
         openAction(context, if (action == "map") mapAction(context) else action, address)
 
+    /** Tablet = menor lado da tela ≥ 600dp (configuração do app, não da janela em tela dividida). */
+    fun isTablet(context: Context): Boolean =
+        context.applicationContext.resources.configuration.smallestScreenWidthDp >= 600
+
+    /**
+     * Botão de mapa: decide ONDE abrir. No Automático, o tablet manda para o celular ligado (é mais prático ver
+     * o Street View no celular) e só abre aqui se nenhum aparelho responder; o celular abre nele mesmo.
+     * Chame fora da main thread.
+     */
+    fun openMap(context: Context, address: String): Result {
+        if (address.isBlank()) return Result(false, "Endereço vazio")
+        val target = Store(context).settings().notifMapsTarget
+        val toPeer = target == "peer" || (target == "auto" && isTablet(context))
+        if (toPeer) {
+            val r = send(context, "map", address)
+            if (r.success || target == "peer") return r
+            DiagLog.log("LINK", "mapa: outro aparelho não respondeu, abrindo neste")
+            val ok = openLocal(context, "map", address)
+            return Result(ok, if (ok) "Celular não encontrado: aberto neste aparelho" else "Não foi possível abrir o mapa")
+        }
+        val ok = openLocal(context, "map", address)
+        return Result(ok, if (ok) "" else "Não foi possível abrir o mapa")
+    }
+
     /** Ação dos botões de mapa conforme as Settings DESTE aparelho (quem pede decide): "streetview" ou "map". */
     fun mapAction(context: Context): String = if (Store(context).settings().mapMode == "map") "map" else "streetview"
 

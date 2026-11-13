@@ -5,8 +5,8 @@ import android.os.Bundle
 import android.widget.Toast
 
 /**
- * Sem tela: recebe o toque do botão de mapa da notificação, abre o Street View/mapa do endereço neste aparelho
- * e se fecha. Existe porque o Street View exige converter o endereço em coordenada antes de abrir.
+ * Sem tela: recebe o toque do botão de mapa da notificação, abre o Street View/mapa do endereço no celular
+ * ligado ou neste aparelho (conforme as Settings) e se fecha.
  */
 class MapOpenActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -17,9 +17,9 @@ class MapOpenActivity : Activity() {
             return
         }
         Thread {
-            val ok = LinkManager.openLocal(this, "map", address)
+            val r = try { LinkManager.openMap(this, address) } catch (e: Exception) { LinkManager.Result(false, "Não foi possível abrir o mapa") }
             runOnUiThread {
-                if (!ok) Toast.makeText(applicationContext, "Não foi possível abrir o mapa", Toast.LENGTH_LONG).show()
+                if (r.message.isNotBlank()) Toast.makeText(applicationContext, r.message, Toast.LENGTH_LONG).show()
                 finish()
             }
         }.start()

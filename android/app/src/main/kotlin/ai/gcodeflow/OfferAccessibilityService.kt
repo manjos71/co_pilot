@@ -395,7 +395,8 @@ class OfferAccessibilityService : AccessibilityService() {
         if (source.equals("99", ignoreCase = true) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val nowOcr = System.currentTimeMillis()
             val ocrDismissedUntil = dismissedUntil["99"] ?: 0L
-            if (nowOcr >= ocrDismissedUntil) {
+            // 99 offline (botão "Conectar" na tela): não há oferta possível, então lê só a cada 15 s
+            if (nowOcr >= ocrDismissedUntil && nowOcr >= offline99Until) {
                 if (!isScanning99Ocr && (nowOcr - last99OcrScanAt > 350L)) {
                     last99OcrScanAt = nowOcr
                     ocr99Handler.post { scan99ViaOcr(ocrBoundsFor("99")) }
@@ -979,6 +980,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                             // 1º: pareia tempo+distância pela POSIÇÃO na tela (distância logo abaixo do tempo) e
                                             // decide o embarque pelo "~X km" do card e pela cor do balão
                                             var legsVia = "antigo"
+                                            var geoAddresses: List<String> = emptyList()
                                             try {
                                                 val wordLines = visionText.textBlocks.flatMap { b -> b.lines }.map { ln ->
                                                     ln.elements.mapNotNull { e ->
@@ -986,6 +988,8 @@ class OfferAccessibilityService : AccessibilityService() {
                                                         OfferParser.OcrWord(e.text, bx.left, bx.top, bx.right, bx.bottom)
                                                     }
                                                 }
+                                                // Endereços do card (embarque … destino) pela posição: alimentam os botões de mapa
+                                                geoAddresses = OfferParser.extractInDriveAddressesByGeometry(wordLines, softwareBitmap.width)
                                                 val bubbles = OfferParser.pairInDriveBubbles(wordLines)
                                                 if (bubbles.size == 2) {
                                                     val hints = bubbles.map { bl ->
@@ -1058,7 +1062,7 @@ class OfferAccessibilityService : AccessibilityService() {
 
                                             if (ocrTexts.isNotEmpty()) {
                                                 android.util.Log.i("CoPilot", "🔍 inDrive OCR (${ocrTexts.size} textos): ${ocrTexts.take(15)}")
-                                                val parsedOffer = OfferParser.parse(
+                                                var parsedOffer = OfferParser.parse(
                                                     texts = ocrTexts,
                                                     source = "inDrive",
                                                     explicitPickupKm = blueLeg?.first,
@@ -1067,8 +1071,14 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     explicitTripMin = limeLeg?.second,
                                                     inDriveSelectionConfirmed = currentInDriveRideKey != null,
                                                 )
+                                                if (parsedOffer != null && geoAddresses.size >= 2) {
+                                                    parsedOffer = parsedOffer.copy(
+                                                        pickupAddress = geoAddresses.first(),
+                                                        dropoffAddress = geoAddresses.last(),
+                                                    )
+                                                }
                                                 val diagLine = if (parsedOffer != null) {
-                                                    "OFERTA R$ ${parsedOffer.price} emb ${parsedOffer.pickupKm}km/${parsedOffer.pickupMin}min + viagem ${parsedOffer.tripKm}km/${parsedOffer.tripMin}min via $legsVia"
+                                                    "OFERTA R$ ${parsedOffer.price} emb ${parsedOffer.pickupKm}km/${parsedOffer.pickupMin}min + viagem ${parsedOffer.tripKm}km/${parsedOffer.tripMin}min via $legsVia | endereços $geoAddresses"
                                                 } else "DESCARTADA (${OfferParser.lastRejectReason ?: "leitura parcial"})"
                                                 if (diagLine != lastInDriveDiagLine) {
                                                     lastInDriveDiagLine = diagLine
@@ -1135,6 +1145,8 @@ class OfferAccessibilityService : AccessibilityService() {
         }
     }
 
+    @Volatile
+    private var offline99Until = 0L
     @Volatile
     private var lastInDriveDiagLine: String? = null
     @Volatile
@@ -1427,7 +1439,17 @@ class OfferAccessibilityService : AccessibilityService() {
 
                                             if (ocrTexts.isNotEmpty()) {
                                                 val parsedOffer = OfferParser.parse(ocrTexts, "99")
-                                                DiagLog.log("99-OCR", if (parsedOffer != null) {
+                                                val offline99 = parsedOffer == null && ocrTexts.any { it.trim().equals("Conectar", ignoreCase = true) }
+                                                if (offline99) {
+                                                    hasPending99Scan = false
+                                                    if (System.currentTimeMillis() >= offline99Until + 60_000L) {
+                                                        DiagLog.log("99-OCR", "99 offline (Conectar): leitura reduzida a 1 a cada 15 s")
+                                                    }
+                                                    offline99Until = System.currentTimeMillis() + 15_000L
+                                                } else {
+                                                    offline99Until = 0L
+                                                }
+                                                if (!offline99) DiagLog.log("99-OCR", if (parsedOffer != null) {
                                                     "OFERTA R$ ${parsedOffer.price} ${parsedOffer.pickupKm}km/${parsedOffer.pickupMin}min + ${parsedOffer.tripKm}km/${parsedOffer.tripMin}min | ${ocrTexts.take(40)}"
                                                 } else {
                                                     "DESCARTADA (${OfferParser.lastRejectReason}) | ${ocrTexts.take(40)}"
@@ -1557,6 +1579,7 @@ class OfferAccessibilityService : AccessibilityService() {
     private fun checkPending99Scan() {
         if (hasPending99Scan) {
             hasPending99Scan = false
+            if (System.currentTimeMillis() < offline99Until) return
             ocr99Handler.postDelayed({
                 if (!isScanning99Ocr) {
                     scan99ViaOcr(ocrBoundsFor("99"))
