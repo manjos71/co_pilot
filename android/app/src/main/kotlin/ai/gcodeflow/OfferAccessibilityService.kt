@@ -61,6 +61,8 @@ class OfferAccessibilityService : AccessibilityService() {
     private val lastTripStartHandledAt = ConcurrentHashMap<String, Long>()
     private val lastArrivedHandledAt = ConcurrentHashMap<String, Long>()
     private val lastCancelClickAt = ConcurrentHashMap<String, Long>()
+    /** Última vez que a tela de motivo do cancelamento ("Aconteceu alguma coisa?") apareceu. */
+    private val lastCancelFlowAt = ConcurrentHashMap<String, Long>()
     private val lastCanceledHandledAt = ConcurrentHashMap<String, Long>()
     private val lastScanLogSig = ConcurrentHashMap<String, Int>()
     /** Último instante em que o botão "Viagem concluída" do inDrive estava na tela (viagem em andamento). */
@@ -701,6 +703,9 @@ class OfferAccessibilityService : AccessibilityService() {
             // Cancelamento (motorista ou passageiro) em qualquer plataforma
             val joinedLower = texts.joinToString(" | ").lowercase()
             if (isCanceledNotice(joinedLower)) handleCanceled(source, joinedLower)
+            if (joinedLower.contains("aconteceu alguma coisa")) {
+                lastCancelFlowAt[source.lowercase().trim()] = System.currentTimeMillis()
+            }
             // Chegada ao embarque pode aparecer em qualquer tela da corrida (ex: Uber "Embarque em ...")
             if (isArrivedScreen(texts)) handleArrivedScreen(source)
             if (isTripEndedScreen(texts, source)) {
@@ -1656,7 +1661,18 @@ class OfferAccessibilityService : AccessibilityService() {
         // Toque em cancelar (motorista): o cancelamento é confirmado pela tela/aviso seguinte
         if (allClickTexts.any { t -> val l = t.lowercase().trim(); l.contains("cancelar corrida") || l.contains("cancelar viagem") ||
                 l.contains("sim, cancelar") || l.contains("confirmar cancelamento") }) {
-            lastCancelClickAt[platformKey] = System.currentTimeMillis()
+            val clickAt = System.currentTimeMillis()
+            lastCancelClickAt[platformKey] = clickAt
+            // O cancelamento do motorista não mostra aviso "você cancelou": a tela só volta ao início. Então o
+            // toque de CONFIRMAÇÃO é o registro: "Sim, cancelar"/"Confirmar cancelamento", ou "Cancelar viagem"
+            // na tela "Aconteceu alguma coisa?" (Uber: motivo → CANCELAR VIAGEM). O botão "Cancelar viagem" do
+            // inDrive só abre a confirmação — sem a tela de motivo não conta.
+            val confirmed = allClickTexts.any { t -> val l = t.lowercase().trim(); l.contains("sim, cancelar") || l.contains("confirmar cancelamento") } ||
+                (clickAt - (lastCancelFlowAt[platformKey] ?: 0L) < 180_000L)
+            if (confirmed) {
+                DiagLog.log("CANCELAMENTO", "$source: toque de confirmação do motorista")
+                scanHandler.post { handleCanceled(source, "você cancelou") }
+            }
         }
         // "Estou aqui" (inDrive) / "Cheguei" (Uber/99): CHEGADA ao embarque
         if (allClickTexts.any { matchesArrived(it) }) {

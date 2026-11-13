@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.cancel_outlined,
+                  iconColor: const Color(0xFFF87171),
+                  title: 'Cancelamento do Motorista (v1.3.58)',
+                  description:
+                      'Quando você cancela a corrida (Uber: motivo → CANCELAR VIAGEM), o cancelamento agora é registrado no histórico e a corrida sai da fila do celular.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.alt_route_rounded,
                   iconColor: Neon.lime,
                   title: 'Endereços da Corrida no Celular (v1.3.57)',
