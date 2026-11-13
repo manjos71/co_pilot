@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.alt_route_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Endereços da Corrida no Celular (v1.3.57)',
+                  description:
+                      'Com "Tablet + celular pareado" ligado no tablet, a corrida aceita (Uber, 99 ou inDrive) envia os endereços ao celular, que abre um popup com um botão por endereço (1/3 embarque, 2/3 parada, 3/3 destino) para o GPS da multimídia, em qualquer ordem. Corridas aceitas durante a atual esperam na fila e entram após o último endereço; ◀ ▶ alternam entre a anterior e a vigente. Corrida cancelada sai da fila (fica no histórico).',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.send_to_mobile_rounded,
                   iconColor: const Color(0xFF38BDF8),
                   title: 'Street View no Celular (v1.3.56)',

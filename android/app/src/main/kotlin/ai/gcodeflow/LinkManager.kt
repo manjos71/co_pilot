@@ -172,6 +172,7 @@ object LinkManager {
             val resp = JSONObject().put("ok", true).put("app", "amigao").put("device", Build.MODEL)
             when (req.optString("cmd")) {
                 "hello" -> Unit
+                "ride", "ride_cancel" -> RideRelay.handlePeerCommand(context, req)
                 "open" -> {
                     val action = req.optString("action", "navigate")
                     val address = req.optString("address", "")
@@ -340,6 +341,15 @@ object LinkManager {
         } else {
             Result(false, "O $device não conseguiu abrir o ${if (action == "navigate") "GPS" else "mapa"} (app instalado?)", reply.peer, device, reply.via)
         }
+    }
+
+    /** Envia um comando JSON qualquer ao OUTRO aparelho (fora da main thread). */
+    fun request(context: Context, req: JSONObject): Result {
+        val pref = Store(context).settings().linkTransport
+        val reply = requestPeer(context, req, pref) ?: return Result(false, notFoundMessage(pref))
+        val ok = reply.json.optBoolean("ok", false)
+        val device = reply.json.optString("device", "celular")
+        return Result(ok, if (ok) "recebido pelo $device (${reply.via})" else "o $device recusou", reply.peer, device, reply.via)
     }
 
     fun sendAsync(context: Context, action: String, address: String, callback: (Result) -> Unit) {

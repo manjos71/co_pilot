@@ -500,6 +500,7 @@ class Store(context: Context) {
             .put("matchedBlacklist", e.matchedBlacklist ?: JSONObject.NULL)
             .put("pickupAddress", offer.pickupAddress ?: JSONObject.NULL)
             .put("dropoffAddress", offer.dropoffAddress ?: JSONObject.NULL)
+            .put("stopAddresses", if (offer.stopAddresses.isEmpty()) JSONObject.NULL else JSONArray(offer.stopAddresses))
             .put("entryType", "offer")
             .put("manual", false)
             .put("note", JSONObject.NULL)
@@ -609,10 +610,10 @@ class Store(context: Context) {
 
     /**
      * CANCELAMENTO da corrida (pelo motorista ou pelo passageiro). Alvo: corrida ACEITA mais recente (até 3h;
-     * reservas até 14 dias) ainda não finalizada nem cancelada. [by]: "motorista" | "passageiro" | "desconhecido".
+     * reservas até 14 dias) ainda não finalizada nem cancelada. Retorna o "time" da corrida cancelada (ou null). [by]: "motorista" | "passageiro" | "desconhecido".
      */
     @Synchronized
-    fun markCanceled(source: String, atMs: Long = System.currentTimeMillis(), by: String = "desconhecido"): Boolean {
+    fun markCanceled(source: String, atMs: Long = System.currentTimeMillis(), by: String = "desconhecido"): Long? {
         val arr = JSONArray(prefs.getString("history", "[]"))
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
@@ -622,13 +623,13 @@ class Store(context: Context) {
             val limit = if (o.optBoolean("reservation", false)) 14 * 24 * 3600_000L else 3 * 3600_000L
             if (age > limit) continue
             val done = { k: String -> o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L }
-            if (done("tripEndedAt") || done("canceledAt")) return false
+            if (done("tripEndedAt") || done("canceledAt")) return null
             o.put("canceledAt", atMs).put("canceledAtText", formatDateTime(atMs)).put("canceledBy", by)
             prefs.edit().putString("history", arr.toString()).apply()
             android.util.Log.i("CoPilot", "❌ CANCELAMENTO registrado: $source R$ ${o.optDouble("price", 0.0)} em ${formatDateTime(atMs)} (por $by)")
-            return true
+            return o.optLong("time")
         }
-        return false
+        return null
     }
 
     /** Marca/desmarca manualmente (histórico) uma corrida como cancelada. Retorna o novo estado. */
@@ -1033,6 +1034,7 @@ class Store(context: Context) {
                 "matchedBlacklist" to if (o.isNull("matchedBlacklist")) null else o.optString("matchedBlacklist"),
                 "pickupAddress" to if (o.isNull("pickupAddress")) null else o.optString("pickupAddress"),
                 "dropoffAddress" to if (o.isNull("dropoffAddress")) null else o.optString("dropoffAddress"),
+                "stopAddresses" to o.optJSONArray("stopAddresses")?.let { a -> (0 until a.length()).map { a.optString(it) } },
                 "accepted" to o.optBoolean("accepted", false),
                 "entryType" to o.optString("entryType", "offer"),
                 "manual" to o.optBoolean("manual", false),

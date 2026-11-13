@@ -16,6 +16,8 @@ data class Offer(
     val dropoffAddress: String? = null,
     /** Minutos da viagem não aparecem no card (ex: card compacto "Solicitações" da 99): R$/hora desconhecido. */
     val tripMinUnknown: Boolean = false,
+    /** Paradas entre o embarque e o destino (inDrive mostra no card). */
+    val stopAddresses: List<String> = emptyList(),
 ) {
     /** Assinatura usada para ignorar a mesma oferta lida repetidas vezes seguidas. */
     fun signature(): String = "$source|$price|$pickupKm|$pickupMin|$tripKm|$tripMin|${rating ?: 0.0}|${pickupAddress ?: ""}|${dropoffAddress ?: ""}"

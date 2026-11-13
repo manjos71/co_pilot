@@ -295,6 +295,7 @@ class MainActivity : FlutterActivity() {
                 "toggleCanceled" -> {
                     val time = (call.argument<Number>("time"))?.toLong() ?: 0L
                     val canceled = store.toggleCanceled(time)
+                    if (canceled && store.settings().autoGpsBridge) RideRelay.cancelRide(this, time, null)
                     if (canceled) {
                         sendBroadcast(Intent("ai.gcodeflow.CANCEL_NOTIFICATION").apply { setPackage(packageName) })
                     }

@@ -1,0 +1,291 @@
+package ai.gcodeflow
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.widget.Toast
+import androidx.core.app.NotificationCompat
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Tablet + celular pareado.
+ *
+ * TABLET: ao aceitar uma corrida, envia ao celular a plataforma, o valor e os endereços (embarque, paradas,
+ * destino) e mostra "Endereços enviados". Se a corrida for cancelada, manda apagar.
+ *
+ * CELULAR: guarda as corridas numa fila ([RideBuffer]) e abre o [RidePopupActivity], com um botão por endereço
+ * para mandar ao GPS (aparece na multimídia pelo Android Auto).
+ */
+object RideRelay {
+    private const val TAG = "RideRelay"
+    private val main = Handler(Looper.getMainLooper())
+
+    /** Monta a lista de endereços na ordem: embarque, paradas…, destino. */
+    fun addressesOf(item: Map<String, Any?>): List<Pair<String, String>> {
+        val out = ArrayList<Pair<String, String>>()
+        (item["pickupAddress"] as? String)?.takeIf { it.isNotBlank() }?.let { out.add("EMBARQUE" to it) }
+        @Suppress("UNCHECKED_CAST")
+        (item["stopAddresses"] as? List<Any?>)?.mapNotNull { (it as? String)?.takeIf { s -> s.isNotBlank() } }
+            ?.forEach { out.add("PARADA" to it) }
+        (item["dropoffAddress"] as? String)?.takeIf { it.isNotBlank() }?.let { out.add("DESTINO" to it) }
+        return out
+    }
+
+    // ------------------------------------------------------------------ tablet
+
+    /** Envia a corrida aceita ao celular (fora da main thread). [item] = card do histórico. */
+    fun sendRide(context: Context, item: Map<String, Any?>) {
+        val app = context.applicationContext
+        val id = (item["time"] as? Long) ?: return
+        val source = item["source"] as? String ?: "?"
+        val addrs = addressesOf(item)
+        if (addrs.isEmpty()) {
+            DiagLog.log("CORRIDA-LINK", "$source aceita sem endereços: nada enviado ao celular")
+            toast(app, "Corrida $source aceita, mas sem endereços para enviar")
+            return
+        }
+        val req = JSONObject()
+            .put("cmd", "ride")
+            .put("id", id)
+            .put("source", source)
+            .put("price", (item["price"] as? Number)?.toDouble() ?: 0.0)
+            .put("addresses", JSONArray().apply {
+                addrs.forEach { (label, text) -> put(JSONObject().put("label", label).put("text", text)) }
+            })
+        Thread {
+            val r = LinkManager.request(app, req)
+            DiagLog.log("CORRIDA-LINK", "$source R$ ${item["price"]}: ${addrs.size} endereço(s) → ${r.message}")
+            toast(app, if (r.success) "📲 Endereços enviados ao ${r.device ?: "celular"} ($source)" else "Endereços NÃO enviados: ${r.message}")
+        }.start()
+    }
+
+    /** Corrida cancelada: o celular apaga os endereços dela. */
+    fun cancelRide(context: Context, id: Long, source: String?) {
+        val app = context.applicationContext
+        Thread {
+            val r = LinkManager.request(app, JSONObject().put("cmd", "ride_cancel").put("id", id))
+            DiagLog.log("CORRIDA-LINK", "cancelada ${source ?: ""} ($id) → ${r.message}")
+        }.start()
+    }
+
+    private fun toast(context: Context, msg: String) {
+        main.post { Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+    }
+
+    // ------------------------------------------------------------------ celular
+
+    /** Pedido recebido do tablet. Retorna true se tratou. */
+    fun handlePeerCommand(context: Context, req: JSONObject): Boolean {
+        val app = context.applicationContext
+        return when (req.optString("cmd")) {
+            "ride" -> {
+                val added = RideBuffer.add(app, req)
+                DiagLog.log("CORRIDA-LINK", "recebida ${req.optString("source")} R$ ${req.optDouble("price")} " +
+                    "(${req.optJSONArray("addresses")?.length() ?: 0} endereços) ${if (added) "na tela" else "na fila"}")
+                showPopup(app)
+                true
+            }
+            "ride_cancel" -> {
+                val removed = RideBuffer.remove(app, req.optLong("id"))
+                DiagLog.log("CORRIDA-LINK", "cancelamento recebido: ${if (removed) "endereços apagados" else "corrida não estava na fila"}")
+                if (RideBuffer.isEmpty(app)) cancelNotification(app)
+                true
+            }
+            else -> false
+        }
+    }
+
+    private const val CHANNEL = "copilot_ride_addresses"
+    private const val NOTIF_ID = 4711
+
+    /** Abre o popup e deixa uma notificação para reabrir (caso o Android bloqueie a abertura em 2º plano). */
+    private fun showPopup(context: Context) {
+        val intent = Intent(context, RidePopupActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        try {
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            Log.w(TAG, "Popup de endereços não abriu: ${e.message}")
+        }
+        try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(CHANNEL) == null) {
+                nm.createNotificationChannel(NotificationChannel(CHANNEL, "Endereços da corrida (tablet)", NotificationManager.IMPORTANCE_HIGH))
+            }
+            val cur = RideBuffer.current(context)
+            val pi = PendingIntent.getActivity(context, NOTIF_ID, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val n = NotificationCompat.Builder(context, CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_dialog_map)
+                .setContentTitle("Endereços da corrida ${cur?.optString("source") ?: ""}")
+                .setContentText("Toque para enviar ao GPS · ${RideBuffer.size(context)} corrida(s)")
+                .setContentIntent(pi)
+                .setOngoing(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .build()
+            nm.notify(NOTIF_ID, n)
+        } catch (e: Exception) {
+            Log.w(TAG, "Notificação de endereços falhou: ${e.message}")
+        }
+    }
+
+    fun cancelNotification(context: Context) {
+        try {
+            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIF_ID)
+        } catch (_: Exception) {}
+    }
+}
+
+/**
+ * Fila de corridas no celular (guardada em disco). Cada corrida: id, source, price, addresses[{label,text}],
+ * sent[bool]. "current" é a corrida exibida no popup: a próxima da fila só entra depois que todos os
+ * endereços da atual foram enviados ao GPS (o motorista pode enviá-los em qualquer ordem).
+ */
+object RideBuffer {
+    private const val PREF = "ride_buffer"
+    private const val MAX_RIDES = 8
+    private const val MAX_AGE_MS = 8 * 3600_000L
+
+    @Volatile var listener: (() -> Unit)? = null
+
+    private fun prefs(c: Context) = c.getSharedPreferences("copilot", Context.MODE_PRIVATE)
+
+    private fun load(c: Context): JSONObject = try {
+        JSONObject(prefs(c).getString(PREF, null) ?: "{}")
+    } catch (_: Exception) { JSONObject() }
+
+    private fun save(c: Context, o: JSONObject) {
+        prefs(c).edit().putString(PREF, o.toString()).apply()
+        listener?.let { l -> Handler(Looper.getMainLooper()).post { l() } }
+    }
+
+    private fun rides(o: JSONObject): JSONArray = o.optJSONArray("rides") ?: JSONArray().also { o.put("rides", it) }
+
+    private fun allSent(r: JSONObject): Boolean {
+        val s = r.optJSONArray("sent") ?: return false
+        val n = r.optJSONArray("addresses")?.length() ?: 0
+        return n > 0 && (0 until n).all { s.optBoolean(it, false) }
+    }
+
+    private fun prune(o: JSONObject) {
+        val arr = rides(o)
+        val now = System.currentTimeMillis()
+        val keep = JSONArray()
+        var cur = o.optInt("current", 0)
+        for (i in 0 until arr.length()) {
+            val r = arr.getJSONObject(i)
+            if (now - r.optLong("receivedAt", now) > MAX_AGE_MS) { if (i < cur) cur--; continue }
+            keep.put(r)
+        }
+        while (keep.length() > MAX_RIDES) { keep.remove(0); cur-- }
+        o.put("rides", keep).put("current", cur.coerceIn(0, maxOf(0, keep.length() - 1)))
+    }
+
+    /** Adiciona (ou atualiza) a corrida. Retorna true se ela já aparece no popup; false se ficou na fila. */
+    @Synchronized
+    fun add(c: Context, req: JSONObject): Boolean {
+        val o = load(c)
+        prune(o)
+        val arr = rides(o)
+        val id = req.optLong("id")
+        val addresses = req.optJSONArray("addresses") ?: JSONArray()
+        for (i in 0 until arr.length()) {
+            val r = arr.getJSONObject(i)
+            if (r.optLong("id") != id) continue
+            // Mesma corrida reenviada (endereços atualizados): mantém o que já foi enviado ao GPS
+            val oldSent = r.optJSONArray("sent")
+            val oldAddr = r.optJSONArray("addresses")
+            val sent = JSONArray()
+            for (k in 0 until addresses.length()) {
+                val t = addresses.getJSONObject(k).optString("text")
+                val wasSent = (0 until (oldAddr?.length() ?: 0)).any { j ->
+                    oldAddr!!.getJSONObject(j).optString("text") == t && oldSent?.optBoolean(j, false) == true
+                }
+                sent.put(wasSent)
+            }
+            r.put("addresses", addresses).put("sent", sent).put("price", req.optDouble("price"))
+            save(c, o)
+            return i == o.optInt("current")
+        }
+        val curIdx = o.optInt("current", 0)
+        val wasEmpty = arr.length() == 0
+        val curDone = !wasEmpty && allSent(arr.getJSONObject(curIdx.coerceIn(0, arr.length() - 1)))
+        arr.put(JSONObject()
+            .put("id", id)
+            .put("source", req.optString("source"))
+            .put("price", req.optDouble("price"))
+            .put("addresses", addresses)
+            .put("sent", JSONArray().apply { repeat(addresses.length()) { put(false) } })
+            .put("receivedAt", System.currentTimeMillis()))
+        val shown = wasEmpty || curDone
+        if (shown) o.put("current", arr.length() - 1)
+        prune(o)
+        save(c, o)
+        return shown
+    }
+
+    /** Corrida cancelada: apaga. */
+    @Synchronized
+    fun remove(c: Context, id: Long): Boolean {
+        val o = load(c)
+        val arr = rides(o)
+        var cur = o.optInt("current", 0)
+        for (i in 0 until arr.length()) {
+            if (arr.getJSONObject(i).optLong("id") != id) continue
+            arr.remove(i)
+            if (i < cur || cur >= arr.length()) cur--
+            o.put("current", cur.coerceIn(0, maxOf(0, arr.length() - 1)))
+            save(c, o)
+            return true
+        }
+        return false
+    }
+
+    /** Endereço enviado ao GPS. Com todos os da corrida atual enviados, a próxima da fila passa a ser exibida. */
+    @Synchronized
+    fun markSent(c: Context, rideIdx: Int, addrIdx: Int) {
+        val o = load(c)
+        val arr = rides(o)
+        if (rideIdx !in 0 until arr.length()) return
+        val r = arr.getJSONObject(rideIdx)
+        val sent = r.optJSONArray("sent") ?: JSONArray().also { r.put("sent", it) }
+        sent.put(addrIdx, true)
+        if (rideIdx == o.optInt("current") && allSent(r) && rideIdx + 1 < arr.length()) o.put("current", rideIdx + 1)
+        save(c, o)
+    }
+
+    /** Navegação manual: -1 = corrida anterior, +1 = próxima. */
+    @Synchronized
+    fun move(c: Context, delta: Int) {
+        val o = load(c)
+        val n = rides(o).length()
+        if (n == 0) return
+        o.put("current", (o.optInt("current", 0) + delta).coerceIn(0, n - 1))
+        save(c, o)
+    }
+
+    @Synchronized
+    fun clear(c: Context) = save(c, JSONObject())
+
+    /** (corridas, índice atual). */
+    @Synchronized
+    fun snapshot(c: Context): Pair<JSONArray, Int> {
+        val o = load(c)
+        prune(o)
+        return rides(o) to o.optInt("current", 0)
+    }
+
+    fun current(c: Context): JSONObject? {
+        val (arr, cur) = snapshot(c)
+        return if (arr.length() == 0) null else arr.getJSONObject(cur.coerceIn(0, arr.length() - 1))
+    }
+
+    fun size(c: Context) = snapshot(c).first.length()
+    fun isEmpty(c: Context) = size(c) == 0
+}

@@ -1657,11 +1657,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           contentPadding: EdgeInsets.zero,
           dense: true,
           activeTrackColor: Neon.lime,
-          title: const Text('Este aparelho não tem Android Auto',
+          title: const Text('Tablet + celular pareado',
               style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w800)),
           subtitle: const Text(
-            'Usa o celular ligado como visor do Street View e como ponte: ao aceitar a corrida o embarque vai '
-            'sozinho para o GPS do celular (multimídia do carro) e, ao iniciar a viagem, o destino.',
+            'Ligue no TABLET. Ao aceitar uma corrida, os endereços (embarque, paradas, destino) vão ao celular, '
+            'que abre um popup com um botão por endereço para o GPS (multimídia do carro). Corridas aceitas '
+            'durante a atual ficam na fila; cancelada, sai da fila. O Street View também abre no celular.',
             style: TextStyle(color: Neon.textDim, fontSize: 11.5),
           ),
           value: _s.autoGpsBridge && _s.notifMapsTarget == 'peer',
@@ -1746,9 +1747,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           contentPadding: EdgeInsets.zero,
           dense: true,
           activeTrackColor: Neon.lime,
-          title: const Text('Enviar endereços sozinho ao GPS do outro aparelho',
+          title: const Text('Enviar endereços da corrida aceita ao outro aparelho',
               style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700)),
-          subtitle: const Text('Embarque ao aceitar a corrida e destino ao iniciar a viagem.',
+          subtitle: const Text('Abre lá o popup com os botões de cada endereço para o GPS.',
               style: TextStyle(color: Neon.textDim, fontSize: 11.5)),
           value: _s.autoGpsBridge,
           onChanged: (v) => _updateSettings(_s.copyWith(autoGpsBridge: v)),

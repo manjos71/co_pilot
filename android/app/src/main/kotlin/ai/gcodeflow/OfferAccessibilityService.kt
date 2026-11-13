@@ -157,6 +157,22 @@ class OfferAccessibilityService : AccessibilityService() {
                 }.start()
                 return
             }
+            if (action == "ai.gcodeflow.RIDE_TEST") {
+                // Diagnóstico: envia ao celular a corrida do histórico com "time" (ou a última com endereços);
+                // com --ez cancel true, manda apagá-la da fila.
+                // adb shell am broadcast -a ai.gcodeflow.RIDE_TEST -p ai.gcodeflow.copilot [--el time N] [--ez cancel true]
+                val time = intent.getLongExtra("time", 0L)
+                val cancel = intent.getBooleanExtra("cancel", false)
+                ioExecutor.execute {
+                    val item = store.history().firstOrNull { (it["time"] as? Long) == time }
+                        ?: store.history().firstOrNull { RideRelay.addressesOf(it).size >= 2 }
+                    if (item != null) {
+                        if (cancel) RideRelay.cancelRide(this@OfferAccessibilityService, item["time"] as Long, item["source"] as? String)
+                        else RideRelay.sendRide(this@OfferAccessibilityService, item)
+                    }
+                }
+                return
+            }
             if (action == "ai.gcodeflow.NOTIFY_ACCEPTED_ITEM") {
                 val time = intent.getLongExtra("time", 0L)
                 if (time > 0L) {
@@ -256,6 +272,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 addAction("ai.gcodeflow.TEST_NOTIFICATION")
                 addAction("ai.gcodeflow.NOTIFY_ACCEPTED_ITEM")
                 addAction("ai.gcodeflow.LINK_TEST")
+                addAction("ai.gcodeflow.RIDE_TEST")
                 addAction("ai.gcodeflow.CANCEL_NOTIFICATION")
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1075,6 +1092,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     parsedOffer = parsedOffer.copy(
                                                         pickupAddress = geoAddresses.first(),
                                                         dropoffAddress = geoAddresses.last(),
+                                                        stopAddresses = geoAddresses.subList(1, geoAddresses.size - 1).toList(),
                                                     )
                                                 }
                                                 val diagLine = if (parsedOffer != null) {
@@ -1656,7 +1674,6 @@ class OfferAccessibilityService : AccessibilityService() {
             if (startedItem != null && store.isReservation(startedItem)) {
                 notifyAcceptedRide(platformKey, source, startedItem)
             }
-            if (startedItem != null) bridgeToGps(startedItem, pickup = false)
             return
         }
         if (allClickTexts.any { matchesTripEnd(it) }) {
@@ -1900,7 +1917,11 @@ class OfferAccessibilityService : AccessibilityService() {
         }
         if (::notificationController.isInitialized) notificationController.cancel(source)
         ioExecutor.execute {
-            try { store.markCanceled(source, now, by) } catch (_: Exception) {}
+            try {
+                val canceledTime = store.markCanceled(source, now, by)
+                // Tablet + celular: a corrida sai da fila do celular (o histórico mantém os endereços)
+                if (canceledTime != null && store.settings().autoGpsBridge) RideRelay.cancelRide(this, canceledTime, source)
+            } catch (_: Exception) {}
         }
     }
 
@@ -2082,34 +2103,28 @@ class OfferAccessibilityService : AccessibilityService() {
      * Notificação de corrida ACEITA. Chamada apenas quando o histórico registrou um aceite novo
      * ([acceptedItemTime] = "time" da oferta aceita): os dados exibidos são os DESSA oferta.
      */
-    private val bridgedToGps = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val sentToPhone = java.util.Collections.synchronizedSet(HashSet<Long>())
 
     /**
-     * Ponte de GPS (opcional, Settings): este aparelho não tem Android Auto, então manda o endereço ao celular
-     * ligado, que abre a navegação e a mostra na multimídia — embarque ao aceitar, destino ao iniciar a viagem.
+     * Tablet + celular pareado (Settings): a corrida aceita vai ao celular com plataforma, valor e endereços;
+     * lá abre o popup com um botão por endereço para o GPS (multimídia). Reserva chega aqui no início.
      */
-    private fun bridgeToGps(itemTime: Long, pickup: Boolean) {
-        try {
-            if (!store.settings().autoGpsBridge) return
-            if (!bridgedToGps.add("$itemTime-$pickup")) return
-            val item = store.history().firstOrNull { (it["time"] as? Long) == itemTime } ?: return
-            val address = ((if (pickup) item["pickupAddress"] else item["dropoffAddress"]) as? String)
-                ?.takeIf { it.isNotBlank() } ?: run {
-                DiagLog.log("LINK", "ponte GPS: sem endereço de ${if (pickup) "embarque" else "destino"} na corrida")
-                return
+    private fun sendRideToPhone(itemTime: Long) {
+        ioExecutor.execute {
+            try {
+                if (!store.settings().autoGpsBridge) return@execute
+                if (!sentToPhone.add(itemTime)) return@execute
+                val item = store.history().firstOrNull { (it["time"] as? Long) == itemTime } ?: return@execute
+                RideRelay.sendRide(this, item)
+            } catch (e: Exception) {
+                android.util.Log.w("CoPilot", "Envio da corrida ao celular falhou: ${e.message}")
             }
-            LinkManager.sendAsync(this, "navigate", address) { r ->
-                DiagLog.log("LINK", "ponte GPS (${if (pickup) "embarque" else "destino"}): ${r.message}")
-            }
-        } catch (e: Exception) {
-            android.util.Log.w("CoPilot", "Ponte GPS falhou: ${e.message}")
         }
     }
 
     private fun notifyAcceptedRide(platformKey: String, source: String, acceptedItemTime: Long) {
         if (!notifiedAcceptedItems.add(acceptedItemTime)) return
-        // Reserva só chega aqui no INÍCIO da corrida: aí o que interessa é o destino
-        bridgeToGps(acceptedItemTime, pickup = !store.isReservation(acceptedItemTime))
+        sendRideToPhone(acceptedItemTime)
         var offer: Offer? = null
         var eval: Evaluation? = null
         val memOffer = lastOffers[platformKey]
@@ -2332,7 +2347,6 @@ class OfferAccessibilityService : AccessibilityService() {
                 if (startedItem != null && store.isReservation(startedItem)) {
                     notifyAcceptedRide(platformKey, source, startedItem)
                 }
-                if (startedItem != null) bridgeToGps(startedItem, pickup = false)
             } catch (e: Exception) {
                 android.util.Log.w("CoPilot", "Erro ao registrar início de corrida $source: ${e.message}")
             }
