@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.location_on_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Tarja do inDrive Mais Confiável (v1.3.59)',
+                  description:
+                      'Balões do mapa com texto grudado no fundo ("7,8 kmSẽ", "21 mine") agora são lidos: a oferta não fica mais sem tarja por causa disso.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.cancel_outlined,
                   iconColor: const Color(0xFFF87171),
                   title: 'Cancelamento do Motorista (v1.3.58)',

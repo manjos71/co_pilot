@@ -83,4 +83,24 @@ class InDriveBubblePairingTest {
         // "~73 km" no lugar de "~7,3 km": ainda decide o embarque pelo card
         assertEquals((7.3 to 18) to (59.4 to 81), OfferParser.assignInDriveLegs(listOf(59.4 to 81, 7.3 to 18), listOf(null, null), 73.0))
     }
+
+    @Test
+    fun kmGrudadoNoMapaEMinComLetraSobrando() {
+        // 14/11 19:58: "8 min ps Cam +" | "21 min" | "7,8 kmSẽ 2,6 km" (card ~2,6 km) — antes não lia a viagem
+        val lines = listOf(
+            listOf(w("21", 160, 100, 196, 130), w("min", 202, 100, 262, 130)),
+            listOf(w("8", 352, 100, 368, 130), w("min", 374, 100, 432, 130), w("ps", 440, 100, 470, 130), w("Cam", 478, 100, 540, 130), w("+", 548, 100, 560, 130)),
+            listOf(w("7,8", 152, 152, 200, 182), w("kmSẽ", 206, 152, 290, 182), w("2,6", 344, 152, 390, 182), w("km", 396, 152, 440, 182)),
+            listOf(w("R$", 88, 298, 130, 328), w("1,6/km", 136, 298, 244, 328), w("~2,6", 262, 298, 336, 328), w("km", 344, 298, 400, 328)),
+        )
+        val legs = OfferParser.pairInDriveBubbles(lines).map { it.km to it.min }
+        assertEquals(listOf(7.8 to 21, 2.6 to 8), legs)
+        assertEquals((2.6 to 8) to (7.8 to 21), OfferParser.assignInDriveLegs(legs, listOf(null, null), 2.6))
+        // "21 mine" (19:50)
+        val l2 = listOf(
+            listOf(w("21", 160, 100, 196, 130), w("mine", 202, 100, 270, 130)),
+            listOf(w("9,3", 152, 152, 200, 182), w("km", 206, 152, 250, 182)),
+        )
+        assertEquals(listOf(9.3 to 21), OfferParser.pairInDriveBubbles(l2).map { it.km to it.min })
+    }
 }

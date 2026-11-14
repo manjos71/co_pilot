@@ -135,10 +135,12 @@ object OfferParser {
     /** Balão do mapa do inDrive: "X min" em cima e "Y km" logo abaixo, com a caixa que cobre os dois. */
     data class BubbleLeg(val km: Double, val min: Int, val left: Int, val top: Int, val right: Int, val bottom: Int)
 
+    // O OCR gruda restos do mapa no balão ("21 mine", "7,8 kmSẽ 2,6 km"): aceita 1 letra solta depois de "min"
+    // e qualquer coisa depois de "km"; "m" (metros) continua exigindo fim de palavra (não confundir com "min")
     private val bubbleDurationRe = Regex(
-        """(\d{1,2})\s*h\b(?:\s*(?:e\s*)?(\d{1,2})\s*min\b)?|(\d{1,3})\s*min\b""", RegexOption.IGNORE_CASE)
+        """(\d{1,2})\s*h\b(?:\s*(?:e\s*)?(\d{1,2})\s*min\b)?|(\d{1,3})\s*min\p{L}?(?!\p{L})""", RegexOption.IGNORE_CASE)
     private val bubbleDistanceRe = Regex(
-        """(?<![/\d.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*(km|krn|m)\b""", RegexOption.IGNORE_CASE)
+        """(?<![/\d.,~])(\d{1,3}(?:[.,]\d{1,2})?)\s*(km|krn|kn|m(?![\p{L}]))""", RegexOption.IGNORE_CASE)
 
     private class BubbleToken(val value: Double, val l: Int, val t: Int, val r: Int, val b: Int) {
         val cx get() = (l + r) / 2.0
