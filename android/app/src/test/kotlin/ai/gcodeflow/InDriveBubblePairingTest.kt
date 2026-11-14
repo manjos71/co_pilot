@@ -103,4 +103,26 @@ class InDriveBubblePairingTest {
         )
         assertEquals(listOf(9.3 to 21), OfferParser.pairInDriveBubbles(l2).map { it.km to it.min })
     }
+
+    @Test
+    fun regraDaCorAzulEmbarqueLimaoViagem() {
+        // OCR misturou os balões numa linha só: "21 min 8 min" / "7,8 kmSẽ 2,6 km"; a cor decide
+        val lines = listOf(
+            listOf(w("21", 160, 100, 196, 130), w("min", 202, 100, 262, 130), w("8", 352, 100, 368, 130), w("min", 374, 100, 432, 130)),
+            listOf(w("7,8", 152, 152, 200, 182), w("kmSẽ", 206, 152, 290, 182), w("2,6", 344, 152, 390, 182), w("km", 396, 152, 440, 182)),
+            listOf(w("2", 12, 440, 24, 458), w("min.", 28, 440, 72, 458)), // espera do passageiro, fundo do card
+        )
+        val tokens = OfferParser.inDriveLegTokens(lines)
+        assertEquals(listOf('T' to 21.0, 'T' to 8.0, 'T' to 2.0, 'D' to 7.8, 'D' to 2.6), tokens.map { it.kind to it.value }.sortedBy { if (it.first == 'T') 0 else 1 })
+        val colors = tokens.map { tk -> when {
+            tk.kind == 'T' && tk.value == 21.0 -> 'L'
+            tk.kind == 'T' && tk.value == 8.0 -> 'B'
+            tk.kind == 'D' && tk.value == 7.8 -> 'L'
+            tk.kind == 'D' && tk.value == 2.6 -> 'B'
+            else -> null
+        } }
+        assertEquals((2.6 to 8) to (7.8 to 21), OfferParser.assignInDriveLegsByColor(tokens, colors))
+        // Faltou a cor de um dos números: não decide pela cor (cai nas outras regras)
+        assertNull(OfferParser.assignInDriveLegsByColor(tokens, colors.map { if (it == 'L') null else it }))
+    }
 }

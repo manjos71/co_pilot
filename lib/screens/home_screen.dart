@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.palette_rounded,
+                  iconColor: const Color(0xFF3B82F6),
+                  title: 'inDrive pela Cor do Balão (v1.3.60)',
+                  description:
+                      'O que está no retângulo AZUL do mapa é o embarque; no VERDE-LIMÃO, a viagem. Agora essa é a primeira regra para separar tempo e distância de cada trecho, mesmo quando o OCR mistura os dois balões.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.location_on_rounded,
                   iconColor: Neon.lime,
                   title: 'Tarja do inDrive Mais Confiável (v1.3.59)',

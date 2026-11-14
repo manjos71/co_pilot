@@ -1012,7 +1012,22 @@ class OfferAccessibilityService : AccessibilityService() {
                                                 }
                                                 // Endereços do card (embarque … destino) pela posição: alimentam os botões de mapa
                                                 geoAddresses = OfferParser.extractInDriveAddressesByGeometry(wordLines, softwareBitmap.width)
-                                                val bubbles = OfferParser.pairInDriveBubbles(wordLines)
+                                                // 1ª regra: a COR do fundo de cada "N min"/"X km" — azul = embarque, verde-limão = viagem
+                                                val legTokens = OfferParser.inDriveLegTokens(wordLines)
+                                                val tokenColors = legTokens.map { tk ->
+                                                    when (detectBubbleType(softwareBitmap, Rect(tk.nl, tk.nt, tk.nr, tk.nb))) {
+                                                        InDriveBubbleType.BLUE_PICKUP -> 'B'
+                                                        InDriveBubbleType.LIME_TRIP -> 'L'
+                                                        else -> null
+                                                    }
+                                                }
+                                                val byColor = OfferParser.assignInDriveLegsByColor(legTokens, tokenColors)
+                                                if (byColor != null) {
+                                                    blueLeg = byColor.first
+                                                    limeLeg = byColor.second
+                                                    legsVia = "cor"
+                                                }
+                                                val bubbles = if (byColor != null) emptyList() else OfferParser.pairInDriveBubbles(wordLines)
                                                 if (bubbles.size == 2) {
                                                     val hints = bubbles.map { bl ->
                                                         when (detectBubbleType(softwareBitmap, Rect(bl.left, bl.top, bl.right, bl.bottom))) {

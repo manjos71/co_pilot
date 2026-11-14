@@ -153,9 +153,19 @@ object OfferParser {
      * logo abaixo do seu tempo. Com os dois balões lado a lado o OCR devolve "2 min 8 min" e "483 m 2,9 km" em
      * linhas únicas — parear pela ordem do texto trocava os minutos (e às vezes os km) de embarque e viagem.
      */
-    fun pairInDriveBubbles(lines: List<List<OcrWord>>): List<BubbleLeg> {
-        val durations = ArrayList<BubbleToken>()
-        val distances = ArrayList<BubbleToken>()
+    /**
+     * Tempo ou distância lido no mapa do inDrive. [kind] 'T' = minutos, 'D' = km. A caixa do NÚMERO (nl..nb)
+     * fica sempre dentro do balão — é ali que se mede a cor; a caixa inteira pode pegar resto do mapa ("kmSẽ").
+     */
+    data class LegToken(
+        val kind: Char, val value: Double,
+        val nl: Int, val nt: Int, val nr: Int, val nb: Int,
+        val l: Int, val t: Int, val r: Int, val b: Int,
+    )
+
+    /** Todos os "N min" e "X km"/"X m" da tela, com as caixas. */
+    fun inDriveLegTokens(lines: List<List<OcrWord>>): List<LegToken> {
+        val out = ArrayList<LegToken>()
         for (words in lines) {
             if (words.isEmpty()) continue
             val sb = StringBuilder()
@@ -166,10 +176,12 @@ object OfferParser {
                 sb.append(w.text)
             }
             val line = sb.toString()
-            fun token(range: IntRange, value: Double): BubbleToken? {
+            fun token(kind: Char, range: IntRange, value: Double): LegToken? {
                 val hit = words.indices.filter { i -> starts[i] <= range.last && starts[i] + words[i].text.length > range.first }
                 if (hit.isEmpty()) return null
-                return BubbleToken(value, hit.minOf { words[it].left }, hit.minOf { words[it].top },
+                val n = words[hit.first()]
+                return LegToken(kind, value, n.left, n.top, n.right, n.bottom,
+                    hit.minOf { words[it].left }, hit.minOf { words[it].top },
                     hit.maxOf { words[it].right }, hit.maxOf { words[it].bottom })
             }
             for (m in bubbleDurationRe.findAll(line)) {
@@ -177,7 +189,7 @@ object OfferParser {
                     m.groupValues[1].toInt() * 60 + (m.groupValues[2].toIntOrNull() ?: 0)
                 } else m.groupValues[3].toIntOrNull() ?: continue
                 if (mins <= 0) continue
-                token(m.range, mins.toDouble())?.let { durations.add(it) }
+                token('T', m.range, mins.toDouble())?.let { out.add(it) }
             }
             for (m in bubbleDistanceRe.findAll(line)) {
                 val raw = m.groupValues[1]
@@ -186,9 +198,35 @@ object OfferParser {
                 // Ponto decimal perdido pelo OCR ("225 km" → 22,5 km), como em extractLeg
                 if (km in 60.0..999.0 && !raw.contains('.') && !raw.contains(',')) km /= 10.0
                 if (km <= 0.0) continue
-                token(m.range, km)?.let { distances.add(it) }
+                token('D', m.range, km)?.let { out.add(it) }
             }
         }
+        return out
+    }
+
+    /**
+     * Regra da COR: o que está no retângulo AZUL é o embarque, no VERDE-LIMÃO é a viagem. [hints] tem a cor de
+     * cada token ('B' azul, 'L' verde-limão, null = fundo do card/mapa). Decide só se cada cor tiver exatamente
+     * um tempo e uma distância. Retorna (embarque, viagem) ou null.
+     */
+    fun assignInDriveLegsByColor(tokens: List<LegToken>, hints: List<Char?>): Pair<Pair<Double, Int>, Pair<Double, Int>>? {
+        if (tokens.size != hints.size) return null
+        fun one(kind: Char, color: Char): Double? {
+            val v = tokens.indices.filter { tokens[it].kind == kind && hints[it] == color }.map { tokens[it].value }
+            val distinct = v.fold(ArrayList<Double>()) { acc, x -> if (acc.none { abs(it - x) < 0.001 }) acc.add(x); acc }
+            return distinct.singleOrNull()
+        }
+        val bt = one('T', 'B') ?: return null
+        val bd = one('D', 'B') ?: return null
+        val lt = one('T', 'L') ?: return null
+        val ld = one('D', 'L') ?: return null
+        return (bd to bt.toInt()) to (ld to lt.toInt())
+    }
+
+    fun pairInDriveBubbles(lines: List<List<OcrWord>>): List<BubbleLeg> {
+        val all = inDriveLegTokens(lines)
+        val durations = all.filter { it.kind == 'T' }.map { BubbleToken(it.value, it.l, it.t, it.r, it.b) }
+        val distances = all.filter { it.kind == 'D' }.map { BubbleToken(it.value, it.l, it.t, it.r, it.b) }
         // Candidatos (tempo, distância logo abaixo e alinhada); fecha primeiro os pares mais próximos
         val candidates = ArrayList<Triple<Double, BubbleToken, BubbleToken>>()
         for (d in durations) for (k in distances) {
