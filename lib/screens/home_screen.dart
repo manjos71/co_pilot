@@ -419,9 +419,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 _whatsNewItem(
                   icon: Icons.wifi_tethering_rounded,
                   iconColor: const Color(0xFFFFDD00),
-                  title: '99 Volta a Ler na Hora (v1.3.61)',
+                  title: '99 Volta a Ler na Hora (v1.3.63)',
                   description:
-                      'Com a 99 offline a leitura fica mais espaçada (8 s), mas ao tocar em Conectar, trocar de tela ou chegar notificação da 99 ela volta imediatamente — nenhuma oferta espera a pausa.',
+                      'Com a 99 offline a leitura fica mais espaçada (8 s); ao tocar em Conectar, trocar de tela, chegar notificação da 99 ou aparecer "Buscando" (online) ela volta ao normal na hora — nenhuma oferta espera a pausa.',
                 ),
                 const SizedBox(height: 10),
                 _whatsNewItem(

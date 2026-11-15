@@ -1194,6 +1194,9 @@ class OfferAccessibilityService : AccessibilityService() {
 
     @Volatile
     private var offline99Until = 0L
+    /** Último estado lido da 99: true com "Conectar" na tela, false ao ver "Buscando". */
+    @Volatile
+    private var is99Offline = false
     @Volatile
     private var lastInDriveDiagLine: String? = null
     @Volatile
@@ -1493,8 +1496,14 @@ class OfferAccessibilityService : AccessibilityService() {
                                                         DiagLog.log("99-OCR", "99 offline (Conectar): leitura reduzida a 1 a cada 8 s")
                                                     }
                                                     offline99Until = System.currentTimeMillis() + 8_000L
+                                                    is99Offline = true
                                                 } else {
                                                     offline99Until = 0L
+                                                    // "Conectar" → "Buscando": a 99 ficou ONLINE — leitura normal a partir de agora
+                                                    if (is99Offline && ocrTexts.any { it.contains("buscando", ignoreCase = true) }) {
+                                                        is99Offline = false
+                                                        DiagLog.log("99-OCR", "99 online (Buscando): leitura normal")
+                                                    }
                                                 }
                                                 if (!offline99) DiagLog.log("99-OCR", if (parsedOffer != null) {
                                                     "OFERTA R$ ${parsedOffer.price} ${parsedOffer.pickupKm}km/${parsedOffer.pickupMin}min + ${parsedOffer.tripKm}km/${parsedOffer.tripMin}min | ${ocrTexts.take(40)}"
