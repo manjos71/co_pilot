@@ -366,6 +366,11 @@ class OfferAccessibilityService : AccessibilityService() {
 
         val platformKey = source.lowercase().trim()
 
+        if (platformKey == "uber" && event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
+            event.text.any { it.toString().trim().equals("Ficar offline", ignoreCase = true) }) {
+            IdleWatcher.setOnline("Uber", false)
+        }
+
         // 99 offline: toque (ex.: "Conectar"), troca de tela ou notificação da 99 libera a leitura na hora
         if (platformKey == "99" && (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
                 event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
@@ -712,6 +717,11 @@ class OfferAccessibilityService : AccessibilityService() {
             // Cancelamento (motorista ou passageiro) em qualquer plataforma
             val joinedLower = texts.joinToString(" | ").lowercase()
             if (isCanceledNotice(joinedLower)) handleCanceled(source, joinedLower)
+            if (source.equals("Uber", ignoreCase = true)) {
+                if (joinedLower.contains("você está online") || joinedLower.contains("voce esta online") ||
+                    joinedLower.contains("procurando viagens")) IdleWatcher.setOnline("Uber", true)
+                else if (joinedLower.contains("você está offline") || joinedLower.contains("voce esta offline")) IdleWatcher.setOnline("Uber", false)
+            }
             if (joinedLower.contains("aconteceu alguma coisa")) {
                 lastCancelFlowAt[source.lowercase().trim()] = System.currentTimeMillis()
             }
@@ -1497,6 +1507,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     }
                                                     offline99Until = System.currentTimeMillis() + 8_000L
                                                     is99Offline = true
+                                                    IdleWatcher.setOnline("99", false)
                                                 } else {
                                                     offline99Until = 0L
                                                     // "Conectar" → "Buscando": a 99 ficou ONLINE — leitura normal a partir de agora
@@ -1504,6 +1515,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                                         is99Offline = false
                                                         DiagLog.log("99-OCR", "99 online (Buscando): leitura normal")
                                                     }
+                                                    if (ocrTexts.any { it.contains("buscando", ignoreCase = true) }) IdleWatcher.setOnline("99", true)
                                                 }
                                                 if (!offline99) DiagLog.log("99-OCR", if (parsedOffer != null) {
                                                     "OFERTA R$ ${parsedOffer.price} ${parsedOffer.pickupKm}km/${parsedOffer.pickupMin}min + ${parsedOffer.tripKm}km/${parsedOffer.tripMin}min | ${ocrTexts.take(40)}"

@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.hourglass_bottom_rounded,
+                  iconColor: Neon.amber,
+                  title: '"Sem Corridas" Só Online (v1.3.64)',
+                  description:
+                      'O popup de tempo sem corridas só conta enquanto alguma plataforma estiver online (Uber: "Você está online"/"Procurando viagens"; 99: "Buscando"). Com tudo offline o relógio fica parado e recomeça ao ficar online.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.touch_app_rounded,
                   iconColor: Neon.lime,
                   title: 'Botão Flutuante do GPS no Celular (v1.3.62)',

@@ -37,6 +37,28 @@ object IdleWatcher {
         handler.removeCallbacks(tick)
     }
 
+    /** Estado lido de cada plataforma: true online, false offline. Sem leitura = desconhecido. */
+    private val online = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    /**
+     * Uber "Você está online"/"Procurando viagens", 99 "Buscando" = online; Uber "Você está offline"/"Ficar
+     * offline", 99 "Conectar" = offline. O tempo sem corridas só conta com alguma plataforma online.
+     */
+    fun setOnline(platform: String, isOnline: Boolean) {
+        val key = platform.lowercase()
+        val prev = online.put(key, isOnline)
+        if (prev != isOnline) {
+            DiagLog.log("IDLE", "$platform ${if (isOnline) "ONLINE" else "offline"}")
+            // Ficou online agora: a contagem começa daqui, não do tempo em que estava desligado
+            if (isOnline && !anyOnlineExcept(key)) lastActivityAt = System.currentTimeMillis()
+        }
+    }
+
+    private fun anyOnlineExcept(key: String) = online.any { (k, v) -> k != key && v }
+
+    /** Todas as plataformas com estado conhecido estão offline (e há pelo menos uma conhecida). */
+    private fun allKnownOffline() = online.isNotEmpty() && online.values.none { it }
+
     /** Oferta lida ou corrida em andamento: zera a contagem. */
     fun markActivity() {
         lastActivityAt = System.currentTimeMillis()
@@ -52,6 +74,12 @@ object IdleWatcher {
         val s = store?.settings() ?: return
         if (!s.idlePopupEnabled || popupOpen) return
         val now = System.currentTimeMillis()
+        // Plataformas desligadas: não é "tempo sem corridas" — o relógio fica parado
+        if (allKnownOffline()) {
+            lastActivityAt = now
+            lastPopupAt = 0L
+            return
+        }
         val intervalMs = s.idlePopupMinutes * 60_000L
         if (now - lastActivityAt < intervalMs) return
         // Já mostrou neste período: só repete se a opção estiver ligada e passou mais um intervalo
