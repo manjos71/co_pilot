@@ -366,6 +366,13 @@ class OfferAccessibilityService : AccessibilityService() {
 
         val platformKey = source.lowercase().trim()
 
+        // 99 offline: toque (ex.: "Conectar"), troca de tela ou notificação da 99 libera a leitura na hora
+        if (platformKey == "99" && (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+                event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED)) {
+            offline99Until = 0L
+        }
+
         // 1. DETECÇÃO IMEDIATA DE CLIQUE EM "RECUSAR" OU "ACEITAR" ("Tenho interesse", "X", etc):
         // Destrói a tarja no exato instante do toque (0ms) sem esperar o timer de scan!
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
@@ -414,7 +421,9 @@ class OfferAccessibilityService : AccessibilityService() {
         if (source.equals("99", ignoreCase = true) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val nowOcr = System.currentTimeMillis()
             val ocrDismissedUntil = dismissedUntil["99"] ?: 0L
-            // 99 offline (botão "Conectar" na tela): não há oferta possível, então lê só a cada 15 s
+            // 99 offline (botão "Conectar" na tela): sem oferta possível, lê só a cada 8 s. Qualquer toque na 99
+            // (ex.: "Conectar"), troca de tela ou notificação dela libera a leitura NA HORA — uma oferta que chegue
+            // logo depois de ficar online não pode esperar a pausa.
             if (nowOcr >= ocrDismissedUntil && nowOcr >= offline99Until) {
                 if (!isScanning99Ocr && (nowOcr - last99OcrScanAt > 350L)) {
                     last99OcrScanAt = nowOcr
@@ -1481,9 +1490,9 @@ class OfferAccessibilityService : AccessibilityService() {
                                                 if (offline99) {
                                                     hasPending99Scan = false
                                                     if (System.currentTimeMillis() >= offline99Until + 60_000L) {
-                                                        DiagLog.log("99-OCR", "99 offline (Conectar): leitura reduzida a 1 a cada 15 s")
+                                                        DiagLog.log("99-OCR", "99 offline (Conectar): leitura reduzida a 1 a cada 8 s")
                                                     }
-                                                    offline99Until = System.currentTimeMillis() + 15_000L
+                                                    offline99Until = System.currentTimeMillis() + 8_000L
                                                 } else {
                                                     offline99Until = 0L
                                                 }

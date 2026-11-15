@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.wifi_tethering_rounded,
+                  iconColor: const Color(0xFFFFDD00),
+                  title: '99 Volta a Ler na Hora (v1.3.61)',
+                  description:
+                      'Com a 99 offline a leitura fica mais espaçada (8 s), mas ao tocar em Conectar, trocar de tela ou chegar notificação da 99 ela volta imediatamente — nenhuma oferta espera a pausa.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.palette_rounded,
                   iconColor: const Color(0xFF3B82F6),
                   title: 'inDrive pela Cor do Balão (v1.3.60)',
