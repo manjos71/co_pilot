@@ -96,6 +96,7 @@ object RideRelay {
                 val removed = RideBuffer.remove(app, req.optLong("id"))
                 DiagLog.log("CORRIDA-LINK", "cancelamento recebido: ${if (removed) "endereços apagados" else "corrida não estava na fila"}")
                 if (RideBuffer.isEmpty(app)) cancelNotification(app)
+                RideBubble.refresh(app, popupVisible = false)
                 true
             }
             else -> false
@@ -194,10 +195,20 @@ object RideBuffer {
         prune(o)
         val arr = rides(o)
         val id = req.optLong("id")
-        val addresses = req.optJSONArray("addresses") ?: JSONArray()
+        var addresses = req.optJSONArray("addresses") ?: JSONArray()
+        val now = System.currentTimeMillis()
         for (i in 0 until arr.length()) {
             val r = arr.getJSONObject(i)
-            if (r.optLong("id") != id) continue
+            // Mesma corrida vinda 2x (o tablet registrou o aceite em 2 cards: mesma plataforma e valor, poucos
+            // minutos): não duplica na fila — fica a versão com mais endereços
+            val sameRide = r.optLong("id") == id || (
+                r.optString("source").equals(req.optString("source"), ignoreCase = true) &&
+                    kotlin.math.abs(r.optDouble("price", -1.0) - req.optDouble("price", -2.0)) < 0.5 &&
+                    now - r.optLong("receivedAt", 0L) < 15 * 60_000L)
+            if (!sameRide) continue
+            val oldAddrCount = r.optJSONArray("addresses")?.length() ?: 0
+            if (r.optLong("id") != id && addresses.length() < oldAddrCount) addresses = r.optJSONArray("addresses")!!
+            r.put("id", id)
             // Mesma corrida reenviada (endereços atualizados): mantém o que já foi enviado ao GPS
             val oldSent = r.optJSONArray("sent")
             val oldAddr = r.optJSONArray("addresses")

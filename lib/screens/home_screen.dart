@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.touch_app_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Botão Flutuante do GPS no Celular (v1.3.62)',
+                  description:
+                      'Depois de enviar o embarque ao GPS, um botão "GPS 2/3" fica por cima do mapa no celular: toque para voltar aos endereços de parada e destino (arraste para mudar de lugar). A mesma corrida recebida duas vezes não se repete mais na fila.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.wifi_tethering_rounded,
                   iconColor: const Color(0xFFFFDD00),
                   title: '99 Volta a Ler na Hora (v1.3.61)',

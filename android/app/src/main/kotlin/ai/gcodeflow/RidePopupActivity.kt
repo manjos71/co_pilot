@@ -47,11 +47,14 @@ class RidePopupActivity : Activity() {
     override fun onResume() {
         super.onResume()
         RideBuffer.listener = { render() }
+        RideBubble.refresh(this, popupVisible = true)
         render()
     }
 
     override fun onPause() {
-        RideBuffer.listener = null
+        // Popup saiu da frente (GPS abriu): o botão flutuante traz ele de volta para os outros endereços
+        RideBuffer.listener = { RideBubble.refresh(this, popupVisible = false) }
+        RideBubble.refresh(this, popupVisible = false)
         super.onPause()
     }
 
