@@ -159,6 +159,23 @@ class OfferAccessibilityService : AccessibilityService() {
                 }.start()
                 return
             }
+            if (action == "ai.gcodeflow.HISTORY_FIX") {
+                // Diagnóstico: corrige um card do histórico (mesmos campos da edição)
+                // adb shell am broadcast -a ai.gcodeflow.HISTORY_FIX -p ai.gcodeflow.copilot --el time N --el tripEndedAt MS --es note "…" --es pickupAddress "…"
+                val time = intent.getLongExtra("time", 0L)
+                if (time > 0L) ioExecutor.execute {
+                    val m = HashMap<String, Any?>()
+                    for (k in listOf("acceptedAt", "arrivedAt", "tripStartedAt", "tripEndedAt")) {
+                        if (intent.hasExtra(k)) m[k] = intent.getLongExtra(k, 0L)
+                    }
+                    for (k in listOf("note", "pickupAddress", "dropoffAddress")) {
+                        intent.getStringExtra(k)?.let { m[k] = it }
+                    }
+                    val ok = store.updateHistoryItem(time, m)
+                    DiagLog.log("HISTORICO", "correção do card $time ${m.keys}: ${if (ok) "ok" else "não encontrado"}")
+                }
+                return
+            }
             if (action == "ai.gcodeflow.RIDE_TEST") {
                 // Diagnóstico: envia ao celular a corrida do histórico com "time" (ou a última com endereços);
                 // com --ez cancel true, manda apagá-la da fila.
@@ -275,6 +292,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 addAction("ai.gcodeflow.NOTIFY_ACCEPTED_ITEM")
                 addAction("ai.gcodeflow.LINK_TEST")
                 addAction("ai.gcodeflow.RIDE_TEST")
+                addAction("ai.gcodeflow.HISTORY_FIX")
                 addAction("ai.gcodeflow.CANCEL_NOTIFICATION")
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -728,6 +746,8 @@ class OfferAccessibilityService : AccessibilityService() {
             }
             // Chegada ao embarque pode aparecer em qualquer tela da corrida (ex: Uber "Embarque em ...")
             if (isArrivedScreen(texts)) handleArrivedScreen(source)
+            // Pedido do PIN do passageiro (Uber/99): substitui "Iniciar viagem" — é o INÍCIO da viagem
+            if (!isInDrive && texts.any { OfferParser.isPinRequest(it) }) handlePinRequest(source, texts)
             if (isTripEndedScreen(texts, source)) {
                 handleTripEndedScreen(source)
                 if (isInDrive) inDriveFinishButtonSeenAt = 0L
@@ -1566,6 +1586,9 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     if (isArrivedScreen(ocrTexts)) {
                                                         mainHandler.post { handleArrivedScreen("99") }
                                                     }
+                                                    if (ocrTexts.any { OfferParser.isPinRequest(it) }) {
+                                                        mainHandler.post { handlePinRequest("99", ocrTexts) }
+                                                    }
                                                     if (isTripEndedScreen(ocrTexts, "99")) {
                                                         mainHandler.post { handleTripEndedScreen("99") }
                                                     } else if (isTripInProgressScreen(ocrTexts, "99")) {
@@ -1729,7 +1752,8 @@ class OfferAccessibilityService : AccessibilityService() {
         if (allClickTexts.any { matchesArrived(it) }) {
             val arrivedAt = System.currentTimeMillis()
             lastArrivedHandledAt[platformKey] = arrivedAt
-            store.markArrived(source, arrivedAt, "clique")
+            val okArr = store.markArrived(source, arrivedAt, "clique")
+            DiagLog.log("ETAPA", "$source: toque em chegada → ${if (okArr) "chegada registrada" else "sem corrida aceita para marcar"}")
             return
         }
         if (allClickTexts.any { matchesTripStart(it) }) {
@@ -1737,6 +1761,7 @@ class OfferAccessibilityService : AccessibilityService() {
             lastTripStartHandledAt[platformKey] = startedAt
             lastTripScreenAt[platformKey] = startedAt
             val startedItem = store.markTripStarted(source, startedAt, "clique")
+            DiagLog.log("ETAPA", "$source: toque em iniciar → ${if (startedItem != null) "início registrado" else "nenhuma corrida aceita sem início"}")
             // Reserva: a notificação sai no INÍCIO da corrida (o aceite foi registrado sem notificar)
             if (startedItem != null && store.isReservation(startedItem)) {
                 notifyAcceptedRide(platformKey, source, startedItem)
@@ -1946,7 +1971,10 @@ class OfferAccessibilityService : AccessibilityService() {
         if (now - (lastArrivedHandledAt[platformKey] ?: 0L) <= 10_000L) return
         lastArrivedHandledAt[platformKey] = now
         ioExecutor.execute {
-            try { store.markArrived(source, now, "tela") } catch (_: Exception) {}
+            try {
+                val okArr = store.markArrived(source, now, "tela")
+                if (okArr) DiagLog.log("ETAPA", "$source: tela de chegada → chegada registrada")
+            } catch (_: Exception) {}
         }
     }
 
@@ -2117,6 +2145,9 @@ class OfferAccessibilityService : AccessibilityService() {
                 s.contains("concluir viagem") ||
                 s.contains("concluir corrida") ||
                 s.contains("deixar passageir") ||
+                // Uber: "Deixar Thiago" / "Desembarque de Thiago" durante a viagem
+                (s.startsWith("deixar ") && s.length <= 40) ||
+                s.startsWith("desembarque de") ||
                 s.contains("a caminho do destino") ||
                 s.contains("levando passageir") ||
                 s == "em viagem" ||
@@ -2425,6 +2456,16 @@ class OfferAccessibilityService : AccessibilityService() {
      * Tela de corrida EM VIAGEM (passageiro a bordo: "Finalizar viagem", "Encerrar viagem"...).
      * Registra o INÍCIO caso o clique em "Iniciar viagem" não tenha sido capturado (ex: botão de deslizar).
      */
+    /** PIN do passageiro pedido: chegada (se faltou) + INÍCIO da viagem. */
+    private fun handlePinRequest(source: String, texts: List<String>) {
+        val platformKey = source.lowercase().trim()
+        val now = System.currentTimeMillis()
+        if (now - (lastTripStartHandledAt[platformKey] ?: 0L) < 10_000L) return
+        DiagLog.log("ETAPA", "$source: pedido de PIN do passageiro (${texts.firstOrNull { OfferParser.isPinRequest(it) }?.take(60)}) → início da viagem")
+        handleArrivedScreen(source)
+        handleTripInProgressScreen(source)
+    }
+
     private fun handleTripInProgressScreen(source: String) {
         val platformKey = source.lowercase().trim()
         val now = System.currentTimeMillis()
@@ -2440,6 +2481,7 @@ class OfferAccessibilityService : AccessibilityService() {
         ioExecutor.execute {
             try {
                 val startedItem = store.markTripStarted(source, now, "tela")
+                if (startedItem != null) DiagLog.log("ETAPA", "$source: tela de viagem em andamento → início registrado")
                 if (startedItem != null && store.isReservation(startedItem)) {
                     notifyAcceptedRide(platformKey, source, startedItem)
                 }

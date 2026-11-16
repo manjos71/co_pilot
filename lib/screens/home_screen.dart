@@ -411,9 +411,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 _whatsNewItem(
                   icon: Icons.star_rate_rounded,
                   iconColor: Neon.amber,
-                  title: 'Realizada = Pedido de Avaliação (v1.3.71)',
+                  title: 'Realizada = Pedido de Avaliação (v1.3.72)',
                   description:
-                      'Uma corrida só é dada como realizada quando a plataforma pede a avaliação do passageiro. Toque em Finalizar/Encerrar, "Viagem concluída", recibo ou ganhos não encerram mais a corrida.',
+                      'Uma corrida só é dada como realizada quando a plataforma pede a avaliação do passageiro (inclui "Como foi sua viagem…" e "Avalie o usuário" da Uber). O pedido do PIN do passageiro (Uber/99) marca o início da viagem. Toque em Finalizar/Encerrar, "Viagem concluída", recibo ou ganhos não encerram mais a corrida. Menu do card do histórico agora rola sem cortar.',
                 ),
                 const SizedBox(height: 10),
                 _whatsNewItem(

@@ -590,7 +590,11 @@ object OfferParser {
         }
 
         // Extrai endereços de embarque e destino para notificações estilo Zeca e Street View
-        val (pickupAddr, dropoffAddr) = extractAddresses(texts, source)
+        // "Rua Laranjal, Bela Vista, Guarulhos, 1 parada": a contagem de paradas não faz parte do endereço
+        val stopTagRe = Regex(""",?\s*\+?\s*\d\s*paradas?\b\.?""", RegexOption.IGNORE_CASE)
+        val (pickupAddr, dropoffAddr) = extractAddresses(texts, source).let { (p, d) ->
+            p?.replace(stopTagRe, "")?.trim(' ', ',') to d?.replace(stopTagRe, "")?.trim(' ', ',')
+        }
 
         return Offer(
             source = source,
@@ -608,9 +612,22 @@ object OfferParser {
         )
     }
 
+    private val pinRequestRe = Regex(
+        """\bpin\s+d[oa]\s+(?:passageir|usu[aá]ri|cliente)|(?:digite|insira|inserir|informe|pe[cç]a|solicite|pedir|confirme|confirmar)\s+(?:o\s+)?(?:pin|c[oó]digo)\b|""" +
+            """c[oó]digo\s+d[oa]\s+(?:passageir|usu[aá]ri|cliente)|\bpin\s+de\s+(?:4|quatro)\s+d[ií]gitos|^pin\s+de\s+(?:seguran[cç]a|verifica[cç][aã]o)""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * Uber e 99 pedem, em algumas viagens, o PIN do passageiro — que substitui o botão "Iniciar viagem".
+     * O pedido do PIN marca o INÍCIO da viagem (o passageiro está no carro).
+     */
+    fun isPinRequest(text: String): Boolean = pinRequestRe.containsMatchIn(text.trim())
+
     private val ratingRequestRe = Regex(
-        """avaliar\s+(?:o\s+|a\s+)?passageir|avalie\s+(?:o\s+|a\s+|seu\s+|sua\s+)?passageir|^avalie\b|^avaliar\s+[oa]\b|""" +
-            """como\s+foi\s+(?:a\s+viagem|a\s+corrida|o\s+passageir|a\s+passageir)|\bd[eê]\s+uma\s+nota\b|""" +
+        """avalia(?:r|e)\s+(?:o\s+|a\s+|seu\s+|sua\s+)?(?:passageir|usu[aá]ri|cliente)|^avalie\b|^avaliar\s+[oa]\b|""" +
+            // Uber: "Como foi sua viagem com X?"; 99/inDrive: "Como foi a corrida/viagem"
+            """como\s+foi\s+(?:a\s+|sua\s+)?(?:viagem|corrida)|como\s+foi\s+(?:o|a)\s+(?:passageir|usu[aá]ri)|\bd[eê]\s+uma\s+nota\b|""" +
             """qual\s+(?:a\s+)?(?:sua\s+)?nota\s+para""",
         RegexOption.IGNORE_CASE,
     )

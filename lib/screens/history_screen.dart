@@ -50,7 +50,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
     try {
       final h = await Native.getHistory();
       // Cards manuais (corrida/bônus) sempre aparecem; ofertas lidas abaixo de R$ 4 são ruído de leitura
-      if (mounted) setState(() => _items = h.where((o) => o.manual || o.isBonus || o.price >= 4.0).toList());
+      if (mounted)
+        setState(() => _items =
+            h.where((o) => o.manual || o.isBonus || o.price >= 4.0).toList());
     } catch (_) {}
   }
 
@@ -75,9 +77,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
     setState(() => _isSyncing = true);
     try {
       final s = await Native.getSettings();
-      final res = await Native.syncHistory(method: s.syncMethod, peerIp: s.peerSyncIp);
+      final res =
+          await Native.syncHistory(method: s.syncMethod, peerIp: s.peerSyncIp);
       final ok = (res['success'] as bool?) ?? false;
-      final msg = (res['message'] as String?) ?? (ok ? 'Sincronizado!' : 'Falha na sincronização.');
+      final msg = (res['message'] as String?) ??
+          (ok ? 'Sincronizado!' : 'Falha na sincronização.');
       await _load();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -91,7 +95,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Erro ao sincronizar: $e'), backgroundColor: Neon.red),
+          SnackBar(
+              content: Text('Erro ao sincronizar: $e'),
+              backgroundColor: Neon.red),
         );
       }
     } finally {
@@ -101,7 +107,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   bool _matchesPlatform(OfferRecord o) {
     if (_selectedPlatforms.isEmpty) return true;
-    return _selectedPlatforms.any((p) => o.source.toLowerCase() == p.toLowerCase());
+    return _selectedPlatforms
+        .any((p) => o.source.toLowerCase() == p.toLowerCase());
   }
 
   bool _matchesStatus(OfferRecord o, String statusId) {
@@ -123,10 +130,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
       case 'unwanted':
         return o.overallStatus.toUpperCase() == 'PURPLE' ||
             (o.matchedBlacklist != null && o.matchedBlacklist!.isNotEmpty) ||
-            (o.badReason != null && o.badReason!.toLowerCase().contains('indesejado'));
+            (o.badReason != null &&
+                o.badReason!.toLowerCase().contains('indesejado'));
       case 'long_pickup':
         return o.overallStatus.toUpperCase() == 'BROWN' ||
-            (o.badReason != null && o.badReason!.toLowerCase().contains('embarque distante'));
+            (o.badReason != null &&
+                o.badReason!.toLowerCase().contains('embarque distante'));
       case 'accepted':
         return o.accepted;
       case 'completed':
@@ -143,9 +152,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   // Contadores de plataformas
   int get _countPlatformAll => _items.length;
-  int get _countUber => _items.where((o) => o.source.toLowerCase() == 'uber').length;
-  int get _count99 => _items.where((o) => o.source.toLowerCase() == '99').length;
-  int get _countInDrive => _items.where((o) => o.source.toLowerCase() == 'indrive').length;
+  int get _countUber =>
+      _items.where((o) => o.source.toLowerCase() == 'uber').length;
+  int get _count99 =>
+      _items.where((o) => o.source.toLowerCase() == '99').length;
+  int get _countInDrive =>
+      _items.where((o) => o.source.toLowerCase() == 'indrive').length;
 
   // Contador de status considerando as plataformas selecionadas
   int _countForStatus(String statusId) {
@@ -182,9 +194,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
             if (id == 'all') {
               _selectedPlatforms.clear();
             } else {
-              final exists = _selectedPlatforms.any((p) => p.toLowerCase() == id.toLowerCase());
+              final exists = _selectedPlatforms
+                  .any((p) => p.toLowerCase() == id.toLowerCase());
               if (exists) {
-                _selectedPlatforms.removeWhere((p) => p.toLowerCase() == id.toLowerCase());
+                _selectedPlatforms
+                    .removeWhere((p) => p.toLowerCase() == id.toLowerCase());
               } else {
                 _selectedPlatforms.add(id);
               }
@@ -195,7 +209,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           decoration: BoxDecoration(
-            color: isSelected ? activeColor.withValues(alpha: 0.18) : Neon.surfaceHi,
+            color: isSelected
+                ? activeColor.withValues(alpha: 0.18)
+                : Neon.surfaceHi,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
               color: isSelected ? activeColor : Colors.white12,
@@ -206,7 +222,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (icon != null) ...[
-                Icon(icon, size: 14, color: isSelected ? activeColor : Neon.textDim),
+                Icon(icon,
+                    size: 14, color: isSelected ? activeColor : Neon.textDim),
                 const SizedBox(width: 5),
               ],
               Text(
@@ -221,14 +238,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
-                  color: isSelected ? activeColor : Colors.white.withValues(alpha: 0.08),
+                  color: isSelected
+                      ? activeColor
+                      : Colors.white.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
                   '$count',
                   style: TextStyle(
                     color: isSelected
-                        ? (activeColor.computeLuminance() > 0.4 ? Colors.black : Colors.white)
+                        ? (activeColor.computeLuminance() > 0.4
+                            ? Colors.black
+                            : Colors.white)
                         : Neon.textDim,
                     fontSize: 10.5,
                     fontWeight: FontWeight.w900,
@@ -273,7 +294,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
-            color: isSelected ? activeColor.withValues(alpha: 0.22) : Neon.surfaceHi,
+            color: isSelected
+                ? activeColor.withValues(alpha: 0.22)
+                : Neon.surfaceHi,
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
               color: isSelected ? activeColor : Colors.white12,
@@ -284,7 +307,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (icon != null) ...[
-                Icon(icon, size: 14, color: isSelected ? activeColor : Neon.textDim),
+                Icon(icon,
+                    size: 14, color: isSelected ? activeColor : Neon.textDim),
                 const SizedBox(width: 4),
               ],
               Text(
@@ -299,14 +323,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
-                  color: isSelected ? activeColor : Colors.white.withValues(alpha: 0.08),
+                  color: isSelected
+                      ? activeColor
+                      : Colors.white.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
                   '$count',
                   style: TextStyle(
                     color: isSelected
-                        ? (activeColor.computeLuminance() > 0.4 ? Colors.black : Colors.white)
+                        ? (activeColor.computeLuminance() > 0.4
+                            ? Colors.black
+                            : Colors.white)
                         : Neon.textDim,
                     fontSize: 10.5,
                     fontWeight: FontWeight.w900,
@@ -334,7 +362,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             duration: const Duration(seconds: 2),
-            backgroundColor: newStatus ? const Color(0xFF15803D) : const Color(0xFF374151),
+            backgroundColor:
+                newStatus ? const Color(0xFF15803D) : const Color(0xFF374151),
             content: Row(
               children: [
                 Icon(
@@ -344,7 +373,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 ),
                 const SizedBox(width: 10),
                 Text(
-                  newStatus ? '✓ Corrida marcada como ACEITA!' : 'Marcação de aceite removida.',
+                  newStatus
+                      ? '✓ Corrida marcada como ACEITA!'
+                      : 'Marcação de aceite removida.',
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
               ],
@@ -358,101 +389,147 @@ class _HistoryScreenState extends State<HistoryScreen> {
   Future<void> _showItemOptions(OfferRecord item) async {
     final action = await showModalBottomSheet<String>(
       context: context,
+      isScrollControlled:
+          true, // muitas opções: rola em vez de estourar (overflow de 151 px)
       backgroundColor: Neon.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 40,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 12),
-                decoration: BoxDecoration(
-                  color: Colors.white24,
-                  borderRadius: BorderRadius.circular(2),
+        child: ConstrainedBox(
+          constraints:
+              BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.85),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 40,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 12),
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
                 ),
-              ),
-              if (!item.isBonus) ListTile(
-                leading: Icon(
-                  item.accepted ? Icons.check_circle : Icons.check_circle_outline,
-                  color: const Color(0xFF22C55E),
-                  size: 24,
-                ),
-                title: Text(
-                  item.accepted ? 'Desmarcar Corrida Aceita' : 'Marcar como Corrida Aceita',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                ),
-                subtitle: Text(
-                  item.accepted ? 'Remover status de aceita' : 'Registrar que esta corrida foi realizada',
-                  style: const TextStyle(color: Neon.textDim, fontSize: 12),
-                ),
-                onTap: () => Navigator.pop(ctx, 'toggle'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.edit_rounded, color: Neon.cyan, size: 24),
-                title: Text(item.isBonus ? 'Editar Bônus' : 'Editar Corrida',
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                subtitle: const Text('Valor, trechos, endereços, horários e observação',
-                    style: TextStyle(color: Neon.textDim, fontSize: 12)),
-                onTap: () => Navigator.pop(ctx, 'edit'),
-              ),
-              if ((item.pickupAddress ?? '').isNotEmpty)
+                if (!item.isBonus)
+                  ListTile(
+                    leading: Icon(
+                      item.accepted
+                          ? Icons.check_circle
+                          : Icons.check_circle_outline,
+                      color: const Color(0xFF22C55E),
+                      size: 24,
+                    ),
+                    title: Text(
+                      item.accepted
+                          ? 'Desmarcar Corrida Aceita'
+                          : 'Marcar como Corrida Aceita',
+                      style: const TextStyle(
+                          fontWeight: FontWeight.bold, fontSize: 14),
+                    ),
+                    subtitle: Text(
+                      item.accepted
+                          ? 'Remover status de aceita'
+                          : 'Registrar que esta corrida foi realizada',
+                      style: const TextStyle(color: Neon.textDim, fontSize: 12),
+                    ),
+                    onTap: () => Navigator.pop(ctx, 'toggle'),
+                  ),
                 ListTile(
-                  leading: const Icon(Icons.send_to_mobile_rounded, color: Neon.lime, size: 24),
-                  title: const Text('Embarque → GPS do celular', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                  subtitle: Text(item.pickupAddress!, maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Neon.textDim, fontSize: 12)),
-                  onTap: () => Navigator.pop(ctx, 'gps_pickup'),
-                ),
-              if ((item.dropoffAddress ?? '').isNotEmpty)
-                ListTile(
-                  leading: const Icon(Icons.send_to_mobile_rounded, color: Neon.magenta, size: 24),
-                  title: const Text('Destino → GPS do celular', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                  subtitle: Text(item.dropoffAddress!, maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Neon.textDim, fontSize: 12)),
-                  onTap: () => Navigator.pop(ctx, 'gps_dropoff'),
-                ),
-              if ((item.pickupAddress ?? '').isNotEmpty || (item.dropoffAddress ?? '').isNotEmpty)
-                ListTile(
-                  leading: const Icon(Icons.streetview_rounded, color: Neon.amber, size: 24),
-                  title: const Text('Street View no outro aparelho', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                  subtitle: const Text('Abre o local de embarque no mapa do aparelho ligado',
+                  leading: const Icon(Icons.edit_rounded,
+                      color: Neon.cyan, size: 24),
+                  title: Text(item.isBonus ? 'Editar Bônus' : 'Editar Corrida',
+                      style: const TextStyle(
+                          fontWeight: FontWeight.bold, fontSize: 14)),
+                  subtitle: const Text(
+                      'Valor, trechos, endereços, horários e observação',
                       style: TextStyle(color: Neon.textDim, fontSize: 12)),
-                  onTap: () => Navigator.pop(ctx, 'map_peer'),
+                  onTap: () => Navigator.pop(ctx, 'edit'),
                 ),
-              if (!item.isBonus && item.accepted)
+                if ((item.pickupAddress ?? '').isNotEmpty)
+                  ListTile(
+                    leading: const Icon(Icons.send_to_mobile_rounded,
+                        color: Neon.lime, size: 24),
+                    title: const Text('Embarque → GPS do celular',
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 14)),
+                    subtitle: Text(item.pickupAddress!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style:
+                            const TextStyle(color: Neon.textDim, fontSize: 12)),
+                    onTap: () => Navigator.pop(ctx, 'gps_pickup'),
+                  ),
+                if ((item.dropoffAddress ?? '').isNotEmpty)
+                  ListTile(
+                    leading: const Icon(Icons.send_to_mobile_rounded,
+                        color: Neon.magenta, size: 24),
+                    title: const Text('Destino → GPS do celular',
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 14)),
+                    subtitle: Text(item.dropoffAddress!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style:
+                            const TextStyle(color: Neon.textDim, fontSize: 12)),
+                    onTap: () => Navigator.pop(ctx, 'gps_dropoff'),
+                  ),
+                if ((item.pickupAddress ?? '').isNotEmpty ||
+                    (item.dropoffAddress ?? '').isNotEmpty)
+                  ListTile(
+                    leading: const Icon(Icons.streetview_rounded,
+                        color: Neon.amber, size: 24),
+                    title: const Text('Street View no outro aparelho',
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 14)),
+                    subtitle: const Text(
+                        'Abre o local de embarque no mapa do aparelho ligado',
+                        style: TextStyle(color: Neon.textDim, fontSize: 12)),
+                    onTap: () => Navigator.pop(ctx, 'map_peer'),
+                  ),
+                if (!item.isBonus && item.accepted)
+                  ListTile(
+                    leading: Icon(
+                      item.isCanceled
+                          ? Icons.undo_rounded
+                          : Icons.cancel_outlined,
+                      color: const Color(0xFFF87171),
+                      size: 24,
+                    ),
+                    title: Text(
+                      item.isCanceled
+                          ? 'Desmarcar Cancelamento'
+                          : 'Marcar como Cancelada',
+                      style: const TextStyle(
+                          fontWeight: FontWeight.bold, fontSize: 14),
+                    ),
+                    subtitle: const Text('Corrida aceita que foi cancelada',
+                        style: TextStyle(color: Neon.textDim, fontSize: 12)),
+                    onTap: () => Navigator.pop(ctx, 'cancel'),
+                  ),
+                if (!item.isBonus) const Divider(color: Colors.white12),
                 ListTile(
-                  leading: Icon(
-                    item.isCanceled ? Icons.undo_rounded : Icons.cancel_outlined,
-                    color: const Color(0xFFF87171),
-                    size: 24,
-                  ),
+                  leading: const Icon(Icons.delete_outline,
+                      color: Neon.red, size: 24),
                   title: Text(
-                    item.isCanceled ? 'Desmarcar Cancelamento' : 'Marcar como Cancelada',
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                    item.isBonus
+                        ? 'Excluir Bônus do Histórico'
+                        : 'Excluir Corrida do Histórico',
+                    style: const TextStyle(
+                        color: Neon.red,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14),
                   ),
-                  subtitle: const Text('Corrida aceita que foi cancelada', style: TextStyle(color: Neon.textDim, fontSize: 12)),
-                  onTap: () => Navigator.pop(ctx, 'cancel'),
+                  subtitle: const Text(
+                    'Remover esta corrida permanentemente do histórico',
+                    style: TextStyle(color: Neon.textDim, fontSize: 12),
+                  ),
+                  onTap: () => Navigator.pop(ctx, 'delete'),
                 ),
-              if (!item.isBonus) const Divider(color: Colors.white12),
-              ListTile(
-                leading: const Icon(Icons.delete_outline, color: Neon.red, size: 24),
-                title: Text(
-                  item.isBonus ? 'Excluir Bônus do Histórico' : 'Excluir Corrida do Histórico',
-                  style: const TextStyle(color: Neon.red, fontWeight: FontWeight.bold, fontSize: 14),
-                ),
-                subtitle: const Text(
-                  'Remover esta corrida permanentemente do histórico',
-                  style: TextStyle(color: Neon.textDim, fontSize: 12),
-                ),
-                onTap: () => Navigator.pop(ctx, 'delete'),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -460,10 +537,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
     Future<void> linkSend(String act, String address) async {
       final messenger = ScaffoldMessenger.of(context);
-      messenger.showSnackBar(const SnackBar(content: Text('Enviando ao outro aparelho…'), duration: Duration(seconds: 8)));
+      messenger.showSnackBar(const SnackBar(
+          content: Text('Enviando ao outro aparelho…'),
+          duration: Duration(seconds: 8)));
       final r = await Native.linkSend(act, address);
       messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(SnackBar(content: Text(r.message), backgroundColor: r.success ? const Color(0xFF15803D) : Neon.red));
+      messenger.showSnackBar(SnackBar(
+          content: Text(r.message),
+          backgroundColor: r.success ? const Color(0xFF15803D) : Neon.red));
     }
 
     if (action == 'edit') {
@@ -482,7 +563,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
     } else if (action == 'gps_dropoff') {
       await linkSend('navigate', item.dropoffAddress!);
     } else if (action == 'map_peer') {
-      await linkSend('map', (item.pickupAddress ?? '').isNotEmpty ? item.pickupAddress! : item.dropoffAddress!);
+      await linkSend(
+          'map',
+          (item.pickupAddress ?? '').isNotEmpty
+              ? item.pickupAddress!
+              : item.dropoffAddress!);
     } else if (action == 'cancel') {
       await Native.toggleCanceled(item.time);
       await _load();
@@ -497,42 +582,57 @@ class _HistoryScreenState extends State<HistoryScreen> {
   Future<void> _addManualEntry() async {
     final type = await showModalBottomSheet<ManualEntryType>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Neon.surface,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
-              child: Text('Novo card no histórico',
-                  style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w900)),
-            ),
-            ListTile(
-              leading: const Icon(Icons.local_taxi_rounded, color: Neon.cyan),
-              title: const Text('Corrida', style: TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: const Text('Valor, trechos, nota, endereços, aceite, início e fim',
-                  style: TextStyle(color: Neon.textDim, fontSize: 12)),
-              onTap: () => Navigator.pop(ctx, ManualEntryType.ride),
-            ),
-            ListTile(
-              leading: const Icon(Icons.card_giftcard_rounded, color: Neon.amber),
-              title: const Text('Bônus da plataforma', style: TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: const Text('Promoções, metas e incentivos', style: TextStyle(color: Neon.textDim, fontSize: 12)),
-              onTap: () => Navigator.pop(ctx, ManualEntryType.bonus),
-            ),
-            ListTile(
-              leading: const Icon(Icons.document_scanner_rounded, color: Neon.cyan),
-              title: const Text('Importar de print', style: TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: const Text('Print dos detalhes da corrida (Uber, 99, inDrive): o app lê e preenche',
-                  style: TextStyle(color: Neon.textDim, fontSize: 12)),
-              onTap: () {
-                Navigator.pop(ctx);
-                _importFromPrint();
-              },
-            ),
-            const SizedBox(height: 8),
-          ],
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
+                child: Text('Novo card no histórico',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900)),
+              ),
+              ListTile(
+                leading: const Icon(Icons.local_taxi_rounded, color: Neon.cyan),
+                title: const Text('Corrida',
+                    style: TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: const Text(
+                    'Valor, trechos, nota, endereços, aceite, início e fim',
+                    style: TextStyle(color: Neon.textDim, fontSize: 12)),
+                onTap: () => Navigator.pop(ctx, ManualEntryType.ride),
+              ),
+              ListTile(
+                leading:
+                    const Icon(Icons.card_giftcard_rounded, color: Neon.amber),
+                title: const Text('Bônus da plataforma',
+                    style: TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: const Text('Promoções, metas e incentivos',
+                    style: TextStyle(color: Neon.textDim, fontSize: 12)),
+                onTap: () => Navigator.pop(ctx, ManualEntryType.bonus),
+              ),
+              ListTile(
+                leading: const Icon(Icons.document_scanner_rounded,
+                    color: Neon.cyan),
+                title: const Text('Importar de print',
+                    style: TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: const Text(
+                    'Print dos detalhes da corrida (Uber, 99, inDrive): o app lê e preenche',
+                    style: TextStyle(color: Neon.textDim, fontSize: 12)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _importFromPrint();
+                },
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
         ),
       ),
     );
@@ -547,7 +647,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: const Color(0xFF15803D),
-            content: Text(type == ManualEntryType.bonus ? '✓ Bônus adicionado ao histórico!' : '✓ Corrida adicionada ao histórico!'),
+            content: Text(type == ManualEntryType.bonus
+                ? '✓ Bônus adicionado ao histórico!'
+                : '✓ Corrida adicionada ao histórico!'),
           ),
         );
       }
@@ -568,9 +670,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
             backgroundColor: Color(0xFF991B1B),
             content: Row(
               children: [
-                Icon(Icons.delete_sweep_outlined, color: Colors.white, size: 20),
+                Icon(Icons.delete_sweep_outlined,
+                    color: Colors.white, size: 20),
                 SizedBox(width: 10),
-                Text('✓ Corrida excluída do histórico!', style: TextStyle(fontWeight: FontWeight.bold)),
+                Text('✓ Corrida excluída do histórico!',
+                    style: TextStyle(fontWeight: FontWeight.bold)),
               ],
             ),
           ),
@@ -605,26 +709,30 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   child: SizedBox(
                     width: 18,
                     height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Neon.cyan),
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Neon.cyan),
                   ),
                 )
               else
                 IconButton(
                   onPressed: _addManualEntry,
                   tooltip: 'Adicionar card (corrida ou bônus)',
-                  icon: const Icon(Icons.add_circle_outline_rounded, color: Neon.lime, size: 24),
+                  icon: const Icon(Icons.add_circle_outline_rounded,
+                      color: Neon.lime, size: 24),
                 ),
               if (!_isSyncing)
                 IconButton(
                   onPressed: _syncHistory,
                   tooltip: 'Sincronizar com outro aparelho',
-                  icon: const Icon(Icons.sync_rounded, color: Neon.cyan, size: 22),
+                  icon: const Icon(Icons.sync_rounded,
+                      color: Neon.cyan, size: 22),
                 ),
               if (_items.isNotEmpty)
                 IconButton(
                   onPressed: _clear,
                   tooltip: 'Limpar histórico',
-                  icon: const Icon(Icons.delete_outline, color: Neon.textDim, size: 22),
+                  icon: const Icon(Icons.delete_outline,
+                      color: Neon.textDim, size: 22),
                 ),
             ],
           ),
@@ -802,7 +910,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Text('Sem ofertas registradas.', style: TextStyle(color: Neon.textDim)),
+                      const Text('Sem ofertas registradas.',
+                          style: TextStyle(color: Neon.textDim)),
                       const SizedBox(height: 10),
                       TextButton.icon(
                         onPressed: _addManualEntry,
@@ -817,7 +926,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const Icon(Icons.filter_list_off_rounded, color: Neon.textDim, size: 40),
+                          const Icon(Icons.filter_list_off_rounded,
+                              color: Neon.textDim, size: 40),
                           const SizedBox(height: 8),
                           const Text(
                             'Nenhuma corrida encontrada para os filtros selecionados.',
@@ -839,7 +949,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       itemCount: filtered.length,
                       separatorBuilder: (_, __) => const SizedBox(height: 10),
                       itemBuilder: (_, i) => filtered[i].isBonus
-                          ? BonusTile(bonus: filtered[i], onLongPress: () => _showItemOptions(filtered[i]))
+                          ? BonusTile(
+                              bonus: filtered[i],
+                              onLongPress: () => _showItemOptions(filtered[i]))
                           : OfferTile(
                               offer: filtered[i],
                               onLongPress: () => _showItemOptions(filtered[i]),
@@ -884,8 +996,11 @@ class BonusTile extends StatelessWidget {
             Container(
               width: 42,
               height: 42,
-              decoration: BoxDecoration(color: Neon.amber.withValues(alpha: 0.18), shape: BoxShape.circle),
-              child: const Icon(Icons.card_giftcard_rounded, color: Neon.amber, size: 22),
+              decoration: BoxDecoration(
+                  color: Neon.amber.withValues(alpha: 0.18),
+                  shape: BoxShape.circle),
+              child: const Icon(Icons.card_giftcard_rounded,
+                  color: Neon.amber, size: 22),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -893,12 +1008,24 @@ class BonusTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('BÔNUS · ${bonus.source}',
-                      style: const TextStyle(color: Neon.amber, fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 1)),
+                      style: const TextStyle(
+                          color: Neon.amber,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 1)),
                   const SizedBox(height: 2),
-                  Text(bonus.note?.isNotEmpty == true ? bonus.note! : 'Bônus da plataforma',
-                      style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
+                  Text(
+                      bonus.note?.isNotEmpty == true
+                          ? bonus.note!
+                          : 'Bônus da plataforma',
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700)),
                   const SizedBox(height: 2),
-                  Text(_fmtDate(bonus.time), style: const TextStyle(color: Neon.textDim, fontSize: 11.5)),
+                  Text(_fmtDate(bonus.time),
+                      style:
+                          const TextStyle(color: Neon.textDim, fontSize: 11.5)),
                 ],
               ),
             ),
@@ -906,8 +1033,16 @@ class BonusTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.baseline,
               textBaseline: TextBaseline.alphabetic,
               children: [
-                const Text('R\$', style: TextStyle(color: Neon.amber, fontSize: 14, fontWeight: FontWeight.w800)),
-                Text(value, style: const TextStyle(color: Neon.amber, fontSize: 26, fontWeight: FontWeight.w900)),
+                const Text('R\$',
+                    style: TextStyle(
+                        color: Neon.amber,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800)),
+                Text(value,
+                    style: const TextStyle(
+                        color: Neon.amber,
+                        fontSize: 26,
+                        fontWeight: FontWeight.w900)),
               ],
             ),
           ],
