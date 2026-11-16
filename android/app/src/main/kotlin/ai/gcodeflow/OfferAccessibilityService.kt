@@ -1781,9 +1781,18 @@ class OfferAccessibilityService : AccessibilityService() {
         if (allClickTexts.any { matchesTripEnd(it) }) {
             // Toque em "Finalizar"/"Encerrar"/"Viagem concluída": ainda não é fim — vale só o pedido de avaliação
             if (source.equals("inDrive", ignoreCase = true)) inDriveFinishButtonSeenAt = 0L
-            DiagLog.log("FIM", "$source: toque em \"${allClickTexts.firstOrNull { matchesTripEnd(it) }}\": aguardando o pedido de avaliação")
+            val endTap = allClickTexts.firstOrNull { matchesTripEnd(it) }
             lastFinishTapAt[platformKey] = System.currentTimeMillis()
             lastPostFinishSnapshot.remove(platformKey)
+            // Uber: "Encerrar UberX"/"Finalizar viagem" é o botão de finalizar da própria plataforma e vale como
+            // fim — a avaliação pode ser feita depois, até com o app offline (pedidos pausados), sem a tela ser
+            // vista (16/11 15:47, R$ 6,03). Só para corrida já INICIADA. inDrive "Viagem concluída": não.
+            if (source.equals("Uber", ignoreCase = true)) {
+                DiagLog.log("FIM", "$source: toque em \"$endTap\" (botão de finalizar da Uber)")
+                handleTripEndedScreen(source, byTap = true)
+            } else {
+                DiagLog.log("FIM", "$source: toque em \"$endTap\": aguardando o pedido de avaliação")
+            }
             return
         }
 
@@ -2216,6 +2225,7 @@ class OfferAccessibilityService : AccessibilityService() {
      */
     private val lastNavHeaderAddress = ConcurrentHashMap<String, String>()
     private val lastFinishTapAt = ConcurrentHashMap<String, Long>()
+    private val lastTapEndAt = ConcurrentHashMap<String, Long>()
     private val lastPostFinishSnapshot = ConcurrentHashMap<String, String>()
 
     /**
@@ -2505,12 +2515,18 @@ class OfferAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun handleTripEndedScreen(source: String) {
+    private fun handleTripEndedScreen(source: String, byTap: Boolean = false) {
         val platformKey = source.lowercase().trim()
         val now = System.currentTimeMillis()
         lastTripScreenAt.remove(platformKey)
         offerDuringTrip.remove(platformKey)
         if (now - (lastTripEndedHandledAt[platformKey] ?: 0L) < 10_000L) return
+        // A avaliação que vem logo depois do "Encerrar" é da MESMA corrida: não pode fechar a próxima (encadeada)
+        if (!byTap && now - (lastTapEndAt[platformKey] ?: 0L) < 3 * 60_000L) {
+            DiagLog.log("FIM", "$source: pedido de avaliação logo após \"Encerrar\" — mesma corrida, nada a fazer")
+            return
+        }
+        if (byTap) lastTapEndAt[platformKey] = now
         // Tela de "fim"/avaliação logo após um CANCELAMENTO é do cancelamento, não de uma corrida concluída
         if (now - (lastCanceledHandledAt[platformKey] ?: 0L) < 90_000L) {
             DiagLog.log("FIM", "$source: pedido de avaliação ignorado (cancelamento há ${(now - (lastCanceledHandledAt[platformKey] ?: 0L)) / 1000}s)")
@@ -2519,8 +2535,8 @@ class OfferAccessibilityService : AccessibilityService() {
         lastTripEndedHandledAt[platformKey] = now
         ioExecutor.execute {
             try {
-                val ok = store.markTripEnded(source, now)
-                DiagLog.log("FIM", "$source: pedido de avaliação do passageiro → ${if (ok) "corrida REALIZADA (aceita mais recente)" else "nenhuma corrida aceita em andamento para encerrar"}")
+                val ok = store.markTripEnded(source, now, onlyStarted = byTap)
+                DiagLog.log("FIM", "$source: ${if (byTap) "toque em Encerrar" else "pedido de avaliação do passageiro"} → ${if (ok) "corrida REALIZADA" else "nenhuma corrida ${if (byTap) "iniciada" else "aceita em andamento"} para encerrar"}")
             } catch (e: Exception) {
                 android.util.Log.w("CoPilot", "Erro ao registrar fim de corrida $source: ${e.message}")
             }

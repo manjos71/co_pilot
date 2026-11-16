@@ -52,4 +52,14 @@ class TripEndTest {
         arr.getJSONObject(0).put("tripStartedAt", min(85))
         assertEquals(6.03, Store.pickTripToEnd(arr, "inDrive", min(89))!!.getDouble("price"), 0.0)
     }
+
+    @Test
+    fun toqueEmEncerrarSoValeParaCorridaIniciada() {
+        // R$ 6,03: aceita e iniciada 15:42; "Encerrar UberX" 15:47 → encerra ela
+        val iniciada = JSONArray().put(ride(min(0), 6.03, accepted = min(1), started = min(5)))
+        assertEquals(6.03, Store.pickTripToEnd(iniciada, "inDrive", min(10), onlyStarted = true)!!.getDouble("price"), 0.0)
+        // Aceita e ainda não iniciada: o toque não a encerra
+        val naoIniciada = JSONArray().put(ride(min(0), 6.03, accepted = min(1)))
+        assertNull(Store.pickTripToEnd(naoIniciada, "inDrive", min(10), onlyStarted = true))
+    }
 }

@@ -362,7 +362,7 @@ class Store(context: Context) {
         fun formatDateTime(ms: Long): String = dateTimeFormat.get()!!.format(java.util.Date(ms))
 
         /** Corrida a encerrar numa tela de fim (ver [markTripEnded]). Pura, para teste. */
-        fun pickTripToEnd(arr: JSONArray, source: String, atMs: Long): JSONObject? {
+        fun pickTripToEnd(arr: JSONArray, source: String, atMs: Long, onlyStarted: Boolean = false): JSONObject? {
             fun done(o: JSONObject, k: String) = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
             fun candidate(o: JSONObject) = o.optString("source", "").equals(source, ignoreCase = true) &&
                 o.optBoolean("accepted", false) && o.optString("entryType", "offer") != "bonus"
@@ -375,6 +375,7 @@ class Store(context: Context) {
                 if (done(o, "tripEndedAt") || done(o, "canceledAt") || !done(o, "tripStartedAt")) continue
                 if (atMs - o.optLong("tripStartedAt") <= 6 * 3600_000L) return o
             }
+            if (onlyStarted) return null // toque em "Encerrar": só vale para corrida já iniciada
             // 2º: sem nenhuma iniciada (início não detectado), só a corrida comum aceita MAIS RECENTE — se ela já
             // terminou ou foi cancelada, nada (antes descia para aceites antigos: R$ 100, 16/11 10:00:20); e só
             // com aceite de até 2h.
@@ -803,9 +804,9 @@ class Store(context: Context) {
      * busca); reserva desde o INÍCIO (o aceite pode ter sido dias antes).
      */
     @Synchronized
-    fun markTripEnded(source: String, atMs: Long = System.currentTimeMillis()): Boolean {
+    fun markTripEnded(source: String, atMs: Long = System.currentTimeMillis(), onlyStarted: Boolean = false): Boolean {
         val arr = JSONArray(prefs.getString("history", "[]"))
-        val target = pickTripToEnd(arr, source, atMs)
+        val target = pickTripToEnd(arr, source, atMs, onlyStarted)
         val o = target ?: return false
         val oTime = o.optLong("time", 0L)
         val acceptedAt = if (!o.isNull("acceptedAt")) o.optLong("acceptedAt", 0L) else 0L

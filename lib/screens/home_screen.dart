@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.stop_circle_rounded,
+                  iconColor: const Color(0xFF22C55E),
+                  title: 'Encerrar UberX Finaliza a Corrida (v1.3.74)',
+                  description:
+                      'Na Uber, o toque em "Encerrar UberX" (ou "Finalizar viagem") agora registra o fim de uma corrida já iniciada — mesmo que você avalie o passageiro depois, com o app offline. Na 99 e no inDrive o fim continua sendo o pedido de avaliação.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.link_rounded,
                   iconColor: const Color(0xFF38BDF8),
                   title: 'Corridas Encadeadas (v1.3.73)',
