@@ -130,8 +130,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
       case 'accepted':
         return o.accepted;
       case 'completed':
-        // Realizadas: chegaram ao destino final (fim registrado e sem cancelamento); corrida manual conta
-        return !o.isCanceled && (o.tripEndedAt != null || o.manual);
+        // Realizadas: aceitas, chegaram ao destino final (fim registrado) e sem cancelamento
+        return o.isCompleted;
       case 'faster':
         return o.durationArrow == 'UP';
       case 'slower':

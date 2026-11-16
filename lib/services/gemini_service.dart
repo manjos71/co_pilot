@@ -188,8 +188,9 @@ class GeminiAssistantService {
     final now = DateTime.now();
     final startOfDayMs = DateTime(now.year, now.month, now.day).millisecondsSinceEpoch;
     final todayOffers = history.where((o) => o.time >= startOfDayMs).toList();
-    final acceptedOffers = todayOffers.where((o) => o.accepted).toList();
-    final targetList = acceptedOffers.isNotEmpty ? acceptedOffers : todayOffers;
+    // Ganhos: SÓ corridas realizadas (aceitas, finalizadas, sem cancelamento). Ofertas lidas nunca entram.
+    final acceptedOffers = todayOffers.where((o) => o.isCompleted).toList();
+    final targetList = acceptedOffers;
 
     final count = targetList.length;
     final totalFaturado = targetList.fold<double>(0.0, (acc, o) => acc + o.price);
@@ -200,7 +201,9 @@ class GeminiAssistantService {
 
     final contextSummary = StringBuffer()
       ..writeln('[DADOS EM TEMPO REAL DO MOTORISTA HOJE - ${now.day}/${now.month}/${now.year} ${now.hour}:${now.minute.toString().padLeft(2, '0')}]')
-      ..writeln('• Corridas ${acceptedOffers.isNotEmpty ? "Aceitas" : "Registradas"}: $count')
+      ..writeln('• Corridas REALIZADAS (aceitas e finalizadas, sem canceladas): $count')
+      ..writeln('• Corridas em andamento (aceitas, ainda sem fim): ${todayOffers.where((o) => o.accepted && o.tripEndedAt == null && !o.isCanceled && !o.isBonus).length}')
+      ..writeln('• Ofertas apenas lidas (NÃO são ganhos): ${todayOffers.where((o) => !o.accepted && !o.isBonus).length}')
       ..writeln('• Faturamento Total: R\$ ${totalFaturado.toStringAsFixed(2)}')
       ..writeln('• Horas trabalhadas em corrida: ${(totalMin / 60.0).toStringAsFixed(1)}h ($totalMin min)')
       ..writeln('• Km total percorrido: ${totalKm.toStringAsFixed(1)} km')

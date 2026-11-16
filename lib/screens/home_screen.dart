@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.account_balance_wallet_rounded,
+                  iconColor: const Color(0xFF22C55E),
+                  title: 'Ganhos Só de Corridas Realizadas (v1.3.69)',
+                  description:
+                      'O Assistente e o filtro "Realizadas" contam só corridas aceitas, finalizadas e não canceladas — ofertas lidas, em andamento ou canceladas não entram mais no faturamento. Desmarcar "aceita" também apaga chegada/início/fim, e a sincronização não remarca o que você desmarcou.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.verified_rounded,
                   iconColor: Neon.lime,
                   title: 'Aceite do inDrive Sem Engano (v1.3.68)',

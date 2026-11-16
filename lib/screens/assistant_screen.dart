@@ -763,10 +763,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
     final startOfDayMs = DateTime(now.year, now.month, now.day).millisecondsSinceEpoch;
 
     final todayOffers = _history.where((o) => o.time >= startOfDayMs).toList();
-    final acceptedOffers = todayOffers.where((o) => o.accepted).toList();
+    // Ganhos: SÓ corridas realizadas (aceitas, finalizadas, sem cancelamento). Ofertas lidas nunca entram.
+    final acceptedOffers = todayOffers.where((o) => o.isCompleted).toList();
 
     final usingAccepted = acceptedOffers.isNotEmpty;
-    final targetList = usingAccepted ? acceptedOffers : todayOffers;
+    final targetList = acceptedOffers;
 
     final count = targetList.length;
     final totalFaturado = targetList.fold<double>(0.0, (acc, o) => acc + o.price);
@@ -793,8 +794,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
       }
 
       final statusStr = usingAccepted
-          ? 'calculado com base nas suas **$count corridas ACEITAS** de hoje'
-          : 'estimado com base nas **$count ofertas lidas** de hoje (nenhuma marcada como aceita ainda)';
+          ? 'calculado com base nas suas **$count corridas REALIZADAS** de hoje'
+          : 'sem base ainda: **nenhuma corrida realizada** (aceita e finalizada) hoje — ofertas só lidas não contam';
 
       return '⏱️ **Seu Valor Hora Atual de Hoje:**\n\n'
           '💰 **R\$ ${valorHora.toStringAsFixed(2)} / hora**\n\n'
@@ -873,7 +874,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
       buffer.writeln('💵 **TOTAL GERAL: R\$ ${totalFaturado.toStringAsFixed(2)}**');
       final statusDesc = usingAccepted
           ? '$count corrida(s) ACEITA(S)'
-          : '$count oferta(s) lidas na tela (nenhuma marcada como aceita)';
+          : 'nenhuma corrida realizada (aceita e finalizada) hoje — ofertas só lidas não contam como ganho';
       buffer.writeln('• Base: $statusDesc · ${totalKm.toStringAsFixed(1)} km · ${totalMin ~/ 60}h ${totalMin % 60}min\n');
 
       if (usingAccepted) {
@@ -928,7 +929,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
       final buffer = StringBuffer();
       buffer.writeln('🚗 **Corridas & Plataformas de Hoje:**\n');
       buffer.writeln('• **Total de ofertas registradas hoje:** ${todayOffers.length}');
-      buffer.writeln('• **Corridas marcadas como ACEITAS:** ${acceptedOffers.length}');
+      buffer.writeln('• **Corridas REALIZADAS (aceitas e finalizadas):** ${acceptedOffers.length}');
 
       if (platforms.isNotEmpty) {
         String bestPlat = '';
@@ -960,7 +961,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
       final buffer = StringBuffer();
       buffer.writeln('📋 **Relatório de Desempenho do Turno:**\n');
       buffer.writeln('• **Ofertas Lidas Hoje:** ${todayOffers.length}');
-      buffer.writeln('• **Corridas Aceitas:** ${acceptedOffers.length}');
+      buffer.writeln('• **Corridas Realizadas:** ${acceptedOffers.length}');
       buffer.writeln('• **Faturamento Contabilizado:** R\$ ${totalFaturado.toStringAsFixed(2)}');
       buffer.writeln('• **Tempo Total:** ${totalMin ~/ 60}h ${totalMin % 60}min');
       buffer.writeln('• **Quilometragem Total:** ${totalKm.toStringAsFixed(1)} km');
@@ -979,7 +980,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     }
 
     // Resposta padrão inteligente contextualizada
-    final statusLabel = usingAccepted ? 'corrida(s) ACEITAS' : 'oferta(s) lidas na tela (nenhuma marcada como aceita)';
+    final statusLabel = usingAccepted ? 'corrida(s) REALIZADAS' : 'corrida(s) realizadas (nenhuma ainda — ofertas só lidas não contam)';
     return '🤖 **Análise Inteligente Amigão:**\n\n'
         'Com base no seu histórico de hoje, você tem **$count $statusLabel** somando **R\$ ${totalFaturado.toStringAsFixed(2)}** rodados em **${totalKm.toStringAsFixed(1)} km**.\n\n'
         '• Seu valor/hora atual está em **R\$ ${valorHora.toStringAsFixed(2)}/h**.\n'

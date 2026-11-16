@@ -717,6 +717,9 @@ class Store(context: Context) {
                     if (k == "acceptedAt") o.put("accepted", true)
                 } else {
                     o.put(k, JSONObject.NULL).put(k + "Text", JSONObject.NULL)
+                    if (k == "acceptedAt") {
+                        o.put("accepted", false).put("acceptedVia", JSONObject.NULL).put("acceptEditedAt", System.currentTimeMillis())
+                    }
                 }
             }
             if (o.optString("entryType", "offer") != "bonus") {
@@ -839,10 +842,15 @@ class Store(context: Context) {
                         o.put("acceptedVia", "manual")
                     }
                 } else {
-                    o.put("acceptedAt", JSONObject.NULL)
-                    o.put("acceptedAtText", JSONObject.NULL)
-                    o.put("acceptedVia", JSONObject.NULL)
+                    // Não foi aceita: chegada/início/fim gravados depois do aceite falso também não valem
+                    // (senão a corrida aparecia em "Realizadas" e nos ganhos do Assistente)
+                    for (k in listOf("acceptedAt", "arrivedAt", "tripStartedAt", "tripEndedAt")) {
+                        o.put(k, JSONObject.NULL).put(k + "Text", JSONObject.NULL)
+                    }
+                    o.put("acceptedVia", JSONObject.NULL).put("arrivedVia", JSONObject.NULL).put("tripStartedVia", JSONObject.NULL)
+                    o.put("actualDurationMin", JSONObject.NULL).put("durationDiffMin", JSONObject.NULL).put("durationArrow", JSONObject.NULL)
                 }
+                o.put("acceptEditedAt", System.currentTimeMillis()) // decisão do motorista: a sincronização respeita
                 changed = true
                 android.util.Log.i("CoPilot", "Toggle corrida aceita: time=$time, novoStatus=$newStatus")
                 break
@@ -1130,7 +1138,9 @@ class Store(context: Context) {
                     } else {
                         // Se o registro remoto foi aceito e o local não, atualiza
                         val local = map[t]!!
-                        if (!local.optBoolean("accepted", false) && o.optBoolean("accepted", false)) {
+                        // Remoto aceito e local não: só copia se o motorista não desmarcou aqui de propósito
+                        if (!local.optBoolean("accepted", false) && o.optBoolean("accepted", false) &&
+                            local.optLong("acceptEditedAt", 0L) == 0L) {
                             local.put("accepted", true)
                         }
                     }
