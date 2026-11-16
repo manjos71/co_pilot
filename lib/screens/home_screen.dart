@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.sync_alt_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Sincronização Completa das Etapas (v1.3.75)',
+                  description:
+                      'Antes só o "aceita" passava de um aparelho para o outro. Agora chegada, início, fim (realizada), cancelamento, endereços e paradas registrados num aparelho completam o card no outro ao sincronizar.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.stop_circle_rounded,
                   iconColor: const Color(0xFF22C55E),
                   title: 'Encerrar UberX Finaliza a Corrida (v1.3.74)',

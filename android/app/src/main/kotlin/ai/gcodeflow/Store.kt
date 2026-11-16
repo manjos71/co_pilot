@@ -1156,6 +1156,30 @@ class Store(context: Context) {
                             local.optLong("acceptEditedAt", 0L) == 0L) {
                             local.put("accepted", true)
                         }
+                        // Etapas da corrida (aceite, chegada, início, FIM, cancelamento) registradas só no outro
+                        // aparelho: completa o que falta aqui. Antes só o "aceita" era copiado, e a corrida
+                        // realizada no tablet ficava sem fim no celular (R$ 6,03, 16/11). Nunca sobrescreve
+                        // o que já existe, e respeita o aceite desmarcado de propósito.
+                        if (local.optLong("acceptEditedAt", 0L) == 0L && o.optBoolean("accepted", false)) {
+                            for (k in listOf("acceptedAt", "arrivedAt", "tripStartedAt", "tripEndedAt", "canceledAt")) {
+                                val localSet = local.has(k) && !local.isNull(k) && local.optLong(k, 0L) > 0L
+                                val remoteSet = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
+                                if (!localSet && remoteSet) {
+                                    local.put(k, o.optLong(k))
+                                    for (extra in listOf(k + "Text", k.removeSuffix("At") + "Via", "canceledBy", "actualDurationMin", "durationDiffMin", "durationArrow")) {
+                                        if (extra == "canceledBy" && k != "canceledAt") continue
+                                        if ((extra == "actualDurationMin" || extra == "durationDiffMin" || extra == "durationArrow") && k != "tripEndedAt") continue
+                                        if (o.has(extra) && !o.isNull(extra)) local.put(extra, o.get(extra))
+                                    }
+                                }
+                            }
+                        }
+                        // Endereços e paradas lidos só no outro aparelho
+                        for (k in listOf("pickupAddress", "dropoffAddress", "stopAddresses")) {
+                            val localEmpty = !local.has(k) || local.isNull(k) || local.optString(k).isBlank()
+                            if (localEmpty && o.has(k) && !o.isNull(k)) local.put(k, o.get(k))
+                        }
+                        if (local.optInt("stopCount", 0) == 0 && o.optInt("stopCount", 0) > 0) local.put("stopCount", o.optInt("stopCount"))
                     }
                 }
             }
