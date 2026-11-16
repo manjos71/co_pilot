@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.link_rounded,
+                  iconColor: const Color(0xFF38BDF8),
+                  title: 'Corridas Encadeadas (v1.3.73)',
+                  description:
+                      'Com uma corrida aceita durante outra (Uber), o pedido de avaliação agora fecha a corrida que estava rodando — não a recém-aceita. A próxima começa e termina normalmente.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.star_rate_rounded,
                   iconColor: Neon.amber,
                   title: 'Realizada = Pedido de Avaliação (v1.3.72)',

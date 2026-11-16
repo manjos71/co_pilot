@@ -363,31 +363,29 @@ class Store(context: Context) {
 
         /** Corrida a encerrar numa tela de fim (ver [markTripEnded]). Pura, para teste. */
         fun pickTripToEnd(arr: JSONArray, source: String, atMs: Long): JSONObject? {
-            var target: JSONObject? = null
+            fun done(o: JSONObject, k: String) = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
+            fun candidate(o: JSONObject) = o.optString("source", "").equals(source, ignoreCase = true) &&
+                o.optBoolean("accepted", false) && o.optString("entryType", "offer") != "bonus"
+            // 1º: a corrida EM ANDAMENTO (iniciada, sem fim, não cancelada; início nas últimas 6h), mais recente.
+            // Corrida encadeada da Uber: a aceita mais recente ainda nem começou — a avaliação é da que está rodando
+            // (16/11 15:42: o fim da R$ 11,05 caiu na R$ 6,03 recém-aceita).
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                if (!o.optString("source", "").equals(source, ignoreCase = true)) continue
-                if (!o.optBoolean("accepted", false)) continue
-                if (o.optString("entryType", "offer") == "bonus") continue
-                val ended = !o.isNull("tripEndedAt") && o.optLong("tripEndedAt", 0L) > 0L
-                val canceled = o.has("canceledAt") && !o.isNull("canceledAt") && o.optLong("canceledAt", 0L) > 0L
-                val startedAt = if (!o.isNull("tripStartedAt")) o.optLong("tripStartedAt", 0L) else 0L
-                if (o.optBoolean("reservation", false)) {
-                    // Reserva só termina se foi iniciada (pode ter sido aceita dias antes)
-                    if (startedAt > 0L && !ended && !canceled && atMs - startedAt <= 6 * 3600_000L) { target = o; break }
-                    continue
-                }
-                // A corrida comum aceita MAIS RECENTE decide. Se ela já terminou ou foi cancelada, não há o que
-                // encerrar — antes o código descia para corridas antigas e encerrava um aceite falso de 1h30 antes,
-                // nunca iniciado (inDrive R$ 100, 16/11 10:00:20), que virava "realizada".
-                if (ended || canceled) break
-                val acceptedAt = if (!o.isNull("acceptedAt")) o.optLong("acceptedAt", 0L) else 0L
-                val ref = if (startedAt > 0L) startedAt else if (acceptedAt > 0L) acceptedAt else o.optLong("time", 0L)
-                // Iniciada: até 6h. Sem início detectado: só se o aceite for recente (até 2h)
-                if ((startedAt > 0L && atMs - startedAt <= 6 * 3600_000L) || (startedAt == 0L && atMs - ref <= 2 * 3600_000L)) target = o
-                break
+                if (!candidate(o)) continue
+                if (done(o, "tripEndedAt") || done(o, "canceledAt") || !done(o, "tripStartedAt")) continue
+                if (atMs - o.optLong("tripStartedAt") <= 6 * 3600_000L) return o
             }
-            return target
+            // 2º: sem nenhuma iniciada (início não detectado), só a corrida comum aceita MAIS RECENTE — se ela já
+            // terminou ou foi cancelada, nada (antes descia para aceites antigos: R$ 100, 16/11 10:00:20); e só
+            // com aceite de até 2h.
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                if (!candidate(o) || o.optBoolean("reservation", false)) continue
+                if (done(o, "tripEndedAt") || done(o, "canceledAt")) return null
+                val acceptedAt = if (done(o, "acceptedAt")) o.optLong("acceptedAt") else o.optLong("time", 0L)
+                return if (atMs - acceptedAt <= 2 * 3600_000L) o else null
+            }
+            return null
         }
 
 

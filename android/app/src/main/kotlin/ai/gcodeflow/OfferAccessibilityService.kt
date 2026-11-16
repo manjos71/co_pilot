@@ -736,6 +736,16 @@ class OfferAccessibilityService : AccessibilityService() {
             val joinedLower = texts.joinToString(" | ").lowercase()
             if (isCanceledNotice(joinedLower)) handleCanceled(source, joinedLower)
             if (!source.equals("inDrive", ignoreCase = true)) fillStopFromNavHeader(source, texts)
+            // Depois do "Encerrar/Finalizar": guarda no diário o que a tela mostra por 2 min — se a avaliação não for
+            // reconhecida, o texto real fica registrado para ajustar a regra
+            if (System.currentTimeMillis() - (lastFinishTapAt[platformKey] ?: 0L) < 120_000L) {
+                val snap = texts.take(30).joinToString(" | ")
+                if (snap != lastPostFinishSnapshot[platformKey]) {
+                    lastPostFinishSnapshot[platformKey] = snap
+                    val rated = texts.any { OfferParser.isPassengerRatingRequest(it) }
+                    DiagLog.log("POS-FIM", "$source${if (rated) " [avaliação reconhecida]" else ""}: ${snap.take(600)}")
+                }
+            }
             if (source.equals("Uber", ignoreCase = true)) {
                 if (joinedLower.contains("você está online") || joinedLower.contains("voce esta online") ||
                     joinedLower.contains("procurando viagens")) IdleWatcher.setOnline("Uber", true)
@@ -1772,6 +1782,8 @@ class OfferAccessibilityService : AccessibilityService() {
             // Toque em "Finalizar"/"Encerrar"/"Viagem concluída": ainda não é fim — vale só o pedido de avaliação
             if (source.equals("inDrive", ignoreCase = true)) inDriveFinishButtonSeenAt = 0L
             DiagLog.log("FIM", "$source: toque em \"${allClickTexts.firstOrNull { matchesTripEnd(it) }}\": aguardando o pedido de avaliação")
+            lastFinishTapAt[platformKey] = System.currentTimeMillis()
+            lastPostFinishSnapshot.remove(platformKey)
             return
         }
 
@@ -2203,6 +2215,8 @@ class OfferAccessibilityService : AccessibilityService() {
      * mantendo o que já foi enviado ao GPS).
      */
     private val lastNavHeaderAddress = ConcurrentHashMap<String, String>()
+    private val lastFinishTapAt = ConcurrentHashMap<String, Long>()
+    private val lastPostFinishSnapshot = ConcurrentHashMap<String, String>()
 
     /**
      * Topo da tela de navegação da Uber/99 = endereço da etapa atual (embarque → parada(s) → destino). Só com

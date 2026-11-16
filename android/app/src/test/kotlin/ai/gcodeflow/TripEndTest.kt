@@ -39,4 +39,17 @@ class TripEndTest {
         assertEquals(20.0, Store.pickTripToEnd(recente, "inDrive", min(40))!!.getDouble("price"), 0.0)
         assertNull(Store.pickTripToEnd(recente, "inDrive", min(200)))
     }
+
+    @Test
+    fun corridaEncadeadaUberAvaliacaoVaiParaAQueEstaRodando() {
+        // 16/11: R$ 11,05 iniciada 15:26; R$ 6,03 aceita 15:36 durante ela; avaliação 15:42 é da R$ 11,05
+        val arr = JSONArray()
+            .put(ride(min(78), 6.03, accepted = min(78)))
+            .put(ride(min(0), 11.05, accepted = min(1), started = min(68)))
+        assertEquals(11.05, Store.pickTripToEnd(arr, "inDrive", min(84))!!.getDouble("price"), 0.0)
+        // Depois, encerrada a R$ 11,05 e iniciada a R$ 6,03, a próxima avaliação é da R$ 6,03
+        arr.getJSONObject(1).put("tripEndedAt", min(84))
+        arr.getJSONObject(0).put("tripStartedAt", min(85))
+        assertEquals(6.03, Store.pickTripToEnd(arr, "inDrive", min(89))!!.getDouble("price"), 0.0)
+    }
 }
