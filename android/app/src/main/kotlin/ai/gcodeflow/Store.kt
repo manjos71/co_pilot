@@ -650,12 +650,14 @@ class Store(context: Context) {
             if (done("tripEndedAt") || done("canceledAt")) return null
             val count = o.optInt("stopCount", 0)
             if (count <= 0) return null
-            val norm = { s: String -> s.lowercase().replace(Regex("""[^\p{L}\d]"""), "") }
-            if (norm(address) == norm(o.optString("pickupAddress")) || norm(address) == norm(o.optString("dropoffAddress"))) return null
+            // Endereço do topo da navegação só é PARADA com o passageiro a bordo (antes, é o embarque) e se não
+            // for o destino (o card mostra o destino abreviado; o topo, completo: comparação por logradouro)
+            if (!done("tripStartedAt")) return null
+            if (OfferParser.sameAddress(address, o.optString("pickupAddress")) || OfferParser.sameAddress(address, o.optString("dropoffAddress"))) return null
             val stops = o.optJSONArray("stopAddresses")?.let { a -> (0 until a.length()).map { a.optString(it) } }?.toMutableList()
                 ?: mutableListOf()
             while (stops.size < count) stops.add("")
-            if (stops.any { it.isNotBlank() && norm(it) == norm(address) }) return null
+            if (stops.any { it.isNotBlank() && OfferParser.sameAddress(it, address) }) return null
             val idx = n?.minus(1)?.takeIf { it in stops.indices } ?: stops.indexOfFirst { it.isBlank() }.takeIf { it >= 0 } ?: return null
             stops[idx] = address
             o.put("stopAddresses", JSONArray(stops))

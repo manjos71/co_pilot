@@ -617,6 +617,52 @@ object OfferParser {
         return if (oneStopRe.containsMatchIn(text)) 1 else 0
     }
 
+    // Instrução de rota no topo da tela de navegação: "70 m", "46 m", "1,2 km", "70 m Avenida Antônio Carlos"
+    private val navInstructionRe = Regex("""^\s*\d{1,3}(?:[.,]\d)?\s*(?:m|km)\b""", RegexOption.IGNORE_CASE)
+    private val cityCepRe = Regex("""^[\p{L}\s.]+-\s*[A-Z]{2}(?:,\s*\d{5}-?\d{3})?$""")
+    private val navNoiseRe = Regex(
+        """^(?:ir|navegar|chegue antes de.*|\d+\s*min.*|encontro com.*|cheguei|iniciar.*|finalizar.*|.*km/h.*)$""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Endereço da ETAPA ATUAL no topo da tela de navegação (Uber e 99). Uber: 1ª linha é a instrução
+     * ("70 m Avenida Antônio Carlos") e a 2ª o endereço ("Rua Manoel Herculino Cunha, 210" + "Guarulhos - SP,
+     * 07131-270"). 99: a linha com o ponto ("• Comercial Esperança, Avenida Brigadeiro Faria Lima, 3250 - Jardim
+     * Adriana"), sozinha no início e depois abaixo da instrução. Olha só o começo da tela ([maxLines] textos).
+     */
+    fun extractNavHeaderAddress(texts: List<String>, maxLines: Int = 10): String? {
+        val head = texts.take(maxLines).map { it.trim() }.filter { it.isNotEmpty() }
+        for ((i, raw) in head.withIndex()) {
+            var t = raw.replace(Regex("""^[•●·◦○o\-–*]\s+"""), "").trim()
+            if (navInstructionRe.containsMatchIn(t) || navNoiseRe.matches(t)) continue
+            if (systemLabelRe.containsMatchIn(t.lowercase())) continue
+            if (!isLikelyAddress(t)) continue
+            // Rua/avenida com número, ou local comercial seguido do logradouro
+            if (!Regex("""\d""").containsMatchIn(t) && !t.contains(",")) continue
+            // Linha seguinte "Cidade - UF, CEP" completa o endereço (Uber)
+            val next = head.getOrNull(i + 1)?.trim()
+            if (next != null && cityCepRe.matches(next)) t = "$t, $next"
+            return cleanAddress(t).trim(' ', ',')
+        }
+        return null
+    }
+
+    /** Mesmo lugar? Compara o logradouro (antes da 1ª vírgula/traço) sem acentos nem pontuação. */
+    fun sameAddress(a: String?, b: String?): Boolean {
+        if (a.isNullOrBlank() || b.isNullOrBlank()) return false
+        fun norm(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("""[^a-z0-9]"""), "")
+        val na = norm(a); val nb = norm(b)
+        if (na == nb) return true
+        // Logradouro pode vir no 1º trecho ou depois do nome do local ("Comercial Esperança, Avenida …"); o card
+        // da Uber abrevia ("v. Brigadeiro Faria Lima"). Compara os 2 primeiros trechos de cada um, sem o tipo.
+        val prefix = Regex("""^(?:rua|r\.|avenida|av\.?|v\.|alameda|al\.|travessa|tv\.|estrada|estr\.|praça|praca|pç\.|rodovia|rod\.)\s+""", RegexOption.IGNORE_CASE)
+        fun streets(s: String) = s.split(',', '-', '–').map { it.trim() }.filter { it.isNotEmpty() }.take(2)
+            .map { norm(it.replace(prefix, "")) }.filter { it.length >= 10 }
+        val sa = streets(a); val sb = streets(b)
+        if (sa.any { x -> sb.any { y -> x == y || (x.length >= 12 && y.contains(x)) || (y.length >= 12 && x.contains(y)) } }) return true
+        return na.length >= 12 && nb.length >= 12 && (na.contains(nb) || nb.contains(na))
+    }
+
     private val stopAddressRe = Regex(
         """(?:(\d)\s*[ªº°]?\s*)?(?:pr[oó]xima\s+)?parada(?:\s*(\d))?\s*[:·•\-–,]?\s*(.+)""", RegexOption.IGNORE_CASE)
 

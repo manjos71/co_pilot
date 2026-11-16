@@ -717,7 +717,7 @@ class OfferAccessibilityService : AccessibilityService() {
             // Cancelamento (motorista ou passageiro) em qualquer plataforma
             val joinedLower = texts.joinToString(" | ").lowercase()
             if (isCanceledNotice(joinedLower)) handleCanceled(source, joinedLower)
-            if (joinedLower.contains("parada") && !source.equals("inDrive", ignoreCase = true)) fillStopAddress(source, texts)
+            if (!source.equals("inDrive", ignoreCase = true)) fillStopFromNavHeader(source, texts)
             if (source.equals("Uber", ignoreCase = true)) {
                 if (joinedLower.contains("você está online") || joinedLower.contains("voce esta online") ||
                     joinedLower.contains("procurando viagens")) IdleWatcher.setOnline("Uber", true)
@@ -1518,7 +1518,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     }
                                                     if (ocrTexts.any { it.contains("buscando", ignoreCase = true) }) IdleWatcher.setOnline("99", true)
                                                 }
-                                                if (parsedOffer == null && ocrTexts.any { it.contains("parada", ignoreCase = true) }) fillStopAddress("99", ocrTexts)
+                                                if (parsedOffer == null) fillStopFromNavHeader("99", ocrTexts)
                                                 if (!offline99) DiagLog.log("99-OCR", if (parsedOffer != null) {
                                                     "OFERTA R$ ${parsedOffer.price} ${parsedOffer.pickupKm}km/${parsedOffer.pickupMin}min + ${parsedOffer.tripKm}km/${parsedOffer.tripMin}min | ${ocrTexts.take(40)}"
                                                 } else {
@@ -2173,12 +2173,26 @@ class OfferAccessibilityService : AccessibilityService() {
      * navegação). Preenche a vaga reservada no histórico e reenvia a corrida ao celular (o popup atualiza
      * mantendo o que já foi enviado ao GPS).
      */
-    private fun fillStopAddress(source: String, texts: List<String>) {
-        val found = texts.firstNotNullOfOrNull { OfferParser.extractStopAddress(it) } ?: return
+    private val lastNavHeaderAddress = ConcurrentHashMap<String, String>()
+
+    /**
+     * Topo da tela de navegação da Uber/99 = endereço da etapa atual (embarque → parada(s) → destino). Só com
+     * corrida em andamento; o Store decide se é parada (passageiro a bordo e não é o destino).
+     */
+    private fun fillStopFromNavHeader(source: String, texts: List<String>) {
+        val platformKey = source.lowercase().trim()
+        val now = System.currentTimeMillis()
+        if (now - (lastTripScreenAt[platformKey] ?: 0L) > 3 * 3600_000L) return
+        val explicit = texts.firstNotNullOfOrNull { OfferParser.extractStopAddress(it) }
+        val address = explicit?.second ?: OfferParser.extractNavHeaderAddress(texts) ?: return
+        if (lastNavHeaderAddress[platformKey] == address) return // mesma etapa, já tratada
+        lastNavHeaderAddress[platformKey] = address
+        val found = (explicit?.first) to address
         ioExecutor.execute {
             try {
-                val time = store.setStopAddress(source, found.first, found.second) ?: return@execute
-                DiagLog.log("PARADA", "$source: parada ${found.first ?: "?"} = ${found.second}")
+                val time = store.setStopAddress(source, found.first, found.second)
+                DiagLog.log("PARADA", "$source topo da navegação: \"$address\" → ${if (time != null) "parada registrada" else "não é parada (embarque/destino/sem vaga)"}")
+                if (time == null) return@execute
                 if (store.settings().autoGpsBridge) {
                     store.history().firstOrNull { (it["time"] as? Long) == time }?.let { RideRelay.sendRide(this, it) }
                 }

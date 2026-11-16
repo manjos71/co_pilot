@@ -2,6 +2,8 @@ package ai.gcodeflow
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import java.util.Calendar
 
@@ -86,5 +88,26 @@ class TripDetailsParserTest {
         assertEquals(1 to "Rua Augusta, 1500", OfferParser.extractStopAddress("Parada 1 · Rua Augusta, 1500"))
         assertEquals(null to "Avenida Paulista, 900", OfferParser.extractStopAddress("Próxima parada: Avenida Paulista, 900"))
         assertNull(OfferParser.extractStopAddress("Adicionar parada"))
+    }
+
+    @Test
+    fun enderecoDoTopoDaNavegacao() {
+        // Uber (print 27/10): instrução + endereço em 2 linhas + cidade/CEP
+        assertEquals("Rua Manoel Herculino Cunha, 210, Guarulhos - SP, 07131-270",
+            OfferParser.extractNavHeaderAddress(listOf("70 m", "Avenida Antônio Carlos", "Rua Manoel Herculino Cunha, 210", "Guarulhos - SP, 07131-270", "Navegar", "3 min", "1,2 km", "Encontro com Carlos rafael")))
+        // 99: linha com o ponto, sozinha no início…
+        assertEquals("Comercial Esperança, Avenida Brigadeiro Faria Lima, 3250 - Jardim Adriana",
+            OfferParser.extractNavHeaderAddress(listOf("• Comercial Esperança, Avenida Brigadeiro Faria Lima, 3250 - Jardim Adriana", "Ir")))
+        // …e depois abaixo da instrução
+        assertEquals("Comercial Esperança, Avenida Brigadeiro Faria Lima, 3250 - Jardim Adriana",
+            OfferParser.extractNavHeaderAddress(listOf("46 m", "R. Imbituba", "Comercial Esperança, Avenida Brigadeiro Faria Lima, 3250 - Jardim Adriana", "Ir", "3 min · 1 km", "Chegue antes de 19:26")))
+        assertNull(OfferParser.extractNavHeaderAddress(listOf("46 m", "R. Imbituba", "Ir", "3 min · 1 km")))
+    }
+
+    @Test
+    fun mesmoEnderecoAbreviadoOuCompleto() {
+        assertTrue(OfferParser.sameAddress("v. Brigadeiro Faria Lima, Cocaia, Guarulhos", "Comercial Esperança, Avenida Brigadeiro Faria Lima, 3250 - Jardim Adriana"))
+        assertTrue(OfferParser.sameAddress("Rua Conceição dos Ouros, 143, Morros, Guarulhos", "Rua Conceição dos Ouros, 143, Guarulhos - SP, 07135-000"))
+        assertFalse(OfferParser.sameAddress("Rua Manoel Herculino Cunha, 210, Guarulhos - SP", "Rua Conceição dos Ouros, 143, Morros, Guarulhos"))
     }
 }

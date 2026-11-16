@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.add_location_alt_rounded,
+                  iconColor: const Color(0xFFF59E0B),
+                  title: 'Paradas Lidas da Navegação (v1.3.66)',
+                  description:
+                      'Uber e 99 com parada: depois do embarque, o endereço que aparece no topo da tela de navegação (abaixo da instrução de rota) e não é o destino é registrado como a parada e preenche o botão reservado no popup do celular.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.document_scanner_rounded,
                   iconColor: Neon.cyan,
                   title: 'Corrida a Partir do Print (v1.3.65)',
