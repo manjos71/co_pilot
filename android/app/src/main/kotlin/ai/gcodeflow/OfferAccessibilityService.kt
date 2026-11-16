@@ -736,7 +736,7 @@ class OfferAccessibilityService : AccessibilityService() {
                     inDriveFinishButtonSeenAt = now
                 }
                 handleTripInProgressScreen(source)
-            } else if (isTripActiveScreen(texts)) {
+            } else if (isTripActiveScreen(texts, source)) {
                 handleTripActiveScreen(source, texts)
             } else if (isInDrive && inDriveFinishButtonSeenAt > 0L && now - inDriveFinishButtonSeenAt < 20 * 60_000L &&
                 isInDriveIdleScreen(texts)) {
@@ -2034,15 +2034,25 @@ class OfferAccessibilityService : AccessibilityService() {
     }
 
     /** inDrive: corrida aceita pelo passageiro — "Cancelar viagem" + "Navegar" (sem botão de aceitar). */
+    /**
+     * inDrive ACEITO pelo passageiro: "Cancelar viagem" no topo e, abaixo, o contador regressivo ("0:43"), ou o
+     * botão "Estou aqui" (só existe com a corrida aceita). Só "Cancelar viagem" + "Navegar" não basta: aparecia
+     * com a contraproposta do motorista ainda sem resposta e marcava aceite falso (16/11 09:46, R$ 17).
+     */
+    private val inDriveCountdownRe = Regex("""^\d{1,2}:[0-5]\d$""")
     private fun isInDriveAcceptedTripScreen(texts: List<String>): Boolean {
         val lower = texts.map { it.lowercase().trim() }
         val hasCancel = lower.any { it == "cancelar viagem" || it == "cancelar corrida" }
-        val hasNav = lower.any { it == "navegar" || it.startsWith("estou a caminho") || it.contains("resposta rápida") }
-        return hasCancel && hasNav && !hasAcceptButton(texts)
+        if (!hasCancel || hasAcceptButton(texts)) return false
+        val hasCountdown = lower.any { inDriveCountdownRe.matches(it) }
+        val hasArriveButton = lower.any { it == "estou aqui" || it.startsWith("estou a caminho") }
+        return hasCountdown || hasArriveButton
     }
 
-    private fun isTripActiveScreen(texts: List<String>): Boolean {
+    private fun isTripActiveScreen(texts: List<String>, source: String = ""): Boolean {
         if (isReservaScreen(texts)) return false
+        // inDrive: só a regra própria (contraproposta à espera do passageiro tem textos parecidos com corrida)
+        if (source.equals("inDrive", ignoreCase = true)) return isInDriveAcceptedTripScreen(texts)
         if (isInDriveAcceptedTripScreen(texts)) return true
         // Card de NOVA oferta (preço + trechos + botão de aceitar) sobre a navegação: é oferta encadeada, não aceite.
         // Sem botão de aceitar, preço/km na tela são da própria corrida em andamento (comum na 99).

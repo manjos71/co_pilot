@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.verified_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Aceite do inDrive Sem Engano (v1.3.67)',
+                  description:
+                      'Contraproposta que o passageiro não aceitou não vira mais "corrida aceita": o aceite do inDrive agora exige "Cancelar viagem" com o contador regressivo (ou o botão "Estou aqui"). Card do histórico sem texto cortado.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.add_location_alt_rounded,
                   iconColor: const Color(0xFFF59E0B),
                   title: 'Paradas Lidas da Navegação (v1.3.66)',
@@ -1787,7 +1795,7 @@ class OfferTile extends StatelessWidget {
                 ],
               ),
             ),
-          ] else if (offer.tripStartedAt != null && offer.tripEndedAt == null) ...[
+          ] else if (offer.tripStartedAt != null && offer.tripEndedAt == null && !offer.isCanceled) ...[
             const SizedBox(height: 6),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -1801,9 +1809,12 @@ class OfferTile extends StatelessWidget {
                 children: [
                   const Icon(Icons.navigation_rounded, size: 14, color: Neon.cyan),
                   const SizedBox(width: 5),
-                  Text(
-                    'Corrida em andamento (iniciada em ${_formatDateTime(offer.tripStartedAt!)})',
-                    style: const TextStyle(color: Neon.cyan, fontSize: 11, fontWeight: FontWeight.bold),
+                  Flexible(
+                    child: Text(
+                      'Corrida em andamento (iniciada em ${_formatDateTime(offer.tripStartedAt!)})',
+                      style: const TextStyle(color: Neon.cyan, fontSize: 11, fontWeight: FontWeight.bold),
+                      softWrap: true,
+                    ),
                   ),
                 ],
               ),
