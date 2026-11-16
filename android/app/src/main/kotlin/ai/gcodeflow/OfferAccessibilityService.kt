@@ -742,9 +742,9 @@ class OfferAccessibilityService : AccessibilityService() {
                 isInDriveIdleScreen(texts)) {
                 // Encerramento automático do inDrive (barra decrescente "Viagem concluída"): a tela da corrida
                 // deu lugar à lista de pedidos / avaliação
-                android.util.Log.i("CoPilot", "inDrive saiu da tela da corrida após \"Viagem concluída\": encerramento automático")
+                // Não é fim: o fim só vale com o pedido de avaliação do passageiro
+                DiagLog.log("FIM", "inDrive saiu da tela da corrida após \"Viagem concluída\": aguardando o pedido de avaliação")
                 inDriveFinishButtonSeenAt = 0L
-                handleTripEndedScreen(source)
             }
 
             val count = (nullScansCount[platformKey] ?: 0) + 1
@@ -1744,8 +1744,9 @@ class OfferAccessibilityService : AccessibilityService() {
             return
         }
         if (allClickTexts.any { matchesTripEnd(it) }) {
+            // Toque em "Finalizar"/"Encerrar"/"Viagem concluída": ainda não é fim — vale só o pedido de avaliação
             if (source.equals("inDrive", ignoreCase = true)) inDriveFinishButtonSeenAt = 0L
-            handleTripEndedScreen(source)
+            DiagLog.log("FIM", "$source: toque em \"${allClickTexts.firstOrNull { matchesTripEnd(it) }}\": aguardando o pedido de avaliação")
             return
         }
 
@@ -2092,32 +2093,13 @@ class OfferAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun isTripEndedScreen(texts: List<String>, source: String = ""): Boolean {
-        val isInDrive = source.equals("inDrive", ignoreCase = true)
-        for (t in texts) {
-            val s = t.lowercase().trim()
-            // inDrive: "Viagem concluída" é o BOTÃO de encerrar (viagem em andamento). O fim é o toque nele
-            // ou o encerramento automático (barra decrescente) — detectado quando a tela da corrida some.
-            if ((!isInDrive && (s.contains("viagem concluída") || s.contains("viagem concluida"))) ||
-                s.contains("corrida finalizada") ||
-                s.contains("corrida concluída") ||
-                s.contains("corrida concluida") ||
-                s.contains("avaliar passageir") ||
-                s.contains("avalie o passageir") ||
-                // Todas as plataformas pedem a avaliação do passageiro ao final da corrida
-                s.startsWith("avalie") ||
-                s.startsWith("avaliar o") || s.startsWith("avaliar a") ||
-                s.contains("como foi a viagem") || s.contains("como foi a corrida") ||
-                s.contains("como foi o passageir") || s.contains("como foi a passageir") ||
-                s.contains("dê uma nota") || s.contains("de uma nota") ||
-                s.contains("recibo da viagem") ||
-                s.contains("ganhos da viagem") ||
-                s.contains("receber pagamento")) {
-                return true
-            }
-        }
-        return false
-    }
+    /**
+     * FIM da corrida = a plataforma PEDE A AVALIAÇÃO DO PASSAGEIRO. É o único sinal definitivo de corrida
+     * realizada (regra do motorista): "Finalizar viagem", "Viagem concluída", recibo, ganhos ou sair da tela
+     * da corrida NÃO contam — podem acontecer sem a corrida ter sido feita.
+     */
+    private fun isTripEndedScreen(texts: List<String>, source: String = ""): Boolean =
+        texts.any { OfferParser.isPassengerRatingRequest(it) }
 
     /** Passageiro a bordo: botões/estados que só existem DEPOIS do início da viagem. */
     private fun isTripInProgressScreen(texts: List<String>, source: String = ""): Boolean {
@@ -2475,14 +2457,14 @@ class OfferAccessibilityService : AccessibilityService() {
         if (now - (lastTripEndedHandledAt[platformKey] ?: 0L) < 10_000L) return
         // Tela de "fim"/avaliação logo após um CANCELAMENTO é do cancelamento, não de uma corrida concluída
         if (now - (lastCanceledHandledAt[platformKey] ?: 0L) < 90_000L) {
-            DiagLog.log("FIM", "$source: tela de fim ignorada (cancelamento há ${(now - (lastCanceledHandledAt[platformKey] ?: 0L)) / 1000}s)")
+            DiagLog.log("FIM", "$source: pedido de avaliação ignorado (cancelamento há ${(now - (lastCanceledHandledAt[platformKey] ?: 0L)) / 1000}s)")
             return
         }
         lastTripEndedHandledAt[platformKey] = now
         ioExecutor.execute {
             try {
                 val ok = store.markTripEnded(source, now)
-                DiagLog.log("FIM", "$source: tela de fim → ${if (ok) "corrida aceita mais recente encerrada" else "nenhuma corrida em andamento para encerrar"}")
+                DiagLog.log("FIM", "$source: pedido de avaliação do passageiro → ${if (ok) "corrida REALIZADA (aceita mais recente)" else "nenhuma corrida aceita em andamento para encerrar"}")
             } catch (e: Exception) {
                 android.util.Log.w("CoPilot", "Erro ao registrar fim de corrida $source: ${e.message}")
             }

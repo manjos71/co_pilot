@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.star_rate_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Realizada = Pedido de Avaliação (v1.3.71)',
+                  description:
+                      'Uma corrida só é dada como realizada quando a plataforma pede a avaliação do passageiro. Toque em Finalizar/Encerrar, "Viagem concluída", recibo ou ganhos não encerram mais a corrida.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.flag_circle_rounded,
                   iconColor: const Color(0xFF38BDF8),
                   title: 'Fim de Corrida Sem Engano (v1.3.70)',

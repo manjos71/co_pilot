@@ -608,6 +608,24 @@ object OfferParser {
         )
     }
 
+    private val ratingRequestRe = Regex(
+        """avaliar\s+(?:o\s+|a\s+)?passageir|avalie\s+(?:o\s+|a\s+|seu\s+|sua\s+)?passageir|^avalie\b|^avaliar\s+[oa]\b|""" +
+            """como\s+foi\s+(?:a\s+viagem|a\s+corrida|o\s+passageir|a\s+passageir)|\bd[eê]\s+uma\s+nota\b|""" +
+            """qual\s+(?:a\s+)?(?:sua\s+)?nota\s+para""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val ratingNotRequestRe = Regex("""voc[eê]\s+avaliou|avalie\s+(?:o\s+)?(?:app|aplicativo|o\s+inDrive|a\s+99|a\s+uber)""", RegexOption.IGNORE_CASE)
+
+    /**
+     * A plataforma pede a AVALIAÇÃO DO PASSAGEIRO — o único sinal definitivo de corrida realizada.
+     * "Você avaliou" (detalhes de corrida antiga) e "Avalie o app" não contam.
+     */
+    fun isPassengerRatingRequest(text: String): Boolean {
+        val s = text.trim()
+        if (ratingNotRequestRe.containsMatchIn(s)) return false
+        return ratingRequestRe.containsMatchIn(s)
+    }
+
     private val stopCountRe = Regex("""\b(\d)\s*paradas?\b|\+\s*(\d)\s*paradas?""", RegexOption.IGNORE_CASE)
     private val oneStopRe = Regex("""\b(?:inclui|com)\s+(?:uma\s+|1\s+)?parada\b|\buma\s+parada\b""", RegexOption.IGNORE_CASE)
 
