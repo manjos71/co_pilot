@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.document_scanner_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Corrida a Partir do Print (v1.3.65)',
+                  description:
+                      'Histórico → + → Importar de print: escolha o print dos detalhes da corrida (Uber, 99 ou inDrive) e o app preenche valor, data/hora, duração, distância e endereços. Na Uber e na 99 ele pede o print complementar (a outra parte da tela). Paradas da Uber/99: o popup do celular já reserva o botão de cada parada e o preenche quando a plataforma mostrar o endereço durante a corrida.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.hourglass_bottom_rounded,
                   iconColor: Neon.amber,
                   title: '"Sem Corridas" Só Online (v1.3.64)',

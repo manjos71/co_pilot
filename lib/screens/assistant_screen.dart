@@ -597,7 +597,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
         const SnackBar(
           content: Text('Este prompt já está na sua lista de salvos.'),
           backgroundColor: Neon.amber,
-          duration: const Duration(seconds: 2),
+          duration: Duration(seconds: 2),
         ),
       );
     }
@@ -611,7 +611,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
       const SnackBar(
         content: Text('Prompt removido dos salvos.'),
         backgroundColor: Neon.surfaceHi,
-        duration: const Duration(seconds: 2),
+        duration: Duration(seconds: 2),
       ),
     );
   }
@@ -847,7 +847,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
           '• **Já faturado:** R\$ ${totalFaturado.toStringAsFixed(2)}\n'
           '• **Faltam:** R\$ ${falta.toStringAsFixed(2)}\n'
           '• **Tempo de volante restante estimado:** ${minRestantes ~/ 60}h ${minRestantes % 60}min\n'
-          '• **Ritmo atual:** R\$ ${valorHora.toStringAsFixed(2)}/h (${count} corridas contabilizadas)';
+          '• **Ritmo atual:** R\$ ${valorHora.toStringAsFixed(2)}/h ($count corridas contabilizadas)';
     }
 
     // 3. Pergunta sobre FATURAMENTO TOTAL / QUANTO FIZ HOJE / GANHOS

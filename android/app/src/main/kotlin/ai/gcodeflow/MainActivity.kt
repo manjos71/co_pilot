@@ -19,6 +19,7 @@ class MainActivity : FlutterActivity() {
     private var pendingBackupPickResult: MethodChannel.Result? = null
     private var pendingSpeechResult: MethodChannel.Result? = null
     private var pendingAttachmentResult: MethodChannel.Result? = null
+    private var pendingTripResult: MethodChannel.Result? = null
     private lateinit var store: Store
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,6 +38,15 @@ class MainActivity : FlutterActivity() {
                 return
             }
             processScreenshotUri(uri)
+        } else if (requestCode == REQUEST_CODE_PICK_TRIP) {
+            val cb = pendingTripResult
+            pendingTripResult = null
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                cb?.success(mapOf("success" to false, "canceled" to true, "message" to "Nenhum print selecionado."))
+                return
+            }
+            readTripImage(uri, cb)
         } else if (requestCode == REQUEST_CODE_PICK_FOLDER) {
             val uri = data?.data
             if (resultCode != Activity.RESULT_OK || uri == null) {
@@ -195,6 +205,20 @@ class MainActivity : FlutterActivity() {
                         result.success(mapOf("shown" to true, "message" to "Tarja exibida no topo da tela!"))
                     } else {
                         result.success(mapOf("shown" to false, "message" to "Ative a Acessibilidade para ver a tarja flutuante."))
+                    }
+                }
+
+                "importTripImage" -> {
+                    // Histórico, caminho reverso: print dos DETALHES de uma corrida feita → campos do card
+                    pendingTripResult = result
+                    try {
+                        startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply {
+                            type = "image/*"
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                        }, REQUEST_CODE_PICK_TRIP)
+                    } catch (e: Exception) {
+                        pendingTripResult = null
+                        result.success(mapOf("success" to false, "message" to "Não foi possível abrir a galeria: ${e.message}"))
                     }
                 }
 
@@ -493,6 +517,28 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /** OCR do print de detalhes da corrida e leitura dos campos ([TripDetailsParser]). */
+    private fun readTripImage(uri: Uri, cb: MethodChannel.Result?) {
+        try {
+            val image = InputImage.fromFilePath(this, uri)
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image)
+                .addOnSuccessListener { vt ->
+                    val lines = vt.textBlocks.flatMap { it.lines }.mapNotNull { ln ->
+                        val b = ln.boundingBox ?: return@mapNotNull null
+                        TripDetailsParser.Line(ln.text, b.left, b.top, b.right, b.bottom)
+                    }
+                    val r = TripDetailsParser.parse(lines, image.height)
+                    DiagLog.log("IMPORT", "print de detalhes: ${r.toMap()} | ${lines.take(40).map { it.text }}")
+                    cb?.success(mapOf("success" to true) + r.toMap())
+                }
+                .addOnFailureListener { e ->
+                    cb?.success(mapOf("success" to false, "message" to "Não consegui ler o print: ${e.message}"))
+                }
+        } catch (e: Exception) {
+            cb?.success(mapOf("success" to false, "message" to "Não consegui abrir o print: ${e.message}"))
+        }
+    }
+
     private fun processScreenshotUri(uri: Uri) {
         val resultCallback = pendingResult
         pendingResult = null
@@ -757,5 +803,6 @@ class MainActivity : FlutterActivity() {
         const val REQUEST_CODE_PICK_BACKUP = 1003
         const val REQUEST_CODE_SPEECH_INPUT = 1004
         const val REQUEST_CODE_PICK_ATTACHMENT = 1005
+        const val REQUEST_CODE_PICK_TRIP = 1006
     }
 }

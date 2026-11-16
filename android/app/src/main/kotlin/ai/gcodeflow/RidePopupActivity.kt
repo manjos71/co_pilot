@@ -126,6 +126,8 @@ class RidePopupActivity : Activity() {
             val a: JSONObject = addrs!!.getJSONObject(k)
             val done = sent?.optBoolean(k, false) == true
             val label = a.optString("label")
+            val pending = a.optString("text").isBlank()
+            val stopNo = (0 until k).count { addrs.getJSONObject(it).optString("label") == "PARADA" } + 1
             val accent = when (label) {
                 "EMBARQUE" -> Color.parseColor("#3B82F6")
                 "DESTINO" -> Color.parseColor("#22C55E")
@@ -134,7 +136,10 @@ class RidePopupActivity : Activity() {
             root.addView(Button(this).apply {
                 isAllCaps = false
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                text = "${if (done) "✓ " else ""}${k + 1}/$n · $label\n${a.optString("text")}"
+                text = if (pending) "${k + 1}/$n · $label $stopNo\n(aguardando endereço — aparece quando a plataforma mostrar)"
+                else "${if (done) "✓ " else ""}${k + 1}/$n · $label${if (label == "PARADA") " $stopNo" else ""}\n${a.optString("text")}"
+                isEnabled = !pending
+                alpha = if (pending) 0.55f else 1f
                 setTextColor(if (done) Color.parseColor("#9CA3AF") else Color.WHITE)
                 textSize = 15f
                 setPadding(dp(14), dp(10), dp(14), dp(10))

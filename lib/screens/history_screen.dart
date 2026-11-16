@@ -6,6 +6,7 @@ import '../bridge.dart';
 import '../theme.dart';
 import 'home_screen.dart' show OfferTile;
 import 'manual_entry_screen.dart';
+import 'trip_import.dart';
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key, required this.active});
@@ -51,6 +52,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
       // Cards manuais (corrida/bônus) sempre aparecem; ofertas lidas abaixo de R$ 4 são ruído de leitura
       if (mounted) setState(() => _items = h.where((o) => o.manual || o.isBonus || o.price >= 4.0).toList());
     } catch (_) {}
+  }
+
+  Future<void> _importFromPrint() async {
+    final saved = await importTripFromPrint(context);
+    if (!saved) return;
+    await _load();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        backgroundColor: Color(0xFF15803D),
+        content: Text('✓ Corrida importada do print para o histórico!'),
+      ));
+    }
   }
 
   Future<void> _clear() async {
@@ -507,6 +520,16 @@ class _HistoryScreenState extends State<HistoryScreen> {
               title: const Text('Bônus da plataforma', style: TextStyle(fontWeight: FontWeight.bold)),
               subtitle: const Text('Promoções, metas e incentivos', style: TextStyle(color: Neon.textDim, fontSize: 12)),
               onTap: () => Navigator.pop(ctx, ManualEntryType.bonus),
+            ),
+            ListTile(
+              leading: const Icon(Icons.document_scanner_rounded, color: Neon.cyan),
+              title: const Text('Importar de print', style: TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: const Text('Print dos detalhes da corrida (Uber, 99, inDrive): o app lê e preenche',
+                  style: TextStyle(color: Neon.textDim, fontSize: 12)),
+              onTap: () {
+                Navigator.pop(ctx);
+                _importFromPrint();
+              },
             ),
             const SizedBox(height: 8),
           ],

@@ -717,6 +717,7 @@ class OfferAccessibilityService : AccessibilityService() {
             // Cancelamento (motorista ou passageiro) em qualquer plataforma
             val joinedLower = texts.joinToString(" | ").lowercase()
             if (isCanceledNotice(joinedLower)) handleCanceled(source, joinedLower)
+            if (joinedLower.contains("parada") && !source.equals("inDrive", ignoreCase = true)) fillStopAddress(source, texts)
             if (source.equals("Uber", ignoreCase = true)) {
                 if (joinedLower.contains("você está online") || joinedLower.contains("voce esta online") ||
                     joinedLower.contains("procurando viagens")) IdleWatcher.setOnline("Uber", true)
@@ -1517,6 +1518,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     }
                                                     if (ocrTexts.any { it.contains("buscando", ignoreCase = true) }) IdleWatcher.setOnline("99", true)
                                                 }
+                                                if (parsedOffer == null && ocrTexts.any { it.contains("parada", ignoreCase = true) }) fillStopAddress("99", ocrTexts)
                                                 if (!offline99) DiagLog.log("99-OCR", if (parsedOffer != null) {
                                                     "OFERTA R$ ${parsedOffer.price} ${parsedOffer.pickupKm}km/${parsedOffer.pickupMin}min + ${parsedOffer.tripKm}km/${parsedOffer.tripMin}min | ${ocrTexts.take(40)}"
                                                 } else {
@@ -2165,6 +2167,26 @@ class OfferAccessibilityService : AccessibilityService() {
      * ([acceptedItemTime] = "time" da oferta aceita): os dados exibidos são os DESSA oferta.
      */
     private val sentToPhone = java.util.Collections.synchronizedSet(HashSet<Long>())
+
+    /**
+     * Uber/99 com paradas: o endereço da parada aparece na tela da corrida (abaixo das instruções de
+     * navegação). Preenche a vaga reservada no histórico e reenvia a corrida ao celular (o popup atualiza
+     * mantendo o que já foi enviado ao GPS).
+     */
+    private fun fillStopAddress(source: String, texts: List<String>) {
+        val found = texts.firstNotNullOfOrNull { OfferParser.extractStopAddress(it) } ?: return
+        ioExecutor.execute {
+            try {
+                val time = store.setStopAddress(source, found.first, found.second) ?: return@execute
+                DiagLog.log("PARADA", "$source: parada ${found.first ?: "?"} = ${found.second}")
+                if (store.settings().autoGpsBridge) {
+                    store.history().firstOrNull { (it["time"] as? Long) == time }?.let { RideRelay.sendRide(this, it) }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("CoPilot", "Parada não registrada: ${e.message}")
+            }
+        }
+    }
 
     /**
      * Tablet + celular pareado (Settings): a corrida aceita vai ao celular com plataforma, valor e endereços;

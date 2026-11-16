@@ -18,6 +18,8 @@ data class Offer(
     val tripMinUnknown: Boolean = false,
     /** Paradas entre o embarque e o destino (inDrive mostra no card). */
     val stopAddresses: List<String> = emptyList(),
+    /** Quantas paradas a corrida tem (Uber/99 mostram só a quantidade no card; o endereço vem depois). */
+    val stopCount: Int = 0,
 ) {
     /** Assinatura usada para ignorar a mesma oferta lida repetidas vezes seguidas. */
     fun signature(): String = "$source|$price|$pickupKm|$pickupMin|$tripKm|$tripMin|${rating ?: 0.0}|${pickupAddress ?: ""}|${dropoffAddress ?: ""}"
@@ -602,7 +604,32 @@ object OfferParser {
             tripMinUnknown = tripMinUnknown,
             pickupAddress = pickupAddr,
             dropoffAddress = dropoffAddr,
+            stopCount = if (source.equals("inDrive", ignoreCase = true)) 0 else countStops(texts.joinToString(" | ")),
         )
+    }
+
+    private val stopCountRe = Regex("""\b(\d)\s*paradas?\b|\+\s*(\d)\s*paradas?""", RegexOption.IGNORE_CASE)
+    private val oneStopRe = Regex("""\b(?:inclui|com)\s+(?:uma\s+|1\s+)?parada\b|\buma\s+parada\b""", RegexOption.IGNORE_CASE)
+
+    /** Paradas anunciadas no card ("1 parada", "+2 paradas", "Inclui parada"). */
+    fun countStops(text: String): Int {
+        stopCountRe.find(text)?.let { m -> (m.groupValues[1].ifEmpty { m.groupValues[2] }).toIntOrNull()?.let { return it.coerceIn(0, 5) } }
+        return if (oneStopRe.containsMatchIn(text)) 1 else 0
+    }
+
+    private val stopAddressRe = Regex(
+        """(?:(\d)\s*[ªº°]?\s*)?(?:pr[oó]xima\s+)?parada(?:\s*(\d))?\s*[:·•\-–,]?\s*(.+)""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Durante a corrida, a Uber/99 mostram o endereço da parada abaixo das instruções de navegação
+     * ("Parada 1 · Rua X, 123", "Próxima parada: Rua X"). Retorna (nº da parada ou null, endereço) ou null.
+     */
+    fun extractStopAddress(text: String): Pair<Int?, String>? {
+        val m = stopAddressRe.find(text.trim()) ?: return null
+        val addr = m.groupValues[3].replace(Regex("""\s{2,}"""), " ").trim(' ', ',', '·', '•', '-')
+        if (!isLikelyAddress(addr)) return null
+        val n = (m.groupValues[1].ifEmpty { m.groupValues[2] }).toIntOrNull()
+        return n to addr
     }
 
     private val systemLabelRe = Regex(

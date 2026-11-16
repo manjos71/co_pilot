@@ -501,6 +501,7 @@ class Store(context: Context) {
             .put("pickupAddress", offer.pickupAddress ?: JSONObject.NULL)
             .put("dropoffAddress", offer.dropoffAddress ?: JSONObject.NULL)
             .put("stopAddresses", if (offer.stopAddresses.isEmpty()) JSONObject.NULL else JSONArray(offer.stopAddresses))
+            .put("stopCount", maxOf(offer.stopCount, offer.stopAddresses.size))
             .put("entryType", "offer")
             .put("manual", false)
             .put("note", JSONObject.NULL)
@@ -627,6 +628,39 @@ class Store(context: Context) {
             o.put("canceledAt", atMs).put("canceledAtText", formatDateTime(atMs)).put("canceledBy", by)
             prefs.edit().putString("history", arr.toString()).apply()
             android.util.Log.i("CoPilot", "❌ CANCELAMENTO registrado: $source R$ ${o.optDouble("price", 0.0)} em ${formatDateTime(atMs)} (por $by)")
+            return o.optLong("time")
+        }
+        return null
+    }
+
+    /**
+     * Endereço de parada que a Uber/99 mostraram durante a corrida: preenche a vaga reservada ([n] = nº da
+     * parada, ou a próxima vaga vazia). Alvo: corrida aceita mais recente da plataforma, em andamento (até 3h),
+     * com paradas. Retorna o "time" da corrida se mudou algo.
+     */
+    @Synchronized
+    fun setStopAddress(source: String, n: Int?, address: String, atMs: Long = System.currentTimeMillis()): Long? {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (!o.optString("source", "").equals(source, ignoreCase = true)) continue
+            if (!o.optBoolean("accepted", false)) continue
+            if (atMs - o.optLong("time", 0L) > 3 * 3600_000L) return null
+            val done = { k: String -> o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L }
+            if (done("tripEndedAt") || done("canceledAt")) return null
+            val count = o.optInt("stopCount", 0)
+            if (count <= 0) return null
+            val norm = { s: String -> s.lowercase().replace(Regex("""[^\p{L}\d]"""), "") }
+            if (norm(address) == norm(o.optString("pickupAddress")) || norm(address) == norm(o.optString("dropoffAddress"))) return null
+            val stops = o.optJSONArray("stopAddresses")?.let { a -> (0 until a.length()).map { a.optString(it) } }?.toMutableList()
+                ?: mutableListOf()
+            while (stops.size < count) stops.add("")
+            if (stops.any { it.isNotBlank() && norm(it) == norm(address) }) return null
+            val idx = n?.minus(1)?.takeIf { it in stops.indices } ?: stops.indexOfFirst { it.isBlank() }.takeIf { it >= 0 } ?: return null
+            stops[idx] = address
+            o.put("stopAddresses", JSONArray(stops))
+            prefs.edit().putString("history", arr.toString()).apply()
+            android.util.Log.i("CoPilot", "📍 Parada ${idx + 1} de $source preenchida: $address")
             return o.optLong("time")
         }
         return null
@@ -1035,6 +1069,7 @@ class Store(context: Context) {
                 "pickupAddress" to if (o.isNull("pickupAddress")) null else o.optString("pickupAddress"),
                 "dropoffAddress" to if (o.isNull("dropoffAddress")) null else o.optString("dropoffAddress"),
                 "stopAddresses" to o.optJSONArray("stopAddresses")?.let { a -> (0 until a.length()).map { a.optString(it) } },
+                "stopCount" to o.optInt("stopCount", 0),
                 "accepted" to o.optBoolean("accepted", false),
                 "entryType" to o.optString("entryType", "offer"),
                 "manual" to o.optBoolean("manual", false),

@@ -32,8 +32,11 @@ object RideRelay {
         val out = ArrayList<Pair<String, String>>()
         (item["pickupAddress"] as? String)?.takeIf { it.isNotBlank() }?.let { out.add("EMBARQUE" to it) }
         @Suppress("UNCHECKED_CAST")
-        (item["stopAddresses"] as? List<Any?>)?.mapNotNull { (it as? String)?.takeIf { s -> s.isNotBlank() } }
-            ?.forEach { out.add("PARADA" to it) }
+        val stops = (item["stopAddresses"] as? List<Any?>)?.map { (it as? String) ?: "" }?.toMutableList() ?: mutableListOf()
+        // Uber/99: o card só diz quantas paradas há — reserva as vagas; o endereço chega durante a corrida
+        val count = (item["stopCount"] as? Number)?.toInt() ?: 0
+        while (stops.size < count) stops.add("")
+        stops.forEach { out.add("PARADA" to it.trim()) }
         (item["dropoffAddress"] as? String)?.takeIf { it.isNotBlank() }?.let { out.add("DESTINO" to it) }
         return out
     }
@@ -46,7 +49,7 @@ object RideRelay {
         val id = (item["time"] as? Long) ?: return
         val source = item["source"] as? String ?: "?"
         val addrs = addressesOf(item)
-        if (addrs.isEmpty()) {
+        if (addrs.none { it.second.isNotBlank() }) {
             DiagLog.log("CORRIDA-LINK", "$source aceita sem endereços: nada enviado ao celular")
             toast(app, "Corrida $source aceita, mas sem endereços para enviar")
             return

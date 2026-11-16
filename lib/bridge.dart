@@ -611,6 +611,12 @@ class Native {
     } catch (_) {}
   }
 
+  /// Caminho reverso: escolhe o print dos detalhes de uma corrida e devolve os campos lidos (ou null).
+  static Future<Map<String, dynamic>?> importTripImage() async {
+    final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('importTripImage');
+    return r?.map((k, v) => MapEntry(k.toString(), v));
+  }
+
   /// Cria um card manual no histórico. [data]['type']: 'ride' (corrida) ou 'bonus' (bônus da plataforma).
   static Future<int?> addManualHistoryEntry(Map<String, dynamic> data) async {
     final res = await _channel.invokeMethod<num>('addManualHistoryEntry', data);
