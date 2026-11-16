@@ -2473,10 +2473,16 @@ class OfferAccessibilityService : AccessibilityService() {
         lastTripScreenAt.remove(platformKey)
         offerDuringTrip.remove(platformKey)
         if (now - (lastTripEndedHandledAt[platformKey] ?: 0L) < 10_000L) return
+        // Tela de "fim"/avaliação logo após um CANCELAMENTO é do cancelamento, não de uma corrida concluída
+        if (now - (lastCanceledHandledAt[platformKey] ?: 0L) < 90_000L) {
+            DiagLog.log("FIM", "$source: tela de fim ignorada (cancelamento há ${(now - (lastCanceledHandledAt[platformKey] ?: 0L)) / 1000}s)")
+            return
+        }
         lastTripEndedHandledAt[platformKey] = now
         ioExecutor.execute {
             try {
-                store.markTripEnded(source, now)
+                val ok = store.markTripEnded(source, now)
+                DiagLog.log("FIM", "$source: tela de fim → ${if (ok) "corrida aceita mais recente encerrada" else "nenhuma corrida em andamento para encerrar"}")
             } catch (e: Exception) {
                 android.util.Log.w("CoPilot", "Erro ao registrar fim de corrida $source: ${e.message}")
             }

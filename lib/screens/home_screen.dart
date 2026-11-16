@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.flag_circle_rounded,
+                  iconColor: const Color(0xFF38BDF8),
+                  title: 'Fim de Corrida Sem Engano (v1.3.70)',
+                  description:
+                      'A tela de fim só encerra a corrida aceita mais recente — nunca uma antiga esquecida — e é ignorada logo após um cancelamento. Assim nenhum aceite antigo vira "realizada".',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.account_balance_wallet_rounded,
                   iconColor: const Color(0xFF22C55E),
                   title: 'Ganhos Só de Corridas Realizadas (v1.3.69)',

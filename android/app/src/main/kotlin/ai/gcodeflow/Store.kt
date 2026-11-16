@@ -24,6 +24,7 @@ data class SemaforoThresholds(
     fun toJson(): JSONObject = JSONObject(toMap())
 
     companion object {
+
         fun fromMap(m: Map<*, *>?): SemaforoThresholds {
             if (m == null) return SemaforoThresholds()
             return SemaforoThresholds(
@@ -359,6 +360,36 @@ class Store(context: Context) {
         }
         /** Data e hora no formato dd/MM/yy HH:mm:ss (ex: 10/11/26 14:03:21). */
         fun formatDateTime(ms: Long): String = dateTimeFormat.get()!!.format(java.util.Date(ms))
+
+        /** Corrida a encerrar numa tela de fim (ver [markTripEnded]). Pura, para teste. */
+        fun pickTripToEnd(arr: JSONArray, source: String, atMs: Long): JSONObject? {
+            var target: JSONObject? = null
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                if (!o.optString("source", "").equals(source, ignoreCase = true)) continue
+                if (!o.optBoolean("accepted", false)) continue
+                if (o.optString("entryType", "offer") == "bonus") continue
+                val ended = !o.isNull("tripEndedAt") && o.optLong("tripEndedAt", 0L) > 0L
+                val canceled = o.has("canceledAt") && !o.isNull("canceledAt") && o.optLong("canceledAt", 0L) > 0L
+                val startedAt = if (!o.isNull("tripStartedAt")) o.optLong("tripStartedAt", 0L) else 0L
+                if (o.optBoolean("reservation", false)) {
+                    // Reserva só termina se foi iniciada (pode ter sido aceita dias antes)
+                    if (startedAt > 0L && !ended && !canceled && atMs - startedAt <= 6 * 3600_000L) { target = o; break }
+                    continue
+                }
+                // A corrida comum aceita MAIS RECENTE decide. Se ela já terminou ou foi cancelada, não há o que
+                // encerrar — antes o código descia para corridas antigas e encerrava um aceite falso de 1h30 antes,
+                // nunca iniciado (inDrive R$ 100, 16/11 10:00:20), que virava "realizada".
+                if (ended || canceled) break
+                val acceptedAt = if (!o.isNull("acceptedAt")) o.optLong("acceptedAt", 0L) else 0L
+                val ref = if (startedAt > 0L) startedAt else if (acceptedAt > 0L) acceptedAt else o.optLong("time", 0L)
+                // Iniciada: até 6h. Sem início detectado: só se o aceite for recente (até 2h)
+                if ((startedAt > 0L && atMs - startedAt <= 6 * 3600_000L) || (startedAt == 0L && atMs - ref <= 2 * 3600_000L)) target = o
+                break
+            }
+            return target
+        }
+
 
         @Volatile
         var sharedCachedSettings: Settings? = null
@@ -769,32 +800,15 @@ class Store(context: Context) {
 
     /**
      * FIM da corrida ("Finalizar viagem" / "Encerrar UberX" / tela de avaliação).
-     * Alvo: corrida ACEITA já iniciada e não finalizada (início nas últimas 6h); senão, corrida comum
-     * aceita não iniciada das últimas 3h. Duração real: corrida comum desde o ACEITE (o previsto inclui a
+     * Alvo: a corrida comum ACEITA MAIS RECENTE da plataforma, se ainda não terminou nem foi cancelada (iniciada
+     * nas últimas 6h, ou aceita nas últimas 2h sem início detectado); ou uma reserva iniciada. Duração real: corrida comum desde o ACEITE (o previsto inclui a
      * busca); reserva desde o INÍCIO (o aceite pode ter sido dias antes).
      */
     @Synchronized
     fun markTripEnded(source: String, atMs: Long = System.currentTimeMillis()): Boolean {
         val arr = JSONArray(prefs.getString("history", "[]"))
-        var target: JSONObject? = null
-        var fallback: JSONObject? = null
-        for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
-            if (!o.optString("source", "").equals(source, ignoreCase = true)) continue
-            if (!o.optBoolean("accepted", false)) continue
-            if (!o.isNull("tripEndedAt") && o.optLong("tripEndedAt", 0L) > 0L) continue
-            if (o.has("canceledAt") && !o.isNull("canceledAt") && o.optLong("canceledAt", 0L) > 0L) continue
-            val startedAt = if (!o.isNull("tripStartedAt")) o.optLong("tripStartedAt", 0L) else 0L
-            if (startedAt > 0L && atMs - startedAt <= 6 * 3600_000L) {
-                target = o
-                break
-            }
-            if (fallback == null && startedAt == 0L && !o.optBoolean("reservation", false) &&
-                atMs - o.optLong("time", 0L) <= 3 * 3600_000L) {
-                fallback = o
-            }
-        }
-        val o = target ?: fallback ?: return false
+        val target = pickTripToEnd(arr, source, atMs)
+        val o = target ?: return false
         val oTime = o.optLong("time", 0L)
         val acceptedAt = if (!o.isNull("acceptedAt")) o.optLong("acceptedAt", 0L) else 0L
         val startedAt = if (!o.isNull("tripStartedAt")) o.optLong("tripStartedAt", 0L) else 0L
