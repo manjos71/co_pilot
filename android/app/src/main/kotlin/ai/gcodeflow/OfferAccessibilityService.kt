@@ -1666,7 +1666,11 @@ class OfferAccessibilityService : AccessibilityService() {
         if (isDecline || isAccept) {
             val actionName = if (isDecline) "Recusar" else "Aceitar"
             android.util.Log.i("CoPilot", "Toque em '$actionName' detectado em $source. Destruindo tarja imediatamente!")
-            if (isAccept) {
+            if (isAccept && source.equals("inDrive", ignoreCase = true)) {
+                // inDrive: "Aceitar por R$ X" só ENVIA a proposta — o passageiro ainda escolhe o motorista. O aceite
+                // é registrado pela tela ("Cancelar viagem" + contador / "Estou aqui").
+                DiagLog.log("inDrive-ACEITE", "proposta enviada (${clickTexts.joinToString(" ").take(60)}): aguardando o passageiro")
+            } else if (isAccept) {
                 val isReservation = lastOfferIsReservation[platformKey] == true || isReservaEventOrWindow(clickTexts, clickNode)
                 if (isReservation) {
                     // Reserva aceita: registra no histórico (aceite com data/hora), SEM notificação
@@ -1997,13 +2001,15 @@ class OfferAccessibilityService : AccessibilityService() {
     private fun handleAcceptedNotice(source: String, texts: List<String>) {
         val platformKey = source.lowercase().trim()
         val now = System.currentTimeMillis()
+        // inDrive: texto de aviso NÃO basta (aparecia com a contraproposta ainda sem resposta do passageiro e
+        // marcou aceite falso em 16/11 09:46). O aceite vem só da tela: "Cancelar viagem" + contador / "Estou aqui".
+        if (source.equals("inDrive", ignoreCase = true)) {
+            DiagLog.log("inDrive-ACEITE", "aviso ignorado (só a tela confirma): \"${texts.joinToString(" ").trim().take(120)}\"")
+            return
+        }
         if (::overlay.isInitialized && overlay.isShowing(source)) overlay.hide(source)
         lastTripScreenAt[platformKey] = now
         offerDuringTrip[platformKey] = false
-        if (source.equals("inDrive", ignoreCase = true)) {
-            handleInDriveAccepted(now, texts)
-            return
-        }
         val lastPrice = lastPrices[platformKey]
         val offerTime = lastOfferTimes[platformKey] ?: 0L
         if (lastPrice == null || lastPrice <= 0.0 || now - offerTime > 120_000L) {
@@ -2339,6 +2345,7 @@ class OfferAccessibilityService : AccessibilityService() {
         if (!isTransition) return
 
         if (source.equals("inDrive", ignoreCase = true)) {
+            DiagLog.log("inDrive-ACEITE", "tela de corrida aceita: ${texts.take(25)}")
             handleInDriveAccepted(now, texts)
             return
         }

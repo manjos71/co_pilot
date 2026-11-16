@@ -411,9 +411,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 _whatsNewItem(
                   icon: Icons.verified_rounded,
                   iconColor: Neon.lime,
-                  title: 'Aceite do inDrive Sem Engano (v1.3.67)',
+                  title: 'Aceite do inDrive Sem Engano (v1.3.68)',
                   description:
-                      'Contraproposta que o passageiro não aceitou não vira mais "corrida aceita": o aceite do inDrive agora exige "Cancelar viagem" com o contador regressivo (ou o botão "Estou aqui"). Card do histórico sem texto cortado.',
+                      'Contraproposta que o passageiro não aceitou não vira mais "corrida aceita": no inDrive o aceite vem só da tela "Cancelar viagem" com o contador regressivo (ou o botão "Estou aqui") — nem o toque em "Aceitar por R\$", nem avisos de texto contam. Card do histórico sem texto cortado.',
                 ),
                 const SizedBox(height: 10),
                 _whatsNewItem(
