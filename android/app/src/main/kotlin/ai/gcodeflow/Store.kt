@@ -846,7 +846,15 @@ class Store(context: Context) {
         val o = target ?: return false
         val oTime = o.optLong("time", 0L)
         val acceptedAt = if (!o.isNull("acceptedAt")) o.optLong("acceptedAt", 0L) else 0L
-        val startedAt = if (!o.isNull("tripStartedAt")) o.optLong("tripStartedAt", 0L) else 0L
+        var startedAt = if (!o.isNull("tripStartedAt")) o.optLong("tripStartedAt", 0L) else 0L
+        if (startedAt == 0L) {
+            // Realizada = início + fim. A avaliação/encerramento prova que a plataforma deu a corrida ao motorista e
+            // que ela começou; o início não foi visto (ex.: PIN não lido). Grava o início como INFERIDO: chegada,
+            // senão o aceite.
+            val arrivedAt = if (!o.isNull("arrivedAt")) o.optLong("arrivedAt", 0L) else 0L
+            startedAt = if (arrivedAt > 0L) arrivedAt else if (acceptedAt > 0L) acceptedAt else oTime
+            o.put("tripStartedAt", startedAt).put("tripStartedAtText", formatDateTime(startedAt)).put("tripStartedVia", "inferido")
+        }
         val isReservation = o.optBoolean("reservation", false)
         val from = when {
             isReservation && startedAt > 0L -> startedAt

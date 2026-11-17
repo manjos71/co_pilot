@@ -412,8 +412,15 @@ class OfferRecord {
   final int? canceledAt; // cancelamento da corrida
   final String? canceledBy; // 'motorista' | 'passageiro' | 'desconhecido' | 'manual'
   bool get isCanceled => canceledAt != null;
-  /// Corrida REALIZADA: aceita, com fim registrado e sem cancelamento. Única base dos ganhos e do filtro "Realizadas".
-  bool get isCompleted => !isBonus && accepted && tripEndedAt != null && !isCanceled;
+  /// Corrida REALIZADA (definição do motorista): aceita E dada a ele pela plataforma — tem INÍCIO — e, no fim do
+  /// trajeto, encerramento/pedido de avaliação (FIM); sem cancelamento. Aceita sem início pode ter ido para outro
+  /// motorista: não conta. Cards feitos pelo motorista (manual ou print) valem pelo que ele informou.
+  /// Única base dos ganhos e do filtro "Realizadas".
+  bool get isCompleted => !isBonus && accepted && tripEndedAt != null && !isCanceled &&
+      (tripStartedAt != null || manual || acceptedVia == 'print');
+
+  /// Em andamento: iniciada, sem fim, sem cancelamento.
+  bool get isInProgress => !isBonus && accepted && tripStartedAt != null && tripEndedAt == null && !isCanceled;
   final String? arrivedVia;
   final double? offerPrice; // valor original da oferta quando o valor combinado é outro (contra-oferta inDrive)
   final int? tripStartedAt; // instante do início da viagem (passageiro a bordo)

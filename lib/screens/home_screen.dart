@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.verified_user_rounded,
+                  iconColor: const Color(0xFF22C55E),
+                  title: 'Aceita ≠ Realizada (v1.3.77)',
+                  description:
+                      'Realizada é a corrida que a plataforma deu a você: tem início e, no fim, encerramento/pedido de avaliação. Aceita sem início (pode ter ido a outro motorista) não conta nos ganhos nem em "Realizadas". Se a avaliação vier e o início não tiver sido visto, ele é registrado como "inferido".',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.fact_check_rounded,
                   iconColor: Neon.lime,
                   title: 'Realizadas e Endereços Mais Confiáveis (v1.3.76)',
