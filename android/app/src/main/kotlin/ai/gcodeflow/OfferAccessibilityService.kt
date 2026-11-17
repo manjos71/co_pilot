@@ -171,6 +171,7 @@ class OfferAccessibilityService : AccessibilityService() {
                     for (k in listOf("note", "pickupAddress", "dropoffAddress")) {
                         intent.getStringExtra(k)?.let { m[k] = it }
                     }
+                    intent.getStringExtra("price")?.replace(',', '.')?.toDoubleOrNull()?.let { m["price"] = it }
                     var ok = if (m.isNotEmpty()) store.updateHistoryItem(time, m) else true
                     // --es stops "Parada 1|Parada 2" ("" = sem paradas)
                     intent.getStringExtra("stops")?.let { st ->
@@ -1586,6 +1587,15 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     if (ocrTexts.any { it.contains("buscando", ignoreCase = true) }) IdleWatcher.setOnline("99", true)
                                                 }
                                                 if (parsedOffer == null) fillStopFromNavHeader("99", ocrTexts)
+                                                if (parsedOffer == null) {
+                                                    // Tela final da 99: "Valor da corrida | +R$8,40" — valor real da corrida realizada
+                                                    Regex("""valor da corrida\s*(?:\|\s*)?\+?\s*R\$\s*(\d+[.,]\d{2})""", RegexOption.IGNORE_CASE)
+                                                        .find(ocrTexts.joinToString(" | "))?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()?.let { v ->
+                                                            ioExecutor.execute {
+                                                                store.fixFinalPrice("99", v)?.let { DiagLog.log("ENDERECO", "99: valor da corrida corrigido pela tela final → R$ $v") }
+                                                            }
+                                                        }
+                                                }
                                                 if (!offline99) DiagLog.log("99-OCR", if (parsedOffer != null) {
                                                     "OFERTA R$ ${parsedOffer.price} ${parsedOffer.pickupKm}km/${parsedOffer.pickupMin}min + ${parsedOffer.tripKm}km/${parsedOffer.tripMin}min | ${ocrTexts.take(40)}"
                                                 } else {
@@ -2284,9 +2294,21 @@ class OfferAccessibilityService : AccessibilityService() {
         val now = System.currentTimeMillis()
         if (now - (lastTripScreenAt[platformKey] ?: 0L) > 3 * 3600_000L) return
         val explicit = texts.firstNotNullOfOrNull { OfferParser.extractStopAddress(it) }
-        val address = explicit?.second ?: OfferParser.extractNavHeaderAddress(texts) ?: return
+        val address = (explicit?.second ?: OfferParser.extractNavHeaderAddress(texts) ?: return)
+            .replace(Regex("""^perto\s+de\s+""", RegexOption.IGNORE_CASE), "")
         if (lastNavHeaderAddress[platformKey] == address) return // mesma etapa, já tratada
         lastNavHeaderAddress[platformKey] = address
+        // Topo da navegação confirma embarque (antes do início) / destino (depois): corrige o card e o celular
+        if (explicit == null && address.length >= 12 && Regex("""\d""").containsMatchIn(address)) {
+            ioExecutor.execute {
+                try {
+                    store.confirmNavAddress(source, address)?.let { (t, k) ->
+                        DiagLog.log("ENDERECO", "$source: ${if (k == "pickupAddress") "embarque" else "destino"} corrigido pela navegação → $address")
+                        if (store.settings().autoGpsBridge) store.history().firstOrNull { (it["time"] as? Long) == t }?.let { RideRelay.sendRide(this, it) }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
         val found = (explicit?.first) to address
         ioExecutor.execute {
             try {
@@ -2474,8 +2496,18 @@ class OfferAccessibilityService : AccessibilityService() {
         }
         ioExecutor.execute {
             try {
-                var item = store.markAccepted("inDrive", null, now, "tela", 10 * 60_000L, prices)
-                if (item == null && pending != null) {
+                // A TELA da corrida aceita é a verdade: embarque, paradas e destino. Casa a oferta pelo EMBARQUE; o
+                // preço só quando a tela não trouxe endereço.
+                val screenAddrs = texts.map { it.trim() }.filter { t ->
+                    !t.startsWith("sinet.") && t.length >= 8 && t.contains("(") && OfferParser.isLikelyAddress(t)
+                }.map { OfferParser.cleanAddress(it) }
+                var item = if (screenAddrs.isNotEmpty()) {
+                    store.markAcceptedByPickup("inDrive", screenAddrs.first(), now, "tela", 15 * 60_000L)
+                } else {
+                    store.markAccepted("inDrive", null, now, "tela", 10 * 60_000L, prices)
+                }
+                if (item != null) DiagLog.log("inDrive-ACEITE", "oferta casada pelo ${if (screenAddrs.isNotEmpty()) "embarque (${screenAddrs.first()})" else "preço"}")
+                if (item == null && pending != null && (screenAddrs.isEmpty() || OfferParser.sameAddress(pending.pickupAddress, screenAddrs.first()))) {
                     val totalKm = pending.perKm?.takeIf { it > 0.0 }?.let { pending.price / it }
                     val pickupKm = pending.pickupKm ?: 0.0
                     val tripKm = totalKm?.let { (it - pickupKm).coerceAtLeast(0.1) } ?: 0.1
@@ -2492,9 +2524,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 if (item == null && screenPrice != null) {
                     // Oferta não lida (17/11 08:12, R$ 27): cria o card a partir da tela de corrida aceita — valor
                     // "R$ 27 · PIX" e endereços (embarque, paradas, destino) que ela mostra
-                    val addrs = texts.map { it.trim() }.filter { t ->
-                        !t.startsWith("sinet.") && t.length >= 8 && t.contains("(") && OfferParser.isLikelyAddress(t)
-                    }.map { OfferParser.cleanAddress(it) }
+                    val addrs = screenAddrs
                     item = store.addManualEntry(mapOf(
                         "type" to "ride", "auto" to true, "source" to "inDrive",
                         "price" to screenPrice, "time" to now,
@@ -2508,6 +2538,14 @@ class OfferAccessibilityService : AccessibilityService() {
                     return@execute
                 }
                 if (bid != null && bid > 0.0) store.updateAgreedPrice(item, bid)
+                // Endereços da tela de aceite substituem os da oferta (embarque, paradas, destino)
+                if (screenAddrs.isNotEmpty()) {
+                    val fixMap = HashMap<String, Any?>()
+                    fixMap["pickupAddress"] = screenAddrs.first()
+                    if (screenAddrs.size >= 2) fixMap["dropoffAddress"] = screenAddrs.last()
+                    store.updateHistoryItem(item, fixMap)
+                    store.setStops(item, if (screenAddrs.size > 2) screenAddrs.subList(1, screenAddrs.size - 1) else emptyList())
+                }
                 lastOffers.remove("indrive") // notificação usa os dados do histórico (valor combinado)
                 notifyAcceptedRide("indrive", "inDrive", item)
             } catch (e: Exception) {

@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.place_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Corrida Certa, Endereço Certo (v1.3.78)',
+                  description:
+                      'inDrive: a corrida aceita é identificada pelo embarque mostrado na tela de aceite (não mais pelo preço), e os endereços dessa tela vão para o histórico e o celular. Uber/99: o endereço no topo da navegação confirma o embarque e, depois do início, o destino. 99: o "Valor da corrida" da tela final corrige o valor.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.verified_user_rounded,
                   iconColor: const Color(0xFF22C55E),
                   title: 'Aceita ≠ Realizada (v1.3.77)',

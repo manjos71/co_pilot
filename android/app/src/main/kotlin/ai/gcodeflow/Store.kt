@@ -711,6 +711,73 @@ class Store(context: Context) {
         return null
     }
 
+    /**
+     * Aceite pelo ENDEREÇO DE EMBARQUE mostrado na tela da corrida aceita (inDrive): escolhe, entre as ofertas lidas
+     * na janela, a que tem o mesmo embarque. Pelo preço escolhia a oferta errada quando o motorista olhou várias
+     * (17/11: 3 de 7 corridas do inDrive com endereços de outra oferta). Retorna o "time" ou null.
+     */
+    @Synchronized
+    fun markAcceptedByPickup(source: String, pickup: String, atMs: Long, via: String, windowMs: Long): Long? {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (atMs - o.optLong("time", 0L) >= windowMs) break
+            if (!o.optString("source", "").equals(source, ignoreCase = true)) continue
+            if (o.optString("entryType", "offer") == "bonus" || o.optBoolean("accepted", false)) continue
+            if (!OfferParser.sameAddress(o.optString("pickupAddress"), pickup)) continue
+            o.put("accepted", true).put("acceptedAt", atMs).put("acceptedAtText", formatDateTime(atMs)).put("acceptedVia", via)
+            prefs.edit().putString("history", arr.toString()).apply()
+            return o.optLong("time")
+        }
+        return null
+    }
+
+    /**
+     * Endereço do topo da navegação (Uber/99) confirma o card: antes do início é o EMBARQUE da corrida aceita mais
+     * recente; depois do início (sem paradas) é o DESTINO da corrida em andamento. Se divergir, corrige. Retorna
+     * (time, campo) quando mudou algo.
+     */
+    @Synchronized
+    fun confirmNavAddress(source: String, address: String, atMs: Long = System.currentTimeMillis()): Pair<Long, String>? {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        fun set(o: JSONObject, k: String) = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
+        var started: JSONObject? = null
+        var acceptedOnly: JSONObject? = null
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (!o.optString("source", "").equals(source, ignoreCase = true) || !o.optBoolean("accepted", false)) continue
+            if (set(o, "tripEndedAt") || set(o, "canceledAt")) { if (acceptedOnly == null && started == null) break else continue }
+            if (set(o, "tripStartedAt")) { if (started == null && atMs - o.optLong("tripStartedAt") < 3 * 3600_000L) started = o }
+            else if (acceptedOnly == null && atMs - o.optLong("acceptedAt", o.optLong("time")) < 3600_000L) acceptedOnly = o
+        }
+        val (o, k) = when {
+            started != null && started.optInt("stopCount", 0) == 0 -> started to "dropoffAddress"
+            started == null && acceptedOnly != null -> acceptedOnly to "pickupAddress"
+            else -> return null
+        }
+        if (OfferParser.sameAddress(o.optString(k), address)) return null
+        o.put(k, address).put(k + "Confirmed", "navegação")
+        prefs.edit().putString("history", arr.toString()).apply()
+        return o.optLong("time") to k
+    }
+
+    /** Valor final informado pela plataforma ao fim da corrida (99: "Valor da corrida +R$ 8,40"). */
+    @Synchronized
+    fun fixFinalPrice(source: String, price: Double, atMs: Long = System.currentTimeMillis()): Long? {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (!o.optString("source", "").equals(source, ignoreCase = true) || !o.optBoolean("accepted", false)) continue
+            val ended = if (o.isNull("tripEndedAt")) 0L else o.optLong("tripEndedAt", 0L)
+            if (ended == 0L || atMs - ended > 10 * 60_000L) return null
+            if (kotlin.math.abs(o.optDouble("price", 0.0) - price) < 0.01) return null
+            val t = o.optLong("time")
+            prefs.edit().putString("history", arr.toString()).apply()
+            return if (updateHistoryItem(t, mapOf("price" to price))) t else null
+        }
+        return null
+    }
+
     /** Reescreve as paradas de um card (lista vazia = sem paradas). */
     @Synchronized
     fun setStops(time: Long, stops: List<String>): Boolean {
