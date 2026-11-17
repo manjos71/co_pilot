@@ -62,4 +62,16 @@ class TripEndTest {
         val naoIniciada = JSONArray().put(ride(min(0), 6.03, accepted = min(1)))
         assertNull(Store.pickTripToEnd(naoIniciada, "inDrive", min(10), onlyStarted = true))
     }
+
+    @Test
+    fun avaliacaoDesfazCancelamentoRecenteDeCorridaIniciada() {
+        // 17/11 99: iniciada 07:18, "cancelada" 07:57:35 (aviso da oferta encadeada), avaliação 07:57:44
+        val arr = JSONArray().put(ride(min(0), 30.0, accepted = min(1), started = min(9), canceled = min(48)))
+        assertNull(Store.pickTripToEnd(arr, "inDrive", min(48)))
+        assertEquals(30.0, Store.pickRecentlyCanceledStarted(arr, "inDrive", min(48))!!.getDouble("price"), 0.0)
+        // Cancelada há mais de 15 min, ou nunca iniciada: não
+        assertNull(Store.pickRecentlyCanceledStarted(arr, "inDrive", min(70)))
+        val naoIniciada = JSONArray().put(ride(min(0), 17.0, accepted = min(1), canceled = min(10)))
+        assertNull(Store.pickRecentlyCanceledStarted(naoIniciada, "inDrive", min(11)))
+    }
 }

@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.fact_check_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Realizadas e Endereços Mais Confiáveis (v1.3.76)',
+                  description:
+                      'A avaliação do passageiro desfaz um cancelamento falso recente. Aviso de "cancelado" logo após uma oferta (pedido da lista, oferta encadeada) não cancela mais a corrida em andamento. inDrive aceita sem oferta lida vira card a partir da tela de aceite. Endereços: 99 lida pela posição no card, "Avenida" não perde o "A", destino do inDrive não se parte em parada, valores/promoções e "minutos do destino" fora do endereço.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.sync_alt_rounded,
                   iconColor: Neon.cyan,
                   title: 'Sincronização Completa das Etapas (v1.3.75)',

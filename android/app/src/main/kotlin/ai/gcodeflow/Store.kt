@@ -361,6 +361,19 @@ class Store(context: Context) {
         /** Data e hora no formato dd/MM/yy HH:mm:ss (ex: 10/11/26 14:03:21). */
         fun formatDateTime(ms: Long): String = dateTimeFormat.get()!!.format(java.util.Date(ms))
 
+        /** Corrida iniciada, sem fim, cancelada há até 15 min (depois do início). Pura, para teste. */
+        fun pickRecentlyCanceledStarted(arr: JSONArray, source: String, atMs: Long): JSONObject? {
+            fun t(o: JSONObject, k: String) = if (o.has(k) && !o.isNull(k)) o.optLong(k, 0L) else 0L
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                if (!o.optString("source", "").equals(source, ignoreCase = true) || !o.optBoolean("accepted", false)) continue
+                val started = t(o, "tripStartedAt"); val canceled = t(o, "canceledAt")
+                if (t(o, "tripEndedAt") > 0L || started == 0L || canceled == 0L) continue
+                if (canceled >= started && atMs - canceled in 0..15 * 60_000L) return o
+            }
+            return null
+        }
+
         /** Corrida a encerrar numa tela de fim (ver [markTripEnded]). Pura, para teste. */
         fun pickTripToEnd(arr: JSONArray, source: String, atMs: Long, onlyStarted: Boolean = false): JSONObject? {
             fun done(o: JSONObject, k: String) = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
@@ -698,6 +711,20 @@ class Store(context: Context) {
         return null
     }
 
+    /** Reescreve as paradas de um card (lista vazia = sem paradas). */
+    @Synchronized
+    fun setStops(time: Long, stops: List<String>): Boolean {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (o.optLong("time", 0L) != time) continue
+            o.put("stopAddresses", if (stops.isEmpty()) JSONObject.NULL else JSONArray(stops))
+            prefs.edit().putString("history", arr.toString()).apply()
+            return true
+        }
+        return false
+    }
+
     /** Marca/desmarca manualmente (histórico) uma corrida como cancelada. Retorna o novo estado. */
     @Synchronized
     fun toggleCanceled(time: Long): Boolean {
@@ -806,7 +833,16 @@ class Store(context: Context) {
     @Synchronized
     fun markTripEnded(source: String, atMs: Long = System.currentTimeMillis(), onlyStarted: Boolean = false): Boolean {
         val arr = JSONArray(prefs.getString("history", "[]"))
-        val target = pickTripToEnd(arr, source, atMs, onlyStarted)
+        var target = pickTripToEnd(arr, source, atMs, onlyStarted)
+        if (target == null && !onlyStarted) {
+            // A AVALIAÇÃO VENCE um cancelamento recente: corrida iniciada e "cancelada" há até 15 min — o aviso era de
+            // outro pedido (17/11: 99 07:57/08:11, inDrive 12:40). Desfaz o cancelamento e encerra.
+            target = pickRecentlyCanceledStarted(arr, source, atMs)?.also { c ->
+                android.util.Log.i("CoPilot", "↩️ Cancelamento desfeito pela avaliação: $source R$ ${c.optDouble("price")}")
+                c.put("canceledAt", JSONObject.NULL).put("canceledAtText", JSONObject.NULL).put("canceledBy", JSONObject.NULL)
+                c.put("cancelUndoneBy", "avaliação")
+            }
+        }
         val o = target ?: return false
         val oTime = o.optLong("time", 0L)
         val acceptedAt = if (!o.isNull("acceptedAt")) o.optLong("acceptedAt", 0L) else 0L

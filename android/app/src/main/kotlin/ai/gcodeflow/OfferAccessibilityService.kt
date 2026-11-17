@@ -171,8 +171,33 @@ class OfferAccessibilityService : AccessibilityService() {
                     for (k in listOf("note", "pickupAddress", "dropoffAddress")) {
                         intent.getStringExtra(k)?.let { m[k] = it }
                     }
-                    val ok = store.updateHistoryItem(time, m)
-                    DiagLog.log("HISTORICO", "correção do card $time ${m.keys}: ${if (ok) "ok" else "não encontrado"}")
+                    var ok = if (m.isNotEmpty()) store.updateHistoryItem(time, m) else true
+                    // --es stops "Parada 1|Parada 2" ("" = sem paradas)
+                    intent.getStringExtra("stops")?.let { st ->
+                        ok = store.setStops(time, st.split('|').map { it.trim() }.filter { it.isNotEmpty() }) && ok
+                    }
+                    // --ez uncancel true: desfaz um cancelamento falso
+                    if (intent.getBooleanExtra("uncancel", false)) {
+                        val canceled = store.history().firstOrNull { (it["time"] as? Long) == time }?.get("canceledAt") != null
+                        if (canceled) ok = !store.toggleCanceled(time) && ok
+                    }
+                    DiagLog.log("HISTORICO", "correção do card $time ${m.keys}${if (intent.getBooleanExtra("uncancel", false)) " +uncancel" else ""}: ${if (ok) "ok" else "não encontrado"}")
+                }
+                return
+            }
+            if (action == "ai.gcodeflow.HISTORY_ADD") {
+                // Diagnóstico: cria um card de corrida que o app não registrou (mesmo formato dos automáticos)
+                val m = HashMap<String, Any?>()
+                m["type"] = "ride"; m["auto"] = true
+                m["source"] = intent.getStringExtra("source") ?: "inDrive"
+                m["price"] = (intent.getStringExtra("price") ?: "0").replace(',', '.').toDoubleOrNull() ?: 0.0
+                for (k in listOf("time", "acceptedAt", "arrivedAt", "tripStartedAt", "tripEndedAt")) {
+                    if (intent.hasExtra(k)) m[k] = intent.getLongExtra(k, 0L)
+                }
+                for (k in listOf("pickupAddress", "dropoffAddress", "note", "acceptedVia")) intent.getStringExtra(k)?.let { m[k] = it }
+                ioExecutor.execute {
+                    val t = store.addManualEntry(m)
+                    DiagLog.log("HISTORICO", "card criado $t: ${m["source"]} R$ ${m["price"]}")
                 }
                 return
             }
@@ -293,6 +318,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 addAction("ai.gcodeflow.LINK_TEST")
                 addAction("ai.gcodeflow.RIDE_TEST")
                 addAction("ai.gcodeflow.HISTORY_FIX")
+                addAction("ai.gcodeflow.HISTORY_ADD")
                 addAction("ai.gcodeflow.CANCEL_NOTIFICATION")
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1529,7 +1555,18 @@ class OfferAccessibilityService : AccessibilityService() {
                                             }
 
                                             if (ocrTexts.isNotEmpty()) {
-                                                val parsedOffer = OfferParser.parse(ocrTexts, "99")
+                                                // Endereços pela posição (logo abaixo de cada "N min (X km)"), não pela ordem do OCR
+                                                val parsedOffer: Offer? = OfferParser.parse(ocrTexts, "99")?.let { po ->
+                                                    try {
+                                                        val lineBoxes = visionText.textBlocks.flatMap { it.lines }.mapNotNull { ln ->
+                                                            val b = ln.boundingBox ?: return@mapNotNull null
+                                                            OfferParser.OcrWord(ln.text, b.left, b.top, b.right, b.bottom)
+                                                        }
+                                                        OfferParser.extract99AddressesByGeometry(lineBoxes)?.let { (pa, da) ->
+                                                            po.copy(pickupAddress = pa ?: po.pickupAddress, dropoffAddress = da ?: po.dropoffAddress)
+                                                        } ?: po
+                                                    } catch (_: Exception) { po }
+                                                }
                                                 val offline99 = parsedOffer == null && ocrTexts.any { it.trim().equals("Conectar", ignoreCase = true) }
                                                 if (offline99) {
                                                     hasPending99Scan = false
@@ -2019,6 +2056,15 @@ class OfferAccessibilityService : AccessibilityService() {
             return
         }
         if (now - (lastCanceledHandledAt[platformKey] ?: 0L) < 30_000L) return
+        val explicitDriver = lowerText.contains("você cancelou") || lowerText.contains("voce cancelou")
+        // Oferta/pedido lido há pouco na mesma plataforma durante a corrida: o "cancelado" é desse PEDIDO (lista do
+        // inDrive, oferta encadeada da 99), não da corrida em andamento (17/11: 99 07:57 e 08:11, inDrive 12:40 —
+        // as três foram realizadas e avaliadas segundos depois)
+        val offerAt = lastOfferTimes[platformKey] ?: 0L
+        if (!explicitDriver && now - offerAt < 90_000L) {
+            DiagLog.log("CANCELAMENTO", "$source: ignorado — oferta lida há ${(now - offerAt) / 1000}s (o aviso é do pedido): \"${lowerText.trim().take(100)}\"")
+            return
+        }
         lastCanceledHandledAt[platformKey] = now
         val by = when {
             lowerText.contains("você cancelou") || lowerText.contains("voce cancelou") -> "motorista"
@@ -2036,6 +2082,7 @@ class OfferAccessibilityService : AccessibilityService() {
         ioExecutor.execute {
             try {
                 val canceledTime = store.markCanceled(source, now, by)
+                DiagLog.log("CANCELAMENTO", "$source: ${if (canceledTime != null) "corrida cancelada ($by)" else "sem corrida aceita para cancelar"}: \"${lowerText.trim().take(100)}\"")
                 // Tablet + celular: a corrida sai da fila do celular (o histórico mantém os endereços)
                 if (canceledTime != null && store.settings().autoGpsBridge) RideRelay.cancelRide(this, canceledTime, source)
             } catch (_: Exception) {}
@@ -2442,8 +2489,22 @@ class OfferAccessibilityService : AccessibilityService() {
                     ))
                     android.util.Log.i("CoPilot", "✅ ACEITE da corrida registrado: inDrive R$ ${pending.price} (criado do card tocado) em ${Store.formatDateTime(now)} (via tela)")
                 }
+                if (item == null && screenPrice != null) {
+                    // Oferta não lida (17/11 08:12, R$ 27): cria o card a partir da tela de corrida aceita — valor
+                    // "R$ 27 · PIX" e endereços (embarque, paradas, destino) que ela mostra
+                    val addrs = texts.map { it.trim() }.filter { t ->
+                        !t.startsWith("sinet.") && t.length >= 8 && t.contains("(") && OfferParser.isLikelyAddress(t)
+                    }.map { OfferParser.cleanAddress(it) }
+                    item = store.addManualEntry(mapOf(
+                        "type" to "ride", "auto" to true, "source" to "inDrive",
+                        "price" to screenPrice, "time" to now,
+                        "pickupAddress" to addrs.firstOrNull(), "dropoffAddress" to addrs.drop(1).lastOrNull(),
+                        "acceptedAt" to now, "acceptedVia" to "tela",
+                    ))
+                    DiagLog.log("inDrive-ACEITE", "oferta não lida: card criado da tela de aceite (R$ $screenPrice, ${addrs.size} endereço(s))")
+                }
                 if (item == null) {
-                    android.util.Log.w("CoPilot", "Corrida inDrive aceita, mas sem oferta lida nem card tocado para registrar")
+                    DiagLog.log("inDrive-ACEITE", "aceite visto, mas sem oferta lida, card tocado ou valor na tela para registrar")
                     return@execute
                 }
                 if (bid != null && bid > 0.0) store.updateAgreedPrice(item, bid)
@@ -2527,11 +2588,6 @@ class OfferAccessibilityService : AccessibilityService() {
             return
         }
         if (byTap) lastTapEndAt[platformKey] = now
-        // Tela de "fim"/avaliação logo após um CANCELAMENTO é do cancelamento, não de uma corrida concluída
-        if (now - (lastCanceledHandledAt[platformKey] ?: 0L) < 90_000L) {
-            DiagLog.log("FIM", "$source: pedido de avaliação ignorado (cancelamento há ${(now - (lastCanceledHandledAt[platformKey] ?: 0L)) / 1000}s)")
-            return
-        }
         lastTripEndedHandledAt[platformKey] = now
         ioExecutor.execute {
             try {

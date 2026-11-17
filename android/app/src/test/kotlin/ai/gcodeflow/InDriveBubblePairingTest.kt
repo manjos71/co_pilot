@@ -2,6 +2,7 @@ package ai.gcodeflow
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 /** Balões do mapa do inDrive: pareamento por posição e escolha do embarque (prints reais de 12/11/26). */
@@ -124,5 +125,33 @@ class InDriveBubblePairingTest {
         assertEquals((2.6 to 8) to (7.8 to 21), OfferParser.assignInDriveLegsByColor(tokens, colors))
         // Faltou a cor de um dos números: não decide pela cor (cai nas outras regras)
         assertNull(OfferParser.assignInDriveLegsByColor(tokens, colors.map { if (it == 'L') null else it }))
+    }
+
+    @Test
+    fun noventaENoveEnderecosPelaPosicao() {
+        // 17/11 05:55: OCR misturou "VILA GALVAO" (mapa) e a linha do trecho como endereços
+        val lines = listOf(
+            w("VILA GALVAO", 300, 120, 480, 150),
+            w("R$17,60 1,8x", 40, 900, 300, 960),
+            w("•6 min (1,1 km)", 40, 1100, 330, 1140),
+            w("Rua Conceição do Rio Verde, 267, Vila Sitio dos Morros", 70, 1150, 1000, 1190),
+            w("11 min (5,2 km)", 40, 1230, 330, 1270),
+            w("Assaí Atacadista - Bosque Maia, Avenida Salgado Filho, 1301", 70, 1280, 1010, 1320),
+            w("CUMBICA", 700, 1300, 820, 1330),
+        )
+        assertEquals(
+            "Rua Conceição do Rio Verde, 267, Vila Sitio dos Morros" to "Assaí Atacadista - Bosque Maia, Avenida Salgado Filho, 1301",
+            OfferParser.extract99AddressesByGeometry(lines),
+        )
+    }
+
+    @Test
+    fun avenidaNaoPerdeOA() {
+        assertEquals("Avenida José Maria Fernandes, Vila Maria", OfferParser.cleanAddress("Avenida José Maria Fernandes, Vila Maria"))
+        assertEquals("Rua Platina, 43", OfferParser.cleanAddress("B Rua Platina, 43"))
+        assertEquals("Avenida Francisco Matarazzo, 1705", OfferParser.cleanAddress("A Avenida Francisco Matarazzo, 1705"))
+        assertEquals("Rua Cláudio Agostinho, 24, Macedo, Guarulhos", OfferParser.cleanAddress("Rua Cláudio Agostinho, 24, Macedo, Guarulhos, 15 minutos do destino"))
+        assertFalse(OfferParser.isLikelyAddress("+R$ 10,50 incluído"))
+        assertFalse(OfferParser.isLikelyAddress("o Recompensa combinada: R$3,18 na 2ª corrida"))
     }
 }

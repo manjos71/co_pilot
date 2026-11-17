@@ -337,8 +337,52 @@ object OfferParser {
             prev = r
         }
         if (cur.isNotEmpty()) out.add(cur.toString())
+        // Endereço quebrado em 2 linhas com espaço maior: "B Riro Salon (Alameda … - Jardim" + "America, São Paulo - SP)"
+        // virava destino + "parada". Parêntese aberto = continua no grupo seguinte.
+        val merged = ArrayList<String>()
+        for (g in out) {
+            val prev = merged.lastOrNull()
+            if (prev != null && prev.count { it == '(' } > prev.count { it == ')' }) merged[merged.size - 1] = "$prev $g"
+            else merged.add(g)
+        }
+        out.clear(); out.addAll(merged.map { cleanAddress(it) })
         return out.map { it.replace(Regex("""\s+-\s+"""), " - ").replace(Regex("""\s{2,}"""), " ").replace(Regex("""\(\s+"""), "(").trim(' ', ',', '-') }
             .filter { it.length >= 5 }
+    }
+
+    private val leg99LineRe = Regex("""^[•●·o0©\s]*\d{1,3}\s*min\s*\(\s*\d+(?:[.,]\d+)?\s*(?:km|m)\s*\)""", RegexOption.IGNORE_CASE)
+    private val map99LabelRe = Regex("""^[\p{Lu}\s'.\-]+$""")
+    private val notAddress99Re = Regex("""r\$|tarifa|recompensa|corridas|perfil|pgto|pagamento|^x$|carregando|buscando|^\d+\s*m$""", RegexOption.IGNORE_CASE)
+
+    /**
+     * 99: endereços do card pela POSIÇÃO. Cada linha de trecho "6 min (1,1 km)" tem o seu endereço logo abaixo, na
+     * mesma coluna. A ordem do texto do OCR mistura rótulos do mapa ("VILA GALVAO", "VIA DUTRA") e promoções
+     * ("Recompensa combinada…") e trocava embarque/destino. Retorna (embarque, destino) ou null.
+     */
+    fun extract99AddressesByGeometry(lines: List<OcrWord>): Pair<String?, String?>? {
+        val legs = lines.filter { leg99LineRe.containsMatchIn(it.text.trim()) }.sortedBy { it.top }
+        if (legs.size < 2) return null
+        fun under(i: Int): String? {
+            val leg = legs[i]
+            val h = (leg.bottom - leg.top).coerceAtLeast(1)
+            val limit = legs.getOrNull(i + 1)?.top ?: (leg.bottom + 5 * h)
+            val cands = lines.filter { l ->
+                l !== leg && l.top >= leg.bottom - h / 3 && l.top < limit &&
+                    kotlin.math.abs(l.left - leg.left) <= 2 * h && !leg99LineRe.containsMatchIn(l.text.trim())
+            }.sortedBy { it.top }
+            val parts = ArrayList<String>()
+            var prevBottom = leg.bottom
+            for (l in cands) {
+                val t = l.text.trim().replace(Regex("""^[•●·o©]\s+"""), "")
+                if (l.top - prevBottom > 1.2 * h) break
+                if (t.length < 3 || notAddress99Re.containsMatchIn(t) || (map99LabelRe.matches(t) && t.count { it.isLetter() } >= 3)) continue
+                parts.add(t)
+                prevBottom = l.bottom
+            }
+            return parts.joinToString(", ").replace(Regex(""",\s*,"""), ",").trim(' ', ',').takeIf { it.length >= 5 && isLikelyAddress(it) }
+        }
+        val p = under(0); val d = under(legs.size - 1)
+        return if (p == null && d == null) null else p to d
     }
 
     /** "~X km" / "~X m" do card do inDrive a partir do texto bruto do OCR. */
@@ -593,7 +637,8 @@ object OfferParser {
         // "Rua Laranjal, Bela Vista, Guarulhos, 1 parada": a contagem de paradas não faz parte do endereço
         val stopTagRe = Regex(""",?\s*\+?\s*\d\s*paradas?\b\.?""", RegexOption.IGNORE_CASE)
         val (pickupAddr, dropoffAddr) = extractAddresses(texts, source).let { (p, d) ->
-            p?.replace(stopTagRe, "")?.trim(' ', ',') to d?.replace(stopTagRe, "")?.trim(' ', ',')
+            p?.replace(stopTagRe, "")?.let { cleanAddress(it) }?.trim(' ', ',')?.takeIf { isLikelyAddress(it) } to
+                d?.replace(stopTagRe, "")?.let { cleanAddress(it) }?.trim(' ', ',')?.takeIf { isLikelyAddress(it) }
         }
 
         return Offer(
@@ -736,6 +781,9 @@ object OfferParser {
         )
         if (badWords.any { lower == it || lower.startsWith("$it ") || lower.startsWith("$it:") }) return false
         if (lower.startsWith("r$") || lower.startsWith("$")) return false
+        // Valores e promoções no card ("+R$ 10,50 incluído", "Recompensa combinada: R$3,18…", "Tarifa base…")
+        if (Regex("""r\$\s*\d""").containsMatchIn(lower) ||
+            Regex("""inclu[ií]do|recompensa|tarifa|promo[cç]""").containsMatchIn(lower)) return false
         // Nota/contagem do passageiro ("* 4,91 539 corridas", "★ 4.95 (182)")
         if (lower.contains("corridas") || lower.startsWith("*") || lower.startsWith("★") ||
             Regex("""^[*★⭐]?\s*[345][.,]\d{1,2}\b""").containsMatchIn(lower)) return false
@@ -754,7 +802,12 @@ object OfferParser {
 
     fun cleanAddress(text: String): String {
         var s = text.trim()
-        s = s.replace(Regex("""^[AaBb]\s*[-–•·]?\s*"""), "")
+        // Marcador do pino do inDrive ("A Rua…", "B Shopping…", "A·Rua"): só com espaço/separador depois da letra —
+        // antes "Avenida" virava "venida"
+        s = s.replace(Regex("""^[AaBb](?:\s*[-–•·:]\s*|\s+)(?=\S)"""), "")
+        s = s.replace(Regex("""^[•●·◦]\s*"""), "")
+        // Uber: "…, Guarulhos, 15 minutos do destino" — é o tempo da viagem, não parte do endereço
+        s = s.replace(Regex(""",?\s*\d+\s*minutos?\s+do\s+destino.*$""", RegexOption.IGNORE_CASE), "")
         s = s.replace(Regex("""\s*(?:Tenho\s*interesse|parada\s+.*|Aceitar\s*por.*|Pular|PIX|Dinheiro|Agora\s*mesmo|\d+\s*seg\.?).*$""", RegexOption.IGNORE_CASE), "")
         return s.trim()
     }
