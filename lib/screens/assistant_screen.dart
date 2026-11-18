@@ -714,42 +714,65 @@ class _AssistantScreenState extends State<AssistantScreen> {
   /// Executa as ações que a IA pediu na resposta e as tira do texto exibido:
   /// ```grafico {json}``` → desenha; ```salvar {"arquivo","conteudo"}``` → grava em Downloads/Amigão.
   Future<({String text, List<ChartSpec> charts, List<String> notes})> _runActions(String answer) async {
+    // Resposta crua no diário: se a IA não seguir o formato, dá para ver o que ela mandou
+    Native.diagLog('ASSISTENTE', answer.length > 1500 ? '${answer.substring(0, 1500)}…' : answer);
     final charts = <ChartSpec>[];
     final notes = <String>[];
-    final re = RegExp(r'```\s*(grafico|gráfico|salvar|chart)\s*\n?([\s\S]*?)```', caseSensitive: false);
-    for (final m in re.allMatches(answer)) {
-      final kind = m.group(1)!.toLowerCase();
-      final body = m.group(2)!.trim();
-      if (kind == 'salvar') {
+    var text = answer;
+
+    Future<bool> handle(String body) async {
+      final b = body.trim();
+      final looksChart = RegExp(r'"(series|pontos)"').hasMatch(b);
+      final looksSave = RegExp(r'"(conteudo|conteúdo|arquivo)"').hasMatch(b);
+      if (looksSave && !looksChart) {
         String? name;
         String? content;
         try {
-          final j = jsonDecode(body) as Map<String, dynamic>;
+          final j = jsonDecode(b) as Map<String, dynamic>;
           name = j['arquivo']?.toString();
-          content = j['conteudo']?.toString();
+          content = (j['conteudo'] ?? j['conteúdo'])?.toString();
         } catch (_) {
           // JSON com quebras de linha cruas dentro da string: extrai na mão
-          name = RegExp(r'"arquivo"\s*:\s*"([^"]+)"').firstMatch(body)?.group(1);
-          final c = RegExp(r'"conteudo"\s*:\s*"([\s\S]*)"\s*\}\s*$').firstMatch(body)?.group(1);
+          name = RegExp(r'"arquivo"\s*:\s*"([^"]+)"').firstMatch(b)?.group(1);
+          final c = RegExp(r'"conte[uú]do"\s*:\s*"([\s\S]*)"\s*\}\s*$').firstMatch(b)?.group(1);
           content = c?.replaceAll(r'\n', '\n').replaceAll(r'\"', '"');
         }
         if (content == null || content.trim().isEmpty) {
           notes.add('⚠️ A IA pediu para salvar, mas não mandou o conteúdo.');
-          continue;
+          return true;
         }
         final fileName = (name == null || name.trim().isEmpty) ? 'amigao-${DateTime.now().millisecondsSinceEpoch}.txt' : name.trim();
         final path = await Native.saveTextFile(fileName, content);
         notes.add(path != null ? '📄 Salvo em $path' : '⚠️ Não foi possível salvar "$fileName".');
-      } else {
-        final spec = ChartSpec.fromJson(body);
+        return true;
+      }
+      if (looksChart) {
+        final spec = ChartSpec.fromJson(b);
         if (spec != null) {
           charts.add(spec);
         } else {
           notes.add('⚠️ A IA mandou um gráfico que não pôde ser desenhado.');
         }
+        return true;
+      }
+      return false;
+    }
+
+    // 1) Blocos cercados por ``` (qualquer rótulo: grafico, salvar, json, nenhum)
+    final fence = RegExp(r'```[ \t]*([\wçãáéíóú-]*)[ \t]*\n?([\s\S]*?)```', caseSensitive: false);
+    for (final m in fence.allMatches(answer).toList()) {
+      if (await handle(m.group(2)!)) text = text.replaceFirst(m.group(0)!, '');
+    }
+    // 2) JSON solto no texto (sem cercas)
+    if (charts.isEmpty && notes.isEmpty) {
+      final start = text.indexOf('{');
+      final end = text.lastIndexOf('}');
+      if (start >= 0 && end > start) {
+        final raw = text.substring(start, end + 1);
+        if (await handle(raw)) text = text.replaceFirst(raw, '');
       }
     }
-    final text = answer.replaceAll(re, '').replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+    text = text.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
     return (text: text, charts: charts, notes: notes);
   }
 

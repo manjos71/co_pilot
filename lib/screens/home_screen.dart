@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.insert_chart_rounded,
+                  iconColor: const Color(0xFFA855F7),
+                  title: 'Gráficos da IA Mais Robustos (v1.3.80)',
+                  description:
+                      'O app reconhece o gráfico ou o arquivo pedido pela IA mesmo quando ela responde num formato diferente (bloco json ou sem bloco). Cada resposta da IA fica no diário para diagnóstico.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.auto_awesome_rounded,
                   iconColor: const Color(0xFFA855F7),
                   title: 'Assistente Livre, com Gráficos e Arquivos (v1.3.79)',

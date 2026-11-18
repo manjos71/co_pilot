@@ -104,7 +104,10 @@ class GeminiAssistantService {
       'Respeite exatamente as escalas que o motorista pedir (passoMin, passo). Para R\$/h ao longo da jornada use a SERIE_RH.\n'
       '2) SALVAR TEXTO — um bloco ```salvar seguido de JSON {"arquivo":"nome.txt","conteudo":"texto completo"} e fechado com ```. '
       'O app grava em Downloads/Amigão e confirma ao motorista.\n'
-      'Fora dos blocos, escreva a resposta normalmente.';
+      'Exemplo de gráfico (R\$/h por horário, x de 30 em 30 min, y de R\$ 5 em R\$ 5):\n'
+      '```grafico\n{"titulo":"R\$/h na jornada","tipo":"linha","x":{"rotulo":"Horário","inicio":"05:30","fim":"15:30","passoMin":30},'
+      '"y":{"rotulo":"R\$/h","passo":5,"min":0},"series":[{"nome":"R\$/h","pontos":[["06:15",23.47],["06:52",21.30]]}]}\n```\n'
+      'Fora dos blocos, escreva a resposta normalmente. Nunca responda que não pode gerar gráficos ou salvar arquivos: inclua o bloco.';
 
   /// Chamada a um motor compatível com OpenAI (GPT, Qwen, DeepSeek, Groq, OpenRouter…).
   Future<String> _compatComplete(String prompt, {String? imagePath, bool withSystem = true}) async {

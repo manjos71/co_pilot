@@ -626,6 +626,13 @@ class Native {
     return r?.map((k, v) => MapEntry(k.toString(), v));
   }
 
+  /// Grava uma linha no diário de diagnóstico do app (files/diag.log).
+  static Future<void> diagLog(String tag, String message) async {
+    try {
+      await _channel.invokeMethod('diagLog', {'tag': tag, 'message': message});
+    } catch (_) {}
+  }
+
   /// Salva um texto em Downloads/Amigão. Retorna o caminho exibível ou null.
   static Future<String?> saveTextFile(String fileName, String content) async {
     try {

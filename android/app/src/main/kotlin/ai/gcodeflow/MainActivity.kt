@@ -212,6 +212,12 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                "diagLog" -> {
+                    DiagLog.init(this)
+                    DiagLog.log(call.argument<String>("tag") ?: "APP", (call.argument<String>("message") ?: "").replace('\n', ' ⏎ '))
+                    result.success(null)
+                }
+
                 "saveTextFile" -> {
                     // Assistente: salva texto (resumo, relatório) em Downloads/Amigão
                     val name = (call.argument<String>("name") ?: "amigao.txt").replace(Regex("""[\\/:*?"<>|]"""), "_")
