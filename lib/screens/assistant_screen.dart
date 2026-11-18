@@ -622,13 +622,72 @@ class _AssistantScreenState extends State<AssistantScreen> {
     );
   }
 
+  static final _varRe = RegExp(r'\{([^{}\n]{1,40})\}');
+
+  /// Prompt com campos variáveis ("combustível a R$ {litro} o litro"): pergunta cada valor (preenchido com o último
+  /// usado) e devolve o texto preenchido; null se o motorista cancelar. Sem campos, devolve o próprio texto.
+  Future<String?> _fillTemplate(String template) async {
+    final names = <String>[];
+    for (final m in _varRe.allMatches(template)) {
+      final n = m.group(1)!.trim();
+      if (n.isNotEmpty && !names.contains(n)) names.add(n);
+    }
+    if (names.isEmpty) return template;
+    final last = await Native.getPromptVars();
+    final ctrls = {for (final n in names) n: TextEditingController(text: last[n] ?? '')};
+    if (!mounted) return null;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Neon.surface,
+        title: const Text('Preencha os valores', style: TextStyle(fontSize: 16)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < names.length; i++)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: TextField(
+                    controller: ctrls[names[i]],
+                    autofocus: i == 0,
+                    keyboardType: TextInputType.text,
+                    textInputAction: i == names.length - 1 ? TextInputAction.done : TextInputAction.next,
+                    onSubmitted: (_) {
+                      if (i == names.length - 1) Navigator.pop(ctx, true);
+                    },
+                    decoration: InputDecoration(labelText: names[i], isDense: true, border: const OutlineInputBorder()),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Enviar')),
+        ],
+      ),
+    );
+    if (ok != true) return null;
+    final values = {for (final n in names) n: ctrls[n]!.text.trim()};
+    await Native.savePromptVars({...last, ...values});
+    return template.replaceAllMapped(_varRe, (m) {
+      final v = values[m.group(1)!.trim()];
+      return (v == null || v.isEmpty) ? m.group(0)! : v;
+    });
+  }
+
   Future<void> _handleSend([String? presetText]) async {
     final query = presetText ?? _inputController.text.trim();
     final hasAttachment = _attachedFilePath != null;
     if (query.isEmpty && !hasAttachment) return;
 
-    final promptText = query.isNotEmpty
-        ? query
+    // Campos variáveis: o favorito guarda o MODELO ({litro}); a mensagem enviada leva os valores
+    final filled = query.isEmpty ? query : await _fillTemplate(query);
+    if (filled == null) return;
+
+    final promptText = filled.isNotEmpty
+        ? filled
         : (hasAttachment ? 'Analise esta corrida anexada' : '');
 
     final currentAttachPath = _attachedFilePath;

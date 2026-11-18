@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 
 /// Configurações do Semáforo para um aplicativo ou globais.
@@ -702,6 +704,22 @@ class Native {
   }
 
   static Future<void> clearHistory() => _channel.invokeMethod('clearHistory');
+
+  /// Últimos valores usados nos campos variáveis dos prompts: {"litro":"6,19","km/l":"11"}.
+  static Future<Map<String, String>> getPromptVars() async {
+    try {
+      final raw = await _channel.invokeMethod<String>('getPromptVars') ?? '{}';
+      return (jsonDecode(raw) as Map).map((k, v) => MapEntry(k.toString(), v.toString()));
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> savePromptVars(Map<String, String> vars) async {
+    try {
+      await _channel.invokeMethod('savePromptVars', {'json': jsonEncode(vars)});
+    } catch (_) {}
+  }
 
   static Future<List<String>> getSavedPrompts() async {
     try {

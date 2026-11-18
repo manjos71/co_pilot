@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.tune_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Prompts com Campos Variáveis (v1.3.81)',
+                  description:
+                      'Escreva o prompt com campos entre chaves, ex.: "lucro líquido com combustível a R\$ {litro} o litro e média de {km/l} km/l". Ao enviar (ou tocar no favorito), o app pergunta cada valor, já com o último usado. O favorito guarda o modelo.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.insert_chart_rounded,
                   iconColor: const Color(0xFFA855F7),
                   title: 'Gráficos da IA Mais Robustos (v1.3.80)',

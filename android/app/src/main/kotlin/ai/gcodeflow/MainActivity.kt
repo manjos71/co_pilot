@@ -420,6 +420,16 @@ class MainActivity : FlutterActivity() {
 
                 "getSavedPrompts" -> result.success(store.getSavedPrompts())
 
+                // Últimos valores dos campos variáveis dos prompts ({litro}, {km/l}…)
+                "getPromptVars" -> result.success(
+                    getSharedPreferences("copilot", MODE_PRIVATE).getString("prompt_vars", "{}") ?: "{}"
+                )
+                "savePromptVars" -> {
+                    getSharedPreferences("copilot", MODE_PRIVATE).edit()
+                        .putString("prompt_vars", call.argument<String>("json") ?: "{}").apply()
+                    result.success(true)
+                }
+
                 "savePrompt" -> {
                     val prompt = call.argument<String>("prompt") ?: ""
                     result.success(store.savePrompt(prompt))
