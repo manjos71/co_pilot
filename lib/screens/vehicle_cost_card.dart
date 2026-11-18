@@ -36,18 +36,28 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
   bool _busy = false;
   String? _status;
 
-  static const _fields = <(String, String, String)>[
-    ('fuelPrice', 'Preço do litro do combustível', 'R\$'),
-    ('kmPerLiter', 'Consumo médio', 'km/l'),
-    ('tireSetPrice', 'Jogo de pneus', 'R\$'),
-    ('tireLifeKm', 'Duração do jogo de pneus', 'km'),
-    ('oilChangePrice', 'Troca de óleo (com filtro)', 'R\$'),
-    ('oilIntervalKm', 'Troca de óleo a cada', 'km'),
-    ('annualDocs', 'Documentação anual (IPVA, licenciamento, seguro)', 'R\$'),
-    ('annualKm', 'Km rodados por ano', 'km'),
-    ('maintenanceMonthly', 'Reserva de manutenção', 'R\$/mês'),
-    ('vehicleValue', 'Valor de mercado do veículo', 'R\$'),
-    ('depreciationPct10k', 'Depreciação a cada 10 mil km', '%'),
+  static const _own = 'quitado,financiado';
+  static const _all = 'quitado,financiado,alugado';
+  static const _rent = 'alugado';
+
+  /// (campo, rótulo, unidade, situações em que aparece)
+  static const _fields = <(String, String, String, String)>[
+    ('fuelPrice', 'Preço do litro do combustível', 'R\$', _all),
+    ('kmPerLiter', 'Consumo médio', 'km/l', _all),
+    ('rentWeekly', 'Aluguel', 'R\$/semana', _rent),
+    ('weeklyKm', 'Km rodados por semana', 'km', _rent),
+    ('rentKmAllowanceWeekly', 'Franquia de km por semana (0 = livre)', 'km', _rent),
+    ('rentExcessPerKm', 'Valor do km excedente', 'R\$/km', _rent),
+    ('financingMonthly', 'Parcela do financiamento', 'R\$/mês', 'financiado'),
+    ('tireSetPrice', 'Jogo de pneus', 'R\$', _own),
+    ('tireLifeKm', 'Duração do jogo de pneus', 'km', _own),
+    ('oilChangePrice', 'Troca de óleo (com filtro)', 'R\$', _own),
+    ('oilIntervalKm', 'Troca de óleo a cada', 'km', _own),
+    ('annualDocs', 'Documentação anual (IPVA, licenciamento, seguro)', 'R\$', _own),
+    ('annualKm', 'Km rodados por ano', 'km', _own),
+    ('maintenanceMonthly', 'Reserva de manutenção', 'R\$/mês', _own),
+    ('vehicleValue', 'Valor de mercado do veículo', 'R\$', _own),
+    ('depreciationPct10k', 'Depreciação a cada 10 mil km', '%', _own),
   ];
 
   double _get(String k) => switch (k) {
@@ -61,6 +71,11 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
         'annualKm' => _c.annualKm,
         'maintenanceMonthly' => _c.maintenanceMonthly,
         'vehicleValue' => _c.vehicleValue,
+        'financingMonthly' => _c.financingMonthly,
+        'rentWeekly' => _c.rentWeekly,
+        'weeklyKm' => _c.weeklyKm,
+        'rentKmAllowanceWeekly' => _c.rentKmAllowanceWeekly,
+        'rentExcessPerKm' => _c.rentExcessPerKm,
         _ => _c.depreciationPct10k,
       };
 
@@ -76,6 +91,11 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
       case 'annualKm': _c.annualKm = v;
       case 'maintenanceMonthly': _c.maintenanceMonthly = v;
       case 'vehicleValue': _c.vehicleValue = v;
+      case 'financingMonthly': _c.financingMonthly = v;
+      case 'rentWeekly': _c.rentWeekly = v;
+      case 'weeklyKm': _c.weeklyKm = v;
+      case 'rentKmAllowanceWeekly': _c.rentKmAllowanceWeekly = v;
+      case 'rentExcessPerKm': _c.rentExcessPerKm = v;
       default: _c.depreciationPct10k = v;
     }
   }
@@ -196,6 +216,14 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
       _status = 'Buscando valor na Tabela FIPE…';
     });
     final msgs = <String>[];
+    if (_c.isRented) {
+      // Alugado: pneus, óleo, valor de mercado e depreciação são da locadora — nada a buscar
+      setState(() {
+        _busy = false;
+        _status = 'Carro alugado: pneus, óleo e valor do carro ficam por conta da locadora.';
+      });
+      return;
+    }
     try {
       final f = await VehicleLookup.fipeValue(_c.fipeBrand, _c.fipeModel, _c.fipeYear);
       if (f.value > 0) {
@@ -263,6 +291,32 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
               style: TextStyle(color: Neon.textDim, fontSize: 12)),
           const SizedBox(height: 10),
 
+          // Situação do carro: define quais custos entram
+          const Text('O carro é', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          Wrap(spacing: 8, children: [
+            for (final o in const [('quitado', 'Quitado'), ('financiado', 'Financiado'), ('alugado', 'Alugado')])
+              ChoiceChip(
+                label: Text(o.$2),
+                selected: _c.ownership == o.$1,
+                onSelected: (_) {
+                  _c.ownership = o.$1;
+                  _emit();
+                },
+              ),
+          ]),
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 6),
+            child: Text(
+              switch (_c.ownership) {
+                'alugado' => 'Alugado: combustível + aluguel (e km excedente). Pneus, óleo, documentos, manutenção e depreciação são da locadora.',
+                'financiado' => 'Financiado: todos os custos do carro próprio + a parcela do financiamento.',
+                _ => 'Quitado: combustível, pneus, óleo, documentação, manutenção e depreciação.',
+              },
+              style: const TextStyle(color: Neon.textDim, fontSize: 11.5),
+            ),
+          ),
+
           // Veículo (Tabela FIPE) + busca de valores
           Row(children: [
             Expanded(
@@ -290,7 +344,7 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
             ),
           const SizedBox(height: 10),
 
-          for (final f in _fields) ...[
+          for (final f in _fields.where((f) => f.$4.split(',').contains(_c.ownership))) ...[
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: TextField(
@@ -343,8 +397,11 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
                 Text(brl3(_c.perKm), style: const TextStyle(color: green, fontSize: 20, fontWeight: FontWeight.w900)),
                 const SizedBox(height: 4),
                 Text(
-                  'combustível ${brl3(_c.fuel)} · pneus ${brl3(_c.tires)} · óleo ${brl3(_c.oil)}\n'
-                  'documentação ${brl3(_c.docs)} · manutenção ${brl3(_c.maintenance)} · depreciação ${brl3(_c.depreciation)}',
+                  _c.isRented
+                      ? 'combustível ${brl3(_c.fuel)} · aluguel ${brl3(_c.rent)} · km excedente ${brl3(_c.rentExcess)}'
+                      : 'combustível ${brl3(_c.fuel)} · pneus ${brl3(_c.tires)} · óleo ${brl3(_c.oil)}\n'
+                          'documentação ${brl3(_c.docs)} · manutenção ${brl3(_c.maintenance)} · depreciação ${brl3(_c.depreciation)}'
+                          '${_c.isFinanced ? ' · parcela ${brl3(_c.financing)}' : ''}',
                   style: const TextStyle(color: Colors.white70, fontSize: 11.5, height: 1.4),
                 ),
               ],

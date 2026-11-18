@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.car_rental_rounded,
+                  iconColor: const Color(0xFF22C55E),
+                  title: 'Carro Quitado, Financiado ou Alugado (v1.3.87)',
+                  description:
+                      'Em Custos do Veículo escolha a situação do carro. Financiado soma a parcela mensal; alugado usa o aluguel semanal, os km por semana e a franquia/km excedente — pneus, óleo, documentos, manutenção e depreciação ficam com a locadora. Corrigido o app que não abria no celular.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.sync_rounded,
                   iconColor: Neon.cyan,
                   title: 'Sincronizar com um Toque (v1.3.86)',
