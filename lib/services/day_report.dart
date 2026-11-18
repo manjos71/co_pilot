@@ -1,0 +1,188 @@
+import '../bridge.dart';
+import '../widgets/chart_view.dart';
+
+/// Retrato do dia de trabalho a partir do histórico: corridas realizadas (início + fim, sem cancelamento), aceitas
+/// que não começaram, canceladas, ofertas só lidas, jornada (início e fim) e a série de R$/h ao longo dela.
+/// É a base do contexto da IA, do resumo salvo em texto e do gráfico R$/h.
+class DayReport {
+  DayReport._(this.day, this.records, this.now);
+
+  final DateTime day;
+  final List<OfferRecord> records; // do dia, sem bônus
+  final DateTime now;
+
+  static const platforms = ['Uber', '99', 'inDrive'];
+
+  static DayReport build(List<OfferRecord> history, {DateTime? day, DateTime? now}) {
+    final n = now ?? DateTime.now();
+    final d = day ?? DateTime(n.year, n.month, n.day);
+    final start = DateTime(d.year, d.month, d.day).millisecondsSinceEpoch;
+    final end = start + 24 * 3600 * 1000;
+    final recs = history.where((o) => o.time >= start && o.time < end && !o.isBonus).toList()
+      ..sort((a, b) => a.time.compareTo(b.time));
+    return DayReport._(DateTime(d.year, d.month, d.day), recs, n);
+  }
+
+  List<OfferRecord> get completed => records.where((o) => o.isCompleted).toList()
+    ..sort((a, b) => (a.tripEndedAt ?? a.time).compareTo(b.tripEndedAt ?? b.time));
+  List<OfferRecord> get accepted => records.where((o) => o.accepted).toList();
+  List<OfferRecord> get canceled => records.where((o) => o.accepted && o.isCanceled).toList();
+  List<OfferRecord> get inProgress => records.where((o) => o.isInProgress).toList();
+  List<OfferRecord> get acceptedNotStarted =>
+      records.where((o) => o.accepted && !o.isCanceled && o.tripStartedAt == null && o.tripEndedAt == null).toList();
+  List<OfferRecord> get readOnly => records.where((o) => !o.accepted && !o.manual).toList();
+
+  double get revenue => completed.fold(0.0, (a, o) => a + o.price);
+
+  /// Início da jornada: primeira atividade do dia (oferta lida, aceite ou início).
+  DateTime? get journeyStart {
+    if (records.isEmpty) return null;
+    final first = records
+        .map((o) => [o.time, o.acceptedAt, o.tripStartedAt].whereType<int>().reduce((a, b) => a < b ? a : b))
+        .reduce((a, b) => a < b ? a : b);
+    return DateTime.fromMillisecondsSinceEpoch(first);
+  }
+
+  /// Fim da jornada: último fim de corrida ou última oferta lida (agora, se há corrida em andamento).
+  DateTime? get journeyEnd {
+    if (records.isEmpty) return null;
+    if (inProgress.isNotEmpty && _sameDay(now)) return now;
+    final last = records
+        .map((o) => [o.time, o.tripEndedAt, o.canceledAt].whereType<int>().reduce((a, b) => a > b ? a : b))
+        .reduce((a, b) => a > b ? a : b);
+    return DateTime.fromMillisecondsSinceEpoch(last);
+  }
+
+  bool _sameDay(DateTime t) => t.year == day.year && t.month == day.month && t.day == day.day;
+
+  double get journeyHours {
+    final s = journeyStart, e = journeyEnd;
+    if (s == null || e == null) return 0;
+    return e.difference(s).inSeconds / 3600.0;
+  }
+
+  /// Horas efetivamente em corrida (do aceite ao fim, nas realizadas).
+  double get rideHours => completed.fold(0.0, (a, o) {
+        final from = o.acceptedAt ?? o.tripStartedAt ?? o.time;
+        return a + ((o.tripEndedAt ?? from) - from) / 3600000.0;
+      });
+
+  /// R$/h da jornada ao fim de cada corrida realizada: faturamento acumulado ÷ horas desde o início da jornada.
+  List<MapEntry<DateTime, double>> get perHourSeries {
+    final s = journeyStart;
+    if (s == null) return const [];
+    var acc = 0.0;
+    final out = <MapEntry<DateTime, double>>[];
+    for (final o in completed) {
+      acc += o.price;
+      final t = DateTime.fromMillisecondsSinceEpoch(o.tripEndedAt!);
+      final h = t.difference(s).inSeconds / 3600.0;
+      if (h <= 0) continue;
+      out.add(MapEntry(t, acc / h));
+    }
+    return out;
+  }
+
+  static String hhmm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+  static String _ms(int? ms) => ms == null ? '-' : hhmm(DateTime.fromMillisecondsSinceEpoch(ms));
+  static String brl(double v) => 'R\$ ${v.toStringAsFixed(2).replaceAll('.', ',')}';
+  static String _pct(int a, int b) => b == 0 ? '-' : '${(100.0 * a / b).toStringAsFixed(0)}%';
+
+  String _status(OfferRecord o) {
+    if (o.isCompleted) return 'REALIZADA';
+    if (o.isCanceled) return 'CANCELADA';
+    if (o.isInProgress) return 'EM ANDAMENTO';
+    if (o.accepted) return 'ACEITA SEM INÍCIO (não é ganho)';
+    return 'SÓ LIDA';
+  }
+
+  /// Contexto estruturado para a IA: tudo que ela precisa para responder qualquer pergunta sobre o dia.
+  String toAiContext({List<OfferRecord>? history}) {
+    final b = StringBuffer();
+    final d = '${day.day.toString().padLeft(2, '0')}/${day.month.toString().padLeft(2, '0')}/${day.year}';
+    b.writeln('[DADOS DO DIA $d — agora ${hhmm(now)}]');
+    b.writeln('Definição: REALIZADA = aceita, com início e fim (encerramento/pedido de avaliação), sem cancelamento. '
+        'Só realizadas são ganhos. Aceita sem início pode ter ido a outro motorista. "Só lida" = oferta vista na tela.');
+    b.writeln('Jornada: início ${journeyStart == null ? '-' : hhmm(journeyStart!)}, fim ${journeyEnd == null ? '-' : hhmm(journeyEnd!)} '
+        '(${journeyHours.toStringAsFixed(2)} h); horas em corrida ${rideHours.toStringAsFixed(2)} h.');
+    b.writeln('Faturamento (realizadas): ${brl(revenue)} | R\$/h da jornada: '
+        '${journeyHours > 0 ? brl(revenue / journeyHours) : '-'} | R\$/h em corrida: ${rideHours > 0 ? brl(revenue / rideHours) : '-'}');
+    b.writeln('\n[POR PLATAFORMA] plataforma;lidas;aceitas;realizadas;canceladas;aceitas_sem_inicio;faturamento;km_realizadas;%realizadas_das_aceitas');
+    for (final p in platforms) {
+      bool m(OfferRecord o) => o.source.toLowerCase() == p.toLowerCase();
+      final r = completed.where(m).toList();
+      final acc = accepted.where(m).length;
+      b.writeln('$p;${records.where(m).length};$acc;${r.length};${canceled.where(m).length};${acceptedNotStarted.where(m).length};'
+          '${r.fold(0.0, (a, o) => a + o.price).toStringAsFixed(2)};${r.fold(0.0, (a, o) => a + o.totalKm).toStringAsFixed(1)};${_pct(r.length, acc)}');
+    }
+    b.writeln('\n[CORRIDAS ACEITAS] plataforma;valor;aceite;inicio;fim;km;min_previstos;situacao;embarque;destino');
+    for (final o in accepted) {
+      b.writeln('${o.source};${o.price.toStringAsFixed(2)};${_ms(o.acceptedAt)};${_ms(o.tripStartedAt)};${_ms(o.tripEndedAt ?? o.canceledAt)};'
+          '${o.totalKm.toStringAsFixed(1)};${o.totalMin};${_status(o)};${o.pickupAddress ?? '-'};${o.dropoffAddress ?? '-'}');
+    }
+    b.writeln('\n[SERIE_RH — R\$/h da jornada ao fim de cada corrida realizada] horario;R\$/h');
+    for (final e in perHourSeries) {
+      b.writeln('${hhmm(e.key)};${e.value.toStringAsFixed(2)}');
+    }
+    b.writeln('\n[OFERTAS SÓ LIDAS] total ${readOnly.length}; por plataforma: '
+        '${platforms.map((p) => '$p ${readOnly.where((o) => o.source.toLowerCase() == p.toLowerCase()).length}').join(', ')}; '
+        'valor médio ${readOnly.isEmpty ? '-' : brl(readOnly.fold(0.0, (a, o) => a + o.price) / readOnly.length)}');
+    if (history != null) {
+      b.writeln('\n[ÚLTIMOS 7 DIAS] data;realizadas;faturamento;Uber;99;inDrive');
+      for (var i = 6; i >= 0; i--) {
+        final dd = day.subtract(Duration(days: i));
+        final r = DayReport.build(history, day: dd, now: now);
+        final c = r.completed;
+        String sum(String p) => c.where((o) => o.source.toLowerCase() == p.toLowerCase()).fold(0.0, (a, o) => a + o.price).toStringAsFixed(2);
+        b.writeln('${dd.day.toString().padLeft(2, '0')}/${dd.month.toString().padLeft(2, '0')};${c.length};${r.revenue.toStringAsFixed(2)};${sum('Uber')};${sum('99')};${sum('inDrive')}');
+      }
+    }
+    return b.toString();
+  }
+
+  /// Resumo legível do dia (para salvar em texto).
+  String toPlainText() {
+    final d = '${day.day.toString().padLeft(2, '0')}/${day.month.toString().padLeft(2, '0')}/${day.year}';
+    final b = StringBuffer()
+      ..writeln('RESUMO DO DIA $d — Amigão')
+      ..writeln('=' * 40)
+      ..writeln('Jornada: ${journeyStart == null ? '-' : hhmm(journeyStart!)} às ${journeyEnd == null ? '-' : hhmm(journeyEnd!)} '
+          '(${journeyHours.toStringAsFixed(1)} h)')
+      ..writeln('Corridas realizadas: ${completed.length} de ${accepted.length} aceitas (${_pct(completed.length, accepted.length)})')
+      ..writeln('Faturamento: ${brl(revenue)}')
+      ..writeln('R\$/h da jornada: ${journeyHours > 0 ? brl(revenue / journeyHours) : '-'}')
+      ..writeln('Km das corridas: ${completed.fold(0.0, (a, o) => a + o.totalKm).toStringAsFixed(1)} km')
+      ..writeln('');
+    for (final p in platforms) {
+      final r = completed.where((o) => o.source.toLowerCase() == p.toLowerCase()).toList();
+      if (r.isEmpty) continue;
+      b.writeln('$p: ${r.length} corrida(s) — ${brl(r.fold(0.0, (a, o) => a + o.price))}');
+    }
+    b.writeln('\nCorridas realizadas:');
+    for (final o in completed) {
+      b.writeln('  ${_ms(o.tripStartedAt)}–${_ms(o.tripEndedAt)}  ${o.source.padRight(7)} ${brl(o.price).padLeft(10)}  '
+          '${o.pickupAddress ?? '-'} → ${o.dropoffAddress ?? '-'}');
+    }
+    if (acceptedNotStarted.isNotEmpty || canceled.isNotEmpty) {
+      b.writeln('\nNão realizadas: ${acceptedNotStarted.length} aceita(s) sem início, ${canceled.length} cancelada(s).');
+    }
+    return b.toString();
+  }
+
+  /// Gráfico R$/h ao longo da jornada (x: horário, passo [stepMin]; y: R$/h, passo [stepY]).
+  ChartSpec perHourChart({int stepMin = 30, double stepY = 5}) {
+    final s = journeyStart, e = journeyEnd;
+    final pts = perHourSeries.map((p) => ChartPoint(p.key.hour * 60.0 + p.key.minute, p.value)).toList();
+    return ChartSpec(
+      title: 'R\$/h ao longo da jornada',
+      kind: ChartKind.line,
+      xLabel: 'Horário',
+      yLabel: 'R\$/h',
+      xStartMin: s == null ? 0 : ((s.hour * 60 + s.minute) ~/ stepMin) * stepMin.toDouble(),
+      xEndMin: e == null ? 60 : (((e.hour * 60 + e.minute) + stepMin - 1) ~/ stepMin) * stepMin.toDouble(),
+      xStepMin: stepMin.toDouble(),
+      yStep: stepY,
+      series: [ChartSeries('R\$/h acumulado', pts)],
+    );
+  }
+}

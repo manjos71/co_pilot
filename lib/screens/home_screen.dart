@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.auto_awesome_rounded,
+                  iconColor: const Color(0xFFA855F7),
+                  title: 'Assistente Livre, com Gráficos e Arquivos (v1.3.79)',
+                  description:
+                      'A IA recebe todas as suas corridas do dia (e dos últimos 7 dias) e responde qualquer pergunta do jeito que você pedir: relatório por plataforma, % de realizadas, comparações… Ela desenha gráficos na conversa (ex.: R\$/h por horário, com as escalas que você escolher) e salva textos em Downloads/Amigão. Lembra da conversa. No celular o app fica só em retrato.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.place_rounded,
                   iconColor: Neon.cyan,
                   title: 'Corrida Certa, Endereço Certo (v1.3.78)',

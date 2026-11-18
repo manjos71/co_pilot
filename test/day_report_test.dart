@@ -1,0 +1,49 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:gcodeflow/bridge.dart';
+import 'package:gcodeflow/services/day_report.dart';
+import 'package:gcodeflow/widgets/chart_view.dart';
+
+int at(int h, int m) => DateTime(2026, 11, 17, h, m).millisecondsSinceEpoch;
+
+OfferRecord ride(String src, double price, int t, {int? acc, int? start, int? end, int? canc}) => OfferRecord.fromMap({
+      'time': t, 'source': src, 'price': price, 'perKm': 2.0, 'perHour': 40.0, 'totalKm': 8.0, 'totalMin': 25,
+      'pickupKm': 1.0, 'pickupMin': 5, 'tripKm': 7.0, 'tripMin': 20,
+      'accepted': acc != null, 'acceptedAt': acc, 'tripStartedAt': start, 'tripEndedAt': end, 'canceledAt': canc,
+    });
+
+void main() {
+  test('relatório do dia: só realizadas são ganho; série R\$/h ao longo da jornada', () {
+    final h = [
+      ride('99', 17.6, at(5, 55), acc: at(5, 55), start: at(6, 2), end: at(6, 15)),
+      ride('Uber', 59.71, at(5, 55), acc: at(5, 55)), // aceita sem início: não é ganho
+      ride('99', 30, at(7, 9), acc: at(7, 9), start: at(7, 18), end: at(7, 57)),
+      ride('inDrive', 48, at(11, 35), acc: at(11, 35), start: at(11, 45), canc: at(12, 40)), // cancelada
+      ride('Uber', 12, at(5, 30)), // só lida — início da jornada
+    ];
+    final r = DayReport.build(h, day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 18));
+    expect(r.completed.length, 2);
+    expect(r.revenue, closeTo(47.6, 0.001));
+    expect(DayReport.hhmm(r.journeyStart!), '05:30');
+    final s = r.perHourSeries;
+    expect(s.length, 2);
+    expect(s.first.value, closeTo(17.6 / (45 / 60), 0.01)); // 05:30 → 06:15
+    final c = r.perHourChart(stepMin: 30, stepY: 5);
+    expect(c.xStartMin, 5 * 60 + 30);
+    expect(c.xStepMin, 30);
+    expect(c.yStep, 5);
+    expect(r.toAiContext(), contains('ACEITA SEM INÍCIO'));
+  });
+
+  test('gráfico descrito pela IA em JSON', () {
+    final spec = ChartSpec.fromJson(
+        '{"titulo":"R\$/h","tipo":"linha","x":{"rotulo":"Horário","inicio":"05:40","fim":"15:10","passoMin":30},'
+        '"y":{"rotulo":"R\$/h","passo":5},"series":[{"nome":"R\$/h","pontos":[["06:15",23.5],["07:57",19.8]]}]}');
+    expect(spec, isNotNull);
+    expect(spec!.xStartMin, 5 * 60 + 30); // arredonda para a escala de 30 min
+    expect(spec.xEndMin, 15 * 60 + 30);
+    expect(spec.series.first.points.length, 2);
+    final bars = ChartSpec.fromJson('{"tipo":"barras","series":[{"nome":"Faturamento","pontos":[["Uber",84],["99",75.5]]}]}');
+    expect(bars!.kind, ChartKind.bar);
+    expect(bars.categories, ['Uber', '99']);
+  });
+}

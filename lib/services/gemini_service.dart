@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:http/http.dart' as http;
 import '../bridge.dart';
+import 'day_report.dart';
 
 /// Motor de IA do Assistente. Gemini usa o SDK do Google; os demais usam a API compatível com OpenAI
 /// (POST {baseUrl}/chat/completions).
@@ -88,11 +89,22 @@ class GeminiAssistantService {
       : '${_provider.label} ($_compatModel)';
 
   static const String _systemPrompt =
-      'Você é o Amigão AI, um copiloto e assistente financeiro/estratégico de altíssimo nível para motoristas de aplicativo (Uber, 99 e inDrive) no Brasil. '
-      'Seu objetivo é ajudar o motorista a maximizar o faturamento, proteger sua segurança, atingir suas metas diárias, analisar a viabilidade de corridas e responder a quaisquer dúvidas operacionais, gerais ou matemáticas. '
-      'Você recebe o contexto completo do dia do motorista (faturamento atual, total de corridas, km rodados, tempo, valor por hora, metas e semáforo de configuração). '
-      'Sempre responda de forma direta, inteligente, motivadora e prática, com formatação limpa em tópicos, destacando valores em negrito (R\$, km, min, R\$/h). '
-      'Quando analisar imagens de corridas ou prints, extraia preço, distância, tempo, categoria e emita um parecer claro: se vale a pena aceitar ou recusar e o porquê.';
+      'Você é o Amigão AI, assistente de um motorista de aplicativo (Uber, 99 e inDrive) no Brasil. '
+      'Responda com liberdade a QUALQUER pergunta ou pedido — sobre o trabalho dele ou sobre qualquer outro assunto — '
+      'no formato que ele pedir (texto, tabela, lista, relatório, gráfico, arquivo). '
+      'Para perguntas sobre o trabalho dele, use os dados que acompanham a mensagem e calcule o que for preciso '
+      '(somas, médias, porcentagens, comparações, rankings, horários); não invente números e diga quando faltar dado. '
+      'Corrida REALIZADA = aceita, com início e fim, sem cancelamento; só ela é ganho. '
+      '\n\nO app executa duas ações quando você incluir os blocos abaixo na resposta (use sempre que o motorista pedir '
+      'ou quando ajudar; nunca diga que não consegue salvar arquivos ou desenhar gráficos):\n'
+      '1) GRÁFICO — um bloco ```grafico seguido de JSON e fechado com ```. Formato: '
+      '{"titulo":"...","tipo":"linha" ou "barras","x":{"rotulo":"Horário","inicio":"HH:MM","fim":"HH:MM","passoMin":30},'
+      '"y":{"rotulo":"R\$/h","passo":5,"min":0},"categorias":["..."],"series":[{"nome":"...","pontos":[["HH:MM",valor]]}]}. '
+      'Em "linha" o x é horário "HH:MM"; em "barras" o primeiro item de cada ponto é a categoria. '
+      'Respeite exatamente as escalas que o motorista pedir (passoMin, passo). Para R\$/h ao longo da jornada use a SERIE_RH.\n'
+      '2) SALVAR TEXTO — um bloco ```salvar seguido de JSON {"arquivo":"nome.txt","conteudo":"texto completo"} e fechado com ```. '
+      'O app grava em Downloads/Amigão e confirma ao motorista.\n'
+      'Fora dos blocos, escreva a resposta normalmente.';
 
   /// Chamada a um motor compatível com OpenAI (GPT, Qwen, DeepSeek, Groq, OpenRouter…).
   Future<String> _compatComplete(String prompt, {String? imagePath, bool withSystem = true}) async {
@@ -163,14 +175,7 @@ class GeminiAssistantService {
     return GenerativeModel(
       model: model,
       apiKey: _currentApiKey!,
-      systemInstruction: Content.system(
-        'Você é o CoPilot AI (motor Gemini), um copiloto e assistente financeiro/estratégico de altíssimo nível para motoristas de aplicativo (Uber, 99 e inDrive) no Brasil. '
-        'Seu objetivo é ajudar o motorista a maximizar o faturamento, proteger sua segurança, atingir suas metas diárias, analisar a viabilidade de corridas e responder a quaisquer dúvidas operacionais, gerais ou matemáticas. '
-        'Você recebe o contexto completo do dia do motorista (faturamento atual, total de corridas, km rodados, tempo, valor por hora, metas e semáforo de configuração). '
-        'Sempre responda de forma direta, inteligente, motivadora e prática, com formatação limpa em tópicos, destacando valores em negrito (R\$, km, min, R\$/h). '
-        'Se o usuário fizer uma pergunta geral, responda com maestria. '
-        'Quando analisar imagens de corridas ou prints, extraia preço, distância, tempo, categoria e emita um parecer claro: se vale a pena aceitar ou recusar e o porquê.',
-      ),
+      systemInstruction: Content.system(_systemPrompt      ),
     );
   }
 
@@ -180,38 +185,25 @@ class GeminiAssistantService {
     required AppSettings settings,
     String? imagePath,
     Map<String, dynamic>? attachmentAnalysis,
+    List<MapEntry<String, String>> conversation = const [],
   }) async {
     if (!isConfigured) {
       throw StateError('Chave da API do motor de IA não configurada.');
     }
 
-    final now = DateTime.now();
-    final startOfDayMs = DateTime(now.year, now.month, now.day).millisecondsSinceEpoch;
-    final todayOffers = history.where((o) => o.time >= startOfDayMs).toList();
-    // Ganhos: SÓ corridas realizadas (aceitas, finalizadas, sem cancelamento). Ofertas lidas nunca entram.
-    final acceptedOffers = todayOffers.where((o) => o.isCompleted).toList();
-    final targetList = acceptedOffers;
-
-    final count = targetList.length;
-    final totalFaturado = targetList.fold<double>(0.0, (acc, o) => acc + o.price);
-    final totalMin = targetList.fold<int>(0, (acc, o) => acc + o.totalMin);
-    final totalKm = targetList.fold<double>(0.0, (acc, o) => acc + o.totalKm);
-    final valorHora = totalMin > 0 ? (totalFaturado / (totalMin / 60.0)) : 0.0;
-    final valorKm = totalKm > 0 ? (totalFaturado / totalKm) : 0.0;
-
+    // Dados brutos do dia (corridas, situação, horários, por plataforma, série R$/h) e dos últimos 7 dias:
+    // a IA calcula o que a pergunta pedir — sem respostas pré-montadas.
     final contextSummary = StringBuffer()
-      ..writeln('[DADOS EM TEMPO REAL DO MOTORISTA HOJE - ${now.day}/${now.month}/${now.year} ${now.hour}:${now.minute.toString().padLeft(2, '0')}]')
-      ..writeln('• Corridas REALIZADAS (aceitas e finalizadas, sem canceladas): $count')
-      ..writeln('• Corridas em andamento (iniciadas, ainda sem fim): ${todayOffers.where((o) => o.isInProgress).length}')
-      ..writeln('• Aceitas que NÃO começaram (podem ter ido a outro motorista — não são ganhos): ${todayOffers.where((o) => o.accepted && o.tripStartedAt == null && o.tripEndedAt == null && !o.isCanceled && !o.isBonus).length}')
-      ..writeln('• Ofertas apenas lidas (NÃO são ganhos): ${todayOffers.where((o) => !o.accepted && !o.isBonus).length}')
-      ..writeln('• Faturamento Total: R\$ ${totalFaturado.toStringAsFixed(2)}')
-      ..writeln('• Horas trabalhadas em corrida: ${(totalMin / 60.0).toStringAsFixed(1)}h ($totalMin min)')
-      ..writeln('• Km total percorrido: ${totalKm.toStringAsFixed(1)} km')
-      ..writeln('• Valor por Hora Real: R\$ ${valorHora.toStringAsFixed(2)}/h')
-      ..writeln('• Média por Km Real: R\$ ${valorKm.toStringAsFixed(2)}/km')
-      ..writeln('• Parâmetros Mínimos do Semáforo: Bom >= R\$ ${settings.global.horaBom.toStringAsFixed(0)}/h e R\$ ${settings.global.kmBom.toStringAsFixed(2)}/km')
-      ..writeln('• Plataformas Ativas: Uber=${settings.uberEnabled}, 99=${settings.app99Enabled}, inDrive=${settings.inDriveEnabled}');
+      ..writeln(DayReport.build(history).toAiContext(history: history))
+      ..writeln('[CONFIGURAÇÃO] Semáforo bom: >= R\$ ${settings.global.horaBom.toStringAsFixed(0)}/h e R\$ ${settings.global.kmBom.toStringAsFixed(2)}/km; '
+          'plataformas ativas: Uber=${settings.uberEnabled}, 99=${settings.app99Enabled}, inDrive=${settings.inDriveEnabled}');
+    if (conversation.isNotEmpty) {
+      contextSummary.writeln('\n[CONVERSA ANTERIOR]');
+      for (final m in conversation.skip(conversation.length > 8 ? conversation.length - 8 : 0)) {
+        final t = m.value.length > 1200 ? '${m.value.substring(0, 1200)}…' : m.value;
+        contextSummary.writeln('${m.key}: $t');
+      }
+    }
 
     if (attachmentAnalysis != null) {
       contextSummary.writeln('\n[ANÁLISE DE OCR DO ANEXO ENVIADO]:');

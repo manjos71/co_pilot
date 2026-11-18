@@ -626,6 +626,15 @@ class Native {
     return r?.map((k, v) => MapEntry(k.toString(), v));
   }
 
+  /// Salva um texto em Downloads/Amigão. Retorna o caminho exibível ou null.
+  static Future<String?> saveTextFile(String fileName, String content) async {
+    try {
+      return await _channel.invokeMethod<String>('saveTextFile', {'name': fileName, 'content': content});
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Cria um card manual no histórico. [data]['type']: 'ride' (corrida) ou 'bonus' (bônus da plataforma).
   static Future<int?> addManualHistoryEntry(Map<String, dynamic> data) async {
     final res = await _channel.invokeMethod<num>('addManualHistoryEntry', data);

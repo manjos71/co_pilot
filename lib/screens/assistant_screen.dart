@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../bridge.dart';
 import '../services/gemini_service.dart';
 import '../theme.dart';
+import '../widgets/chart_view.dart';
 
 class AssistantScreen extends StatefulWidget {
   const AssistantScreen({super.key, required this.active});
@@ -22,6 +24,8 @@ class _ChatMessage {
     required this.time,
     this.savedPrompt,
     this.attachmentPath,
+    this.charts = const [],
+    this.notes = const [],
   });
 
   final bool isUser;
@@ -29,6 +33,8 @@ class _ChatMessage {
   final DateTime time;
   final String? savedPrompt;
   final String? attachmentPath;
+  final List<ChartSpec> charts; // gráficos pedidos pela IA (bloco ```grafico```)
+  final List<String> notes; // resultado das ações (ex.: arquivo salvo)
 }
 
 class _AssistantScreenState extends State<AssistantScreen> {
@@ -654,16 +660,23 @@ class _AssistantScreenState extends State<AssistantScreen> {
     // Processa a inteligência: se Gemini configurado usa o modelo generativo com visão multimodal; senão fallback local:
     if (GeminiAssistantService.instance.isConfigured) {
       try {
+        // Conversa anterior (sem a pergunta atual): a IA entende "salva isso", "agora em barras", etc.
+        final convo = _messages
+            .take(_messages.length - 1)
+            .map((m) => MapEntry(m.isUser ? 'Motorista' : 'Assistente', m.text))
+            .toList();
         final answer = await GeminiAssistantService.instance.ask(
           prompt: promptText,
           history: _history,
           settings: _settings,
           imagePath: currentAttachPath,
           attachmentAnalysis: currentAttachAnalysis,
+          conversation: convo,
         );
+        final done = await _runActions(answer);
         if (mounted) {
           setState(() {
-            _messages.add(_ChatMessage(isUser: false, text: answer, time: DateTime.now()));
+            _messages.add(_ChatMessage(isUser: false, text: done.text, time: DateTime.now(), charts: done.charts, notes: done.notes));
             _loading = false;
           });
           _scrollToBottom();
@@ -696,6 +709,62 @@ class _AssistantScreenState extends State<AssistantScreen> {
       });
       _scrollToBottom();
     }
+  }
+
+  /// Executa as ações que a IA pediu na resposta e as tira do texto exibido:
+  /// ```grafico {json}``` → desenha; ```salvar {"arquivo","conteudo"}``` → grava em Downloads/Amigão.
+  Future<({String text, List<ChartSpec> charts, List<String> notes})> _runActions(String answer) async {
+    final charts = <ChartSpec>[];
+    final notes = <String>[];
+    final re = RegExp(r'```\s*(grafico|gráfico|salvar|chart)\s*\n?([\s\S]*?)```', caseSensitive: false);
+    for (final m in re.allMatches(answer)) {
+      final kind = m.group(1)!.toLowerCase();
+      final body = m.group(2)!.trim();
+      if (kind == 'salvar') {
+        String? name;
+        String? content;
+        try {
+          final j = jsonDecode(body) as Map<String, dynamic>;
+          name = j['arquivo']?.toString();
+          content = j['conteudo']?.toString();
+        } catch (_) {
+          // JSON com quebras de linha cruas dentro da string: extrai na mão
+          name = RegExp(r'"arquivo"\s*:\s*"([^"]+)"').firstMatch(body)?.group(1);
+          final c = RegExp(r'"conteudo"\s*:\s*"([\s\S]*)"\s*\}\s*$').firstMatch(body)?.group(1);
+          content = c?.replaceAll(r'\n', '\n').replaceAll(r'\"', '"');
+        }
+        if (content == null || content.trim().isEmpty) {
+          notes.add('⚠️ A IA pediu para salvar, mas não mandou o conteúdo.');
+          continue;
+        }
+        final fileName = (name == null || name.trim().isEmpty) ? 'amigao-${DateTime.now().millisecondsSinceEpoch}.txt' : name.trim();
+        final path = await Native.saveTextFile(fileName, content);
+        notes.add(path != null ? '📄 Salvo em $path' : '⚠️ Não foi possível salvar "$fileName".');
+      } else {
+        final spec = ChartSpec.fromJson(body);
+        if (spec != null) {
+          charts.add(spec);
+        } else {
+          notes.add('⚠️ A IA mandou um gráfico que não pôde ser desenhado.');
+        }
+      }
+    }
+    final text = answer.replaceAll(re, '').replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+    return (text: text, charts: charts, notes: notes);
+  }
+
+  /// Texto com **negrito** (markdown simples das respostas da IA).
+  Widget _richText(String text, Color color) {
+    final spans = <TextSpan>[];
+    final re = RegExp(r'\*\*(.+?)\*\*');
+    var last = 0;
+    for (final m in re.allMatches(text)) {
+      if (m.start > last) spans.add(TextSpan(text: text.substring(last, m.start)));
+      spans.add(TextSpan(text: m.group(1), style: const TextStyle(fontWeight: FontWeight.w800, color: Colors.white)));
+      last = m.end;
+    }
+    if (last < text.length) spans.add(TextSpan(text: text.substring(last)));
+    return SelectableText.rich(TextSpan(style: TextStyle(color: color, fontSize: 13, height: 1.4), children: spans));
   }
 
   void _scrollToBottom() {
@@ -1326,14 +1395,15 @@ class _AssistantScreenState extends State<AssistantScreen> {
                     ),
                     const SizedBox(height: 8),
                   ],
-                  Text(
-                    msg.text,
-                    style: TextStyle(
-                      color: isUser ? Colors.white : const Color(0xFFE2E8F0),
-                      fontSize: 13,
-                      height: 1.4,
-                    ),
-                  ),
+                  if (msg.text.isNotEmpty) _richText(msg.text, isUser ? Colors.white : const Color(0xFFE2E8F0)),
+                  for (final c in msg.charts) ...[
+                    const SizedBox(height: 10),
+                    ChartView(spec: c),
+                  ],
+                  for (final n in msg.notes) ...[
+                    const SizedBox(height: 8),
+                    Text(n, style: const TextStyle(color: Neon.lime, fontSize: 12, fontWeight: FontWeight.w700)),
+                  ],
                   if (isUser && msg.savedPrompt != null) ...[
                     const SizedBox(height: 6),
                     Row(

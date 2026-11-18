@@ -24,6 +24,10 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Celular: só retrato. Tablet (menor lado >= 600dp): retrato e paisagem.
+        requestedOrientation = if (resources.configuration.smallestScreenWidthDp >= 600)
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         store = Store(this)
         ScreenshotHelper.ensureFoldersExist(this)
     }
@@ -206,6 +210,19 @@ class MainActivity : FlutterActivity() {
                     } else {
                         result.success(mapOf("shown" to false, "message" to "Ative a Acessibilidade para ver a tarja flutuante."))
                     }
+                }
+
+                "saveTextFile" -> {
+                    // Assistente: salva texto (resumo, relatório) em Downloads/Amigão
+                    val name = (call.argument<String>("name") ?: "amigao.txt").replace(Regex("""[\\/:*?"<>|]"""), "_")
+                        .let { if (it.contains('.')) it else "$it.txt" }
+                    val content = call.argument<String>("content") ?: ""
+                    Thread {
+                        val path = try { saveTextToDownloads(name, content) } catch (e: Exception) {
+                            android.util.Log.w("CoPilot", "Falha ao salvar texto: ${e.message}"); null
+                        }
+                        runOnUiThread { result.success(path) }
+                    }.start()
                 }
 
                 "importTripImage" -> {
@@ -515,6 +532,26 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    private fun saveTextToDownloads(name: String, content: String): String {
+        val folder = "Amigão"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
+                put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain")
+                put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_DOWNLOADS}/$folder")
+            }
+            val uri = contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("MediaStore recusou")
+            contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+            return "Downloads/$folder/$name"
+        }
+        @Suppress("DEPRECATION")
+        val dir = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), folder)
+        dir.mkdirs()
+        java.io.File(dir, name).writeText(content)
+        return "Downloads/$folder/$name"
     }
 
     /** OCR do print de detalhes da corrida e leitura dos campos ([TripDetailsParser]). */
