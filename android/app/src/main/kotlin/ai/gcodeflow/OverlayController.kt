@@ -276,6 +276,35 @@ class OverlayController(private val context: Context) {
                 ).apply { topMargin = sdp(2f) }
             })
 
+            // --- 3b. Custo da corrida (Settings → Custos do Veículo): km da oferta × custo/km, e o que sobra
+            try {
+                val costJson = Store(context).settings().costConfigJson
+                val perKm = VehicleCost.perKm(costJson)
+                if (perKm != null && VehicleCost.showOnOverlay(costJson) && e.totalKm > 0.0) {
+                    val cost = e.totalKm * perKm
+                    val net = offer.price - cost
+                    fun brl(v: Double) = "R$ " + "%.2f".format(v).replace('.', ',')
+                    card.addView(TextView(context).apply {
+                        val txt = "Custo ${brl(cost)}  •  Líquido ${brl(net)}"
+                        text = android.text.SpannableString(txt).apply {
+                            val i = txt.indexOf("Líquido")
+                            setSpan(android.text.style.ForegroundColorSpan(
+                                if (net < 0) Color.parseColor("#EF4444") else fgColor), i, txt.length, 0)
+                            setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), i, txt.length, 0)
+                        }
+                        setTextColor(subColor)
+                        textSize = ssp(14f)
+                        typeface = interMedium
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                        ).apply { topMargin = sdp(2f) }
+                    })
+                }
+            } catch (_: Exception) {}
+
             // --- 4. Corrida negociável (inDrive / 99 Negocia): contra-ofertas (Oferta mínima / Valor ideal)
             // Contraofertas: inDrive e 99 "Negocia" (o motor só calcula para corridas negociáveis)
             if (e.inDriveMinOffer != null && e.inDriveIdealOffer != null) {

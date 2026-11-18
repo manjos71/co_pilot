@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../bridge.dart';
 import '../theme.dart';
 import 'gps_addresses_sheet.dart';
+import 'vehicle_cost_card.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -442,6 +443,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                 // Popup "sem corridas há X min"
                 _buildIdlePopupCard(),
+                const SizedBox(height: 14),
+
+                // Custos do veículo → "Custo • Líquido" na tarja e no Assistente
+                VehicleCostCard(
+                  json: _s.costConfigJson,
+                  onChanged: (j) => _updateSettings(_s.copyWith(costConfigJson: j)),
+                ),
                 const SizedBox(height: 14),
 
                 // Configurações de Cores da Tarja (Overlay Preferences)

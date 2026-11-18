@@ -110,4 +110,15 @@ class TripDetailsParserTest {
         assertTrue(OfferParser.sameAddress("Rua Conceição dos Ouros, 143, Morros, Guarulhos", "Rua Conceição dos Ouros, 143, Guarulhos - SP, 07135-000"))
         assertFalse(OfferParser.sameAddress("Rua Manoel Herculino Cunha, 210, Guarulhos - SP", "Rua Conceição dos Ouros, 143, Morros, Guarulhos"))
     }
+
+    @Test
+    fun soEnderecoDeVerdadeCorrigeOCard() {
+        // 18/11: viraram "embarque" e foram ao popup do GPS
+        assertFalse(OfferParser.isStrongAddress("qua., 18 de nov. 06:22"))
+        assertFalse(OfferParser.isStrongAddress("Rede ocupada, 1"))
+        assertFalse(OfferParser.isStrongAddress("+R$ 1,50"))
+        assertTrue(OfferParser.isStrongAddress("R. Arminda de Lima, 57 - Centro, Guarulhos - SP, 07095-010"))
+        assertTrue(OfferParser.isStrongAddress("Avenida Esperança, 400 - Centro, Guarulhos - SP, 07095-005"))
+        assertTrue(OfferParser.isStrongAddress("Residencial Fascino, Av. Condessa Elizabeth de Robiano, 2118 - Penha de França"))
+    }
 }

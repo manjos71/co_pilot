@@ -2313,7 +2313,7 @@ class OfferAccessibilityService : AccessibilityService() {
         if (lastNavHeaderAddress[platformKey] == address) return // mesma etapa, já tratada
         lastNavHeaderAddress[platformKey] = address
         // Topo da navegação confirma embarque (antes do início) / destino (depois): corrige o card e o celular
-        if (explicit == null && address.length >= 12 && Regex("""\d""").containsMatchIn(address)) {
+        if (explicit == null && OfferParser.isStrongAddress(address)) {
             ioExecutor.execute {
                 try {
                     store.confirmNavAddress(source, address)?.let { (t, k) ->

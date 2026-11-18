@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.local_gas_station_rounded,
+                  iconColor: const Color(0xFF22C55E),
+                  title: 'Custo e Líquido na Tarja (v1.3.83)',
+                  description:
+                      'Em Settings → Custos do Veículo informe combustível (R\$/litro e km/l), pneus, documentação anual, reserva de manutenção e depreciação. A tarja ganha a última linha "Custo R\$ X • Líquido R\$ Y" e o Assistente calcula o lucro com esses custos. Endereços do popup do GPS não são mais trocados por datas ou mensagens da tela.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.smart_toy_rounded,
                   iconColor: const Color(0xFFA855F7),
                   title: 'IA Sempre Avisada (v1.3.82)',

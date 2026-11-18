@@ -97,6 +97,7 @@ class AppSettings {
     this.linkTransport = 'auto',
     this.notifMapsTarget = 'auto',
     this.mapMode = 'streetview',
+    this.costConfigJson,
     this.autoGpsBridge = false,
     this.idlePopupEnabled = false,
     this.idlePopupMinutes = 5,
@@ -136,6 +137,7 @@ class AppSettings {
   final String linkTransport; // Ligação entre aparelhos: 'auto' | 'wifi' | 'bluetooth'
   final String notifMapsTarget; // Botões de mapa abrem: 'auto' (tablet → celular ligado) | 'this' | 'peer'
   final String mapMode; // Botões de mapa abrem: 'streetview' (imagem da rua) | 'map' (mapa comum)
+  final String? costConfigJson; // Custos do veículo (ver services/vehicle_cost.dart)
   final bool autoGpsBridge; // Ponte de GPS: envia sozinho embarque (aceite) e destino (início) ao celular ligado
   final bool idlePopupEnabled; // Popup "sem corridas há X min"
   final int idlePopupMinutes;
@@ -200,6 +202,7 @@ class AppSettings {
     String? linkTransport,
     String? notifMapsTarget,
     String? mapMode,
+    String? costConfigJson,
     bool? autoGpsBridge,
     bool? idlePopupEnabled,
     int? idlePopupMinutes,
@@ -239,6 +242,7 @@ class AppSettings {
       linkTransport: linkTransport ?? this.linkTransport,
       notifMapsTarget: notifMapsTarget ?? this.notifMapsTarget,
       mapMode: mapMode ?? this.mapMode,
+      costConfigJson: costConfigJson ?? this.costConfigJson,
       autoGpsBridge: autoGpsBridge ?? this.autoGpsBridge,
       idlePopupEnabled: idlePopupEnabled ?? this.idlePopupEnabled,
       idlePopupMinutes: idlePopupMinutes ?? this.idlePopupMinutes,
@@ -280,6 +284,7 @@ class AppSettings {
         'linkTransport': linkTransport,
         'notifMapsTarget': notifMapsTarget,
         'mapMode': mapMode,
+        'costConfigJson': costConfigJson,
         'autoGpsBridge': autoGpsBridge,
         'idlePopupEnabled': idlePopupEnabled,
         'idlePopupMinutes': idlePopupMinutes,
@@ -326,6 +331,7 @@ class AppSettings {
           : 'auto',
       notifMapsTarget: (m['notifMapsTarget'] == 'peer' || m['notifMapsTarget'] == 'this') ? m['notifMapsTarget'] as String : 'auto',
       mapMode: (m['mapMode'] as String?) == 'map' ? 'map' : 'streetview',
+      costConfigJson: m['costConfigJson'] as String?,
       autoGpsBridge: (m['autoGpsBridge'] as bool?) ?? false,
       idlePopupEnabled: (m['idlePopupEnabled'] as bool?) ?? false,
       idlePopupMinutes: ((m['idlePopupMinutes'] as num?)?.toInt() ?? 5).clamp(1, 120),

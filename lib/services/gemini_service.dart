@@ -4,6 +4,7 @@ import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:http/http.dart' as http;
 import '../bridge.dart';
 import 'day_report.dart';
+import 'vehicle_cost.dart';
 
 /// Motor de IA do Assistente. Gemini usa o SDK do Google; os demais usam a API compatível com OpenAI
 /// (POST {baseUrl}/chat/completions).
@@ -129,6 +130,8 @@ class GeminiAssistantService {
       'Exemplo de gráfico (R\$/h por horário, x de 30 em 30 min, y de R\$ 5 em R\$ 5):\n'
       '```grafico\n{"titulo":"R\$/h na jornada","tipo":"linha","x":{"rotulo":"Horário","inicio":"05:30","fim":"15:30","passoMin":30},'
       '"y":{"rotulo":"R\$/h","passo":5,"min":0},"series":[{"nome":"R\$/h","pontos":[["06:15",23.47],["06:52",21.30]]}]}\n```\n'
+      'Não use LaTeX nem fórmulas entre cifrões: escreva contas em texto simples (ex.: 46 km ÷ 7,2 km/l = 6,4 litros). '
+      'Trate o motorista com respeito e de forma natural, sem apelidos. '
       'Fora dos blocos, escreva a resposta normalmente. Nunca responda que não pode gerar gráficos ou salvar arquivos: inclua o bloco.';
 
   /// Chamada a um motor compatível com OpenAI (GPT, Qwen, DeepSeek, Groq, OpenRouter…).
@@ -220,6 +223,7 @@ class GeminiAssistantService {
     // a IA calcula o que a pergunta pedir — sem respostas pré-montadas.
     final contextSummary = StringBuffer()
       ..writeln(DayReport.build(history).toAiContext(history: history))
+      ..writeln('[CUSTOS DO VEÍCULO] ${VehicleCostConfig.fromJson(settings.costConfigJson).describe()}')
       ..writeln('[CONFIGURAÇÃO] Semáforo bom: >= R\$ ${settings.global.horaBom.toStringAsFixed(0)}/h e R\$ ${settings.global.kmBom.toStringAsFixed(2)}/km; '
           'plataformas ativas: Uber=${settings.uberEnabled}, 99=${settings.app99Enabled}, inDrive=${settings.inDriveEnabled}');
     if (conversation.isNotEmpty) {

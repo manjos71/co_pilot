@@ -89,6 +89,8 @@ data class Settings(
     val notifMapsTarget: String = "auto",
     /** Botões de mapa abrem o "streetview" (imagem da rua) ou o "map" (mapa comum) do endereço. */
     val mapMode: String = "streetview",
+    /** Custos do veículo (combustível, pneus, documentação, manutenção, depreciação) em JSON — ver [VehicleCost]. */
+    val costConfigJson: String? = null,
     /** Ponte de GPS: envia sozinho ao celular ligado o embarque (ao aceitar) e o destino (ao iniciar). */
     val autoGpsBridge: Boolean = false,
     /** Popup "sem corridas há X min" para enviar um destino de demanda ao GPS do outro aparelho. */
@@ -146,6 +148,7 @@ data class Settings(
         "linkTransport" to linkTransport,
         "notifMapsTarget" to notifMapsTarget,
         "mapMode" to mapMode,
+        "costConfigJson" to costConfigJson,
         "autoGpsBridge" to autoGpsBridge,
         "idlePopupEnabled" to idlePopupEnabled,
         "idlePopupMinutes" to idlePopupMinutes,
@@ -203,6 +206,7 @@ data class Settings(
             .put("linkTransport", linkTransport)
             .put("notifMapsTarget", notifMapsTarget)
             .put("mapMode", mapMode)
+            .put("costConfigJson", costConfigJson ?: JSONObject.NULL)
             .put("autoGpsBridge", autoGpsBridge)
             .put("idlePopupEnabled", idlePopupEnabled)
             .put("idlePopupMinutes", idlePopupMinutes)
@@ -260,6 +264,7 @@ data class Settings(
                 linkTransport = (m["linkTransport"] as? String)?.takeIf { it == "wifi" || it == "bluetooth" } ?: "auto",
                 notifMapsTarget = (m["notifMapsTarget"] as? String)?.takeIf { it == "peer" || it == "this" } ?: "auto",
                 mapMode = (m["mapMode"] as? String)?.takeIf { it == "map" } ?: "streetview",
+                costConfigJson = (m["costConfigJson"] as? String)?.takeIf { it.isNotBlank() },
                 autoGpsBridge = (m["autoGpsBridge"] as? Boolean) ?: false,
                 idlePopupEnabled = (m["idlePopupEnabled"] as? Boolean) ?: false,
                 idlePopupMinutes = ((m["idlePopupMinutes"] as? Number)?.toInt() ?: 5).coerceIn(1, 120),
@@ -336,6 +341,7 @@ data class Settings(
                     linkTransport = o.optString("linkTransport", "auto").takeIf { it == "wifi" || it == "bluetooth" } ?: "auto",
                     notifMapsTarget = o.optString("notifMapsTarget", "auto").takeIf { it == "peer" || it == "this" } ?: "auto",
                     mapMode = o.optString("mapMode", "streetview").takeIf { it == "map" } ?: "streetview",
+                    costConfigJson = if (o.isNull("costConfigJson")) null else o.optString("costConfigJson").takeIf { it.isNotBlank() },
                     autoGpsBridge = o.optBoolean("autoGpsBridge", false),
                     idlePopupEnabled = o.optBoolean("idlePopupEnabled", false),
                     idlePopupMinutes = o.optInt("idlePopupMinutes", 5).coerceIn(1, 120),
@@ -683,6 +689,7 @@ class Store(context: Context) {
      */
     @Synchronized
     fun setStopAddress(source: String, n: Int?, address: String, atMs: Long = System.currentTimeMillis()): Long? {
+        if (!OfferParser.isStrongAddress(address)) return null
         val arr = JSONArray(prefs.getString("history", "[]"))
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
@@ -739,6 +746,7 @@ class Store(context: Context) {
      */
     @Synchronized
     fun confirmNavAddress(source: String, address: String, atMs: Long = System.currentTimeMillis()): Pair<Long, String>? {
+        if (!OfferParser.isStrongAddress(address)) return null
         val arr = JSONArray(prefs.getString("history", "[]"))
         fun set(o: JSONObject, k: String) = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
         var started: JSONObject? = null

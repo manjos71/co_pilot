@@ -46,4 +46,18 @@ void main() {
     expect(bars!.kind, ChartKind.bar);
     expect(bars.categories, ['Uber', '99']);
   });
+
+  test('gráfico real da IA (18/11 09:17) é reconhecido', () {
+    const reply = 'Aqui está o gráfico:\n\n```grafico\n{\n  "titulo": "R\$/h na jornada - 18/11/2026",\n  "tipo": "linha",\n'
+        '  "x": {"rotulo": "Horário", "inicio": "06:20", "fim": "09:14", "passoMin": 30},\n'
+        '  "y": {"rotulo": "R\$/h", "passo": 5, "min": 0},\n'
+        '  "series": [{"nome": "R\$/h", "pontos": [["06:44", 54.05], ["07:29", 50.37], ["09:14", 37.79]]}]\n}\n```\n\nBora!';
+    final fence = RegExp(r'```[ \t]*([\wçãáéíóú-]*)[ \t]*\n?([\s\S]*?)```', caseSensitive: false);
+    final m = fence.firstMatch(reply)!;
+    expect(m.group(1), 'grafico');
+    final spec = ChartSpec.fromJson(m.group(2)!.trim());
+    expect(spec, isNotNull);
+    expect(spec!.series.first.points.length, 3);
+    expect(spec.xStartMin, 6 * 60);
+  });
 }

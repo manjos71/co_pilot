@@ -726,6 +726,29 @@ object OfferParser {
         return null
     }
 
+    private val logradouroRe = Regex(
+        """(?:^|[\s,(•-])(?:rua|r\.|av\.|av\s|avenida|estrada|estr\.|rodovia|rod\.|travessa|tv\.|trav\.|alameda|al\.|""" +
+            """praça|praca|pç\.|largo|lg\.|viela|via|marginal|viaduto|ladeira|beco|passagem)(?=$|[\s,.)/-])""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val cepRe = Regex("""\b\d{5}-?\d{3}\b""")
+    private val dateLikeRe = Regex(
+        """\b(seg|ter|qua|qui|sex|s[aá]b|dom)\.?,|\b\d{1,2}\s+de\s+(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)|\b\d{1,2}:\d{2}\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val notPlaceRe = Regex("""rede ocupada|carregando|buscando|conectar|sem conex|tente novamente|gps""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Endereço de verdade para CORRIGIR um card (topo da navegação): tem tipo de logradouro (Rua, Av., Alameda…)
+     * ou CEP, e não é data/hora nem mensagem do app. 18/11: "qua., 18 de nov. 06:22" e "Rede ocupada, 1" viraram
+     * embarque e foram ao popup do GPS.
+     */
+    fun isStrongAddress(text: String?): Boolean {
+        val t = text?.trim() ?: return false
+        if (t.length < 8 || dateLikeRe.containsMatchIn(t) || notPlaceRe.containsMatchIn(t)) return false
+        return logradouroRe.containsMatchIn(t) || cepRe.containsMatchIn(t)
+    }
+
     /** Mesmo lugar? Compara o logradouro (antes da 1ª vírgula/traço) sem acentos nem pontuação. */
     fun sameAddress(a: String?, b: String?): Boolean {
         if (a.isNullOrBlank() || b.isNullOrBlank()) return false
