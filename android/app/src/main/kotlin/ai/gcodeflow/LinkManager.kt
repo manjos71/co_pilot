@@ -173,6 +173,14 @@ object LinkManager {
             when (req.optString("cmd")) {
                 "hello" -> Unit
                 "ride", "ride_cancel" -> RideRelay.handlePeerCommand(context, req)
+                "history_sync" -> {
+                    // Sincronização iniciada pelo OUTRO aparelho: mescla o histórico dele e devolve o nosso (já
+                    // mesclado), então basta apertar o botão em um aparelho só
+                    val st = Store(context)
+                    val (n, total) = st.mergeHistoryJson(req.optString("history", "[]"))
+                    resp.put("history", st.getHistoryRawJson()).put("merged", n).put("total", total)
+                    DiagLog.log("SYNC", "histórico recebido de $who: $n novo(s), total $total")
+                }
                 "open" -> {
                     val action = req.optString("action", "navigate")
                     val address = req.optString("address", "")
@@ -310,9 +318,9 @@ object LinkManager {
     }
 
     /** Envia o pedido ao OUTRO aparelho pelo primeiro caminho que responder. */
-    private fun requestPeer(context: Context, req: JSONObject, preference: String): Reply? {
+    private fun requestPeer(context: Context, req: JSONObject, preference: String, timeoutMs: Int = READ_TIMEOUT_MS): Reply? {
         for (t in transportsFor(preference)) {
-            val reply = if (t == TRANSPORT_WIFI) requestWifi(context, req) else requestBluetooth(context, req)
+            val reply = if (t == TRANSPORT_WIFI) requestWifi(context, req, timeoutMs) else requestBluetooth(context, req, timeoutMs)
             if (reply != null) {
                 lastTransport = t
                 return reply
@@ -352,6 +360,23 @@ object LinkManager {
         return Result(ok, if (ok) "recebido pelo $device (${reply.via})" else "o $device recusou", reply.peer, device, reply.via)
     }
 
+    /**
+     * Sincroniza o histórico com o outro aparelho apertando o botão em UM só: envia o histórico, o outro mescla e
+     * devolve o dele, que mesclamos aqui. Retorna null se o outro aparelho não respondeu (cai no método antigo).
+     */
+    fun syncHistory(context: Context, store: Store): Result? {
+        val req = JSONObject().put("cmd", "history_sync").put("history", store.getHistoryRawJson())
+        val pref = Store(context).settings().linkTransport
+        val reply = requestPeer(context, req, pref, 25_000) ?: return null
+        if (!reply.json.optBoolean("ok", false)) return Result(false, "O outro aparelho recusou a sincronização")
+        val device = reply.json.optString("device", "outro aparelho")
+        val (n, total) = store.mergeHistoryJson(reply.json.optString("history", "[]"))
+        val theirs = reply.json.optInt("merged", 0)
+        DiagLog.log("SYNC", "histórico sincronizado com $device via ${reply.via}: $n novo(s) aqui, $theirs novo(s) lá, total $total")
+        val msg = "Sincronizado com o $device (${reply.via}): $n corrida(s) nova(s) aqui, $theirs no outro aparelho. Total: $total."
+        return Result(true, msg, reply.peer, device, reply.via)
+    }
+
     fun sendAsync(context: Context, action: String, address: String, callback: (Result) -> Unit) {
         pool.execute { callback(send(context.applicationContext, action, address)) }
     }
@@ -372,12 +397,12 @@ object LinkManager {
 
     // ---------------------------------------------------------------- cliente: Wi-Fi
 
-    private fun requestWifi(context: Context, req: JSONObject): Reply? {
+    private fun requestWifi(context: Context, req: JSONObject, timeoutMs: Int = READ_TIMEOUT_MS): Reply? {
         val peer = findWifiPeer(context) ?: return null
         val json = try {
             Socket().use { s ->
                 s.connect(InetSocketAddress(peer, PORT), 1500)
-                s.soTimeout = READ_TIMEOUT_MS
+                s.soTimeout = timeoutMs
                 PrintWriter(s.getOutputStream().bufferedWriter(Charsets.UTF_8), true).println(req.toString())
                 val line = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8)).readLine()
                 line?.let { JSONObject(it) }?.takeIf { it.optString("app") == "amigao" }
@@ -453,7 +478,7 @@ object LinkManager {
      * Tenta TODOS os aparelhos pareados em paralelo (computador e multimídia recusam na hora; o aparelho com o
      * Amigão responde) e devolve a primeira resposta válida. O endereço vencedor fica em cache.
      */
-    private fun requestBluetooth(context: Context, req: JSONObject): Reply? {
+    private fun requestBluetooth(context: Context, req: JSONObject, timeoutMs: Int = READ_TIMEOUT_MS): Reply? {
         if (!btReady(context)) return null
         val adapter = btAdapter(context) ?: return null
         val candidates = try {
@@ -490,7 +515,7 @@ object LinkManager {
                     }
                 }
             }
-            val deadline = System.currentTimeMillis() + BT_TOTAL_TIMEOUT_MS
+            val deadline = System.currentTimeMillis() + BT_TOTAL_TIMEOUT_MS + (timeoutMs - READ_TIMEOUT_MS)
             while (winner.get() == null && latch.count > 0 && System.currentTimeMillis() < deadline) {
                 try { Thread.sleep(50) } catch (_: InterruptedException) { break }
             }

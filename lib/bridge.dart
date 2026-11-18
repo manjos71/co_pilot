@@ -384,6 +384,8 @@ class OfferRecord {
     this.actualDurationMin,
     this.durationDiffMin,
     this.durationArrow,
+    this.costPerKm,
+    this.operatingCost,
   });
 
   final int time;
@@ -437,6 +439,8 @@ class OfferRecord {
   final int? actualDurationMin;
   final int? durationDiffMin;
   final String? durationArrow; // UP (mais rápida) | DOWN (mais lenta) | EQUAL
+  final double? costPerKm; // custo operacional por km no momento do registro (Settings → Custos do Veículo)
+  final double? operatingCost; // custo operacional da corrida = deslocamento total × custo/km
 
   OfferRecord copyWith({
     int? time,
@@ -469,6 +473,8 @@ class OfferRecord {
     int? actualDurationMin,
     int? durationDiffMin,
     String? durationArrow,
+    double? costPerKm,
+    double? operatingCost,
   }) {
     return OfferRecord(
       time: time ?? this.time,
@@ -511,6 +517,8 @@ class OfferRecord {
       actualDurationMin: actualDurationMin ?? this.actualDurationMin,
       durationDiffMin: durationDiffMin ?? this.durationDiffMin,
       durationArrow: durationArrow ?? this.durationArrow,
+      costPerKm: costPerKm ?? this.costPerKm,
+      operatingCost: operatingCost ?? this.operatingCost,
     );
   }
 
@@ -557,6 +565,8 @@ class OfferRecord {
         actualDurationMin: (m['actualDurationMin'] as num?)?.toInt(),
         durationDiffMin: (m['durationDiffMin'] as num?)?.toInt(),
         durationArrow: m['durationArrow'] as String?,
+        costPerKm: (m['costPerKm'] as num?)?.toDouble(),
+        operatingCost: (m['operatingCost'] as num?)?.toDouble(),
       );
 }
 

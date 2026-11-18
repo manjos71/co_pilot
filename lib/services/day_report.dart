@@ -34,6 +34,10 @@ class DayReport {
 
   double get revenue => completed.fold(0.0, (a, o) => a + o.price);
 
+  /// Custo operacional das corridas realizadas (km da corrida × custo/km das Settings).
+  double get operatingCost => completed.fold(0.0, (a, o) => a + (o.operatingCost ?? 0));
+  bool get hasCost => completed.any((o) => (o.operatingCost ?? 0) > 0);
+
   /// Início da jornada: primeira atividade do dia (oferta lida, aceite ou início).
   DateTime? get journeyStart {
     if (records.isEmpty) return null;
@@ -107,18 +111,24 @@ class DayReport {
         '(${journeyHours.toStringAsFixed(2)} h); horas em corrida ${rideHours.toStringAsFixed(2)} h.');
     b.writeln('Faturamento (realizadas): ${brl(revenue)} | R\$/h da jornada: '
         '${journeyHours > 0 ? brl(revenue / journeyHours) : '-'} | R\$/h em corrida: ${rideHours > 0 ? brl(revenue / rideHours) : '-'}');
-    b.writeln('\n[POR PLATAFORMA] plataforma;lidas;aceitas;realizadas;canceladas;aceitas_sem_inicio;faturamento;km_realizadas;%realizadas_das_aceitas');
+    if (hasCost) {
+      b.writeln('Custo operacional (realizadas): ${brl(operatingCost)} | Lucro líquido: ${brl(revenue - operatingCost)} '
+          '(já calculado com o custo/km das Settings; o motorista não precisa informar combustível)');
+    }
+    b.writeln('\n[POR PLATAFORMA] plataforma;lidas;aceitas;realizadas;canceladas;aceitas_sem_inicio;faturamento;km_realizadas;%realizadas_das_aceitas;custo_operacional');
     for (final p in platforms) {
       bool m(OfferRecord o) => o.source.toLowerCase() == p.toLowerCase();
       final r = completed.where(m).toList();
       final acc = accepted.where(m).length;
       b.writeln('$p;${records.where(m).length};$acc;${r.length};${canceled.where(m).length};${acceptedNotStarted.where(m).length};'
-          '${r.fold(0.0, (a, o) => a + o.price).toStringAsFixed(2)};${r.fold(0.0, (a, o) => a + o.totalKm).toStringAsFixed(1)};${_pct(r.length, acc)}');
+          '${r.fold(0.0, (a, o) => a + o.price).toStringAsFixed(2)};${r.fold(0.0, (a, o) => a + o.totalKm).toStringAsFixed(1)};${_pct(r.length, acc)};'
+          '${r.fold(0.0, (a, o) => a + (o.operatingCost ?? 0)).toStringAsFixed(2)}');
     }
-    b.writeln('\n[CORRIDAS ACEITAS] plataforma;valor;aceite;inicio;fim;km;min_previstos;situacao;embarque;destino');
+    b.writeln('\n[CORRIDAS ACEITAS] plataforma;valor;aceite;inicio;fim;km;min_previstos;situacao;embarque;destino;custo_operacional');
     for (final o in accepted) {
       b.writeln('${o.source};${o.price.toStringAsFixed(2)};${_ms(o.acceptedAt)};${_ms(o.tripStartedAt)};${_ms(o.tripEndedAt ?? o.canceledAt)};'
-          '${o.totalKm.toStringAsFixed(1)};${o.totalMin};${_status(o)};${o.pickupAddress ?? '-'};${o.dropoffAddress ?? '-'}');
+          '${o.totalKm.toStringAsFixed(1)};${o.totalMin};${_status(o)};${o.pickupAddress ?? '-'};${o.dropoffAddress ?? '-'};'
+          '${(o.operatingCost ?? 0).toStringAsFixed(2)}');
     }
     b.writeln('\n[SERIE_RH — R\$/h da jornada ao fim de cada corrida realizada] horario;R\$/h');
     for (final e in perHourSeries) {
@@ -151,6 +161,7 @@ class DayReport {
       ..writeln('Corridas realizadas: ${completed.length} de ${accepted.length} aceitas (${_pct(completed.length, accepted.length)})')
       ..writeln('Faturamento: ${brl(revenue)}')
       ..writeln('R\$/h da jornada: ${journeyHours > 0 ? brl(revenue / journeyHours) : '-'}')
+      ..writeln(hasCost ? 'Custo operacional: ${brl(operatingCost)}  |  Lucro líquido: ${brl(revenue - operatingCost)}' : 'Custo operacional: não configurado')
       ..writeln('Km das corridas: ${completed.fold(0.0, (a, o) => a + o.totalKm).toStringAsFixed(1)} km')
       ..writeln('');
     for (final p in platforms) {

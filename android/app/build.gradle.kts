@@ -40,6 +40,11 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+            // Release = Dart compilado (AOT): abre em < 1 s (no debug a tela preta da abertura durava 2–4 s).
+            // Continua "debuggable" para o adb ler o diário (run-as); sem R8 para não remover classes do serviço/OCR.
+            isDebuggable = true
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 }

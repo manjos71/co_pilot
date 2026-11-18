@@ -389,11 +389,18 @@ class MainActivity : FlutterActivity() {
                             return@setMethodCallHandler
                         }
                     }
-                    DeviceSyncManager.sync(this, store, method, peerIp) { res ->
-                        runOnUiThread {
-                            result.success(res)
+                    // 1º: pela ligação entre os aparelhos — basta apertar o botão em UM aparelho. Se o outro não
+                    // responder, cai no método antigo (que exige apertar nos dois).
+                    Thread {
+                        val viaLink = try { LinkManager.syncHistory(this, store) } catch (e: Exception) { null }
+                        if (viaLink != null && viaLink.success) {
+                            runOnUiThread { result.success(mapOf("success" to true, "message" to viaLink.message)) }
+                        } else {
+                            DeviceSyncManager.sync(this, store, method, peerIp) { res ->
+                                runOnUiThread { result.success(res) }
+                            }
                         }
-                    }
+                    }.start()
                 }
 
                 "toggleAccepted" -> {

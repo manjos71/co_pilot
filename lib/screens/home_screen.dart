@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.sync_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Sincronizar com um Toque (v1.3.86)',
+                  description:
+                      'O botão de sincronizar do histórico agora funciona apertando em um aparelho só: ele envia o histórico, o outro mescla e devolve o dele. Cada corrida do histórico registra o custo operacional (e o líquido), que o Assistente passa a usar. App instalado em versão otimizada: abre bem mais rápido, direto na splash com o logo expandido.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.directions_car_rounded,
                   iconColor: const Color(0xFF22C55E),
                   title: 'Custo Operacional por Km (v1.3.84)',
@@ -1781,6 +1789,19 @@ class OfferTile extends StatelessWidget {
             '${offer.pickupKm > 0 ? ' (Busca: ${offer.pickupKm.toStringAsFixed(1)}km, Viagem: ${offer.tripKm.toStringAsFixed(1)}km)' : ''}',
             style: const TextStyle(color: Neon.textDim, fontSize: 12),
           ),
+          if (offer.operatingCost != null && offer.operatingCost! > 0) ...[
+            const SizedBox(height: 2),
+            Text(
+              'Custo operacional R\$ ${offer.operatingCost!.toStringAsFixed(2).replaceAll('.', ',')}'
+              ' · Líquido R\$ ${(offer.price - offer.operatingCost!).toStringAsFixed(2).replaceAll('.', ',')}'
+              '${offer.costPerKm != null ? ' (R\$ ${offer.costPerKm!.toStringAsFixed(3).replaceAll('.', ',')}/km)' : ''}',
+              style: TextStyle(
+                color: offer.price - offer.operatingCost! < 0 ? Neon.red : const Color(0xFF22C55E),
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
           if (offer.manual) ...[
             const SizedBox(height: 4),
             Row(

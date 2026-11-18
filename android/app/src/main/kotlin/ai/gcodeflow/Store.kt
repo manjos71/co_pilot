@@ -552,6 +552,7 @@ class Store(context: Context) {
             .put("stopAddresses", if (offer.stopAddresses.isEmpty()) JSONObject.NULL else JSONArray(offer.stopAddresses))
             .put("stopCount", maxOf(offer.stopCount, offer.stopAddresses.size))
             .put("entryType", "offer")
+            .apply { VehicleCost.perKm(settings().costConfigJson)?.let { put("costPerKm", it).put("operatingCost", e.totalKm * it) } }
             .put("manual", false)
             .put("note", JSONObject.NULL)
             .put("accepted", accepted)
@@ -870,6 +871,9 @@ class Store(context: Context) {
                     .put("kmStatus", e.kmStatus.name).put("hourStatus", e.hourStatus.name)
                     .put("ratingStatus", e.ratingStatus.name).put("overallStatus", e.overallStatus.name)
                     .put("verdict", e.verdict.name).put("score", e.score)
+                // Custo operacional: mantém o custo/km gravado no card (senão, o atual) × deslocamento total novo
+                (if (o.has("costPerKm") && !o.isNull("costPerKm")) o.optDouble("costPerKm") else VehicleCost.perKm(settings().costConfigJson))
+                    ?.let { o.put("costPerKm", it).put("operatingCost", e.totalKm * it) }
                 // Duração real recalculada se houver fim
                 val end = if (o.isNull("tripEndedAt")) 0L else o.optLong("tripEndedAt", 0L)
                 if (end > 0L) {
@@ -1185,6 +1189,7 @@ class Store(context: Context) {
     @Synchronized
     fun history(): List<Map<String, Any?>> {
         val arr = JSONArray(prefs.getString("history", "[]"))
+        val currentCpk = VehicleCost.perKm(settings().costConfigJson)
         return (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
             mapOf(
@@ -1212,6 +1217,11 @@ class Store(context: Context) {
                 "dropoffAddress" to if (o.isNull("dropoffAddress")) null else o.optString("dropoffAddress"),
                 "stopAddresses" to o.optJSONArray("stopAddresses")?.let { a -> (0 until a.length()).map { a.optString(it) } },
                 "stopCount" to o.optInt("stopCount", 0),
+                // Custo operacional da corrida (deslocamento total × custo/km). Cards antigos, sem o valor gravado,
+                // usam o custo/km atual das Settings.
+                "costPerKm" to (if (o.has("costPerKm") && !o.isNull("costPerKm")) o.optDouble("costPerKm") else currentCpk),
+                "operatingCost" to (if (o.has("operatingCost") && !o.isNull("operatingCost")) o.optDouble("operatingCost")
+                    else currentCpk?.let { it * o.optDouble("totalKm", 0.0) }),
                 "accepted" to o.optBoolean("accepted", false),
                 "entryType" to o.optString("entryType", "offer"),
                 "manual" to o.optBoolean("manual", false),
