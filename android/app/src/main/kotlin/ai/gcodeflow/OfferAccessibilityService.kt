@@ -186,6 +186,15 @@ class OfferAccessibilityService : AccessibilityService() {
                 }
                 return
             }
+            if (action == "ai.gcodeflow.SYNC_TEST") {
+                // Diagnóstico: a mesma sincronização do botão (um toque), pela ligação entre os aparelhos
+                Thread {
+                    val tr = intent.getStringExtra("transport") // "wifi" | "bluetooth" | null (preferência)
+                    val r = try { LinkManager.syncHistory(this@OfferAccessibilityService, store, tr) } catch (e: Exception) { null }
+                    DiagLog.log("SYNC", "teste: ${r?.message ?: "sem resposta do outro aparelho"}")
+                }.start()
+                return
+            }
             if (action == "ai.gcodeflow.PROMPT_ADD") {
                 // Diagnóstico/configuração: salva um prompt favorito do Assistente (e valores iniciais dos campos)
                 intent.getStringExtra("prompt")?.takeIf { it.isNotBlank() }?.let { store.savePrompt(it) }
@@ -334,6 +343,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 addAction("ai.gcodeflow.HISTORY_FIX")
                 addAction("ai.gcodeflow.HISTORY_ADD")
                 addAction("ai.gcodeflow.PROMPT_ADD")
+                addAction("ai.gcodeflow.SYNC_TEST")
                 addAction("ai.gcodeflow.CANCEL_NOTIFICATION")
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

@@ -115,7 +115,8 @@ object LinkManager {
                     val socket = try { ss.accept() } catch (_: Exception) { break }
                     pool.execute {
                         socket.use { s ->
-                            s.soTimeout = READ_TIMEOUT_MS
+                            // Histórico inteiro pode levar alguns segundos para chegar
+                            s.soTimeout = 30_000
                             handleStreams(app, s.getInputStream(), s.getOutputStream(), "Wi-Fi ${s.inetAddress?.hostAddress}")
                         }
                     }
@@ -151,8 +152,9 @@ object LinkManager {
     }
 
     private fun handleBluetoothClient(context: Context, socket: BluetoothSocket) {
-        // BluetoothSocket não tem timeout de leitura: fecha à força se o cliente não mandar nada
-        val killer = closer.schedule({ try { socket.close() } catch (_: Exception) {} }, 10, TimeUnit.SECONDS)
+        // BluetoothSocket não tem timeout de leitura: fecha à força se travar. 60 s: a sincronização manda o histórico
+        // inteiro nos dois sentidos pelo Bluetooth (com 10 s a conexão era derrubada no meio)
+        val killer = closer.schedule({ try { socket.close() } catch (_: Exception) {} }, 60, TimeUnit.SECONDS)
         try {
             val who = try { "Bluetooth ${socket.remoteDevice?.name ?: socket.remoteDevice?.address}" } catch (_: SecurityException) { "Bluetooth" }
             handleStreams(context, socket.inputStream, socket.outputStream, who)
@@ -192,6 +194,12 @@ object LinkManager {
                 else -> resp.put("ok", false).put("error", "comando desconhecido")
             }
             writer.println(resp.toString())
+            // Pedido com confirmação (sincronização): só fecha depois que o outro aparelho disser que recebeu tudo.
+            // Fechar logo após escrever descartava a resposta ainda em trânsito no Bluetooth (o histórico do tablet
+            // não chegava ao celular em 18/11).
+            if (req.optBoolean("ack", false)) {
+                try { reader.readLine() } catch (_: Exception) {}
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Erro ao atender ligação ($who): ${e.message}")
         }
@@ -364,10 +372,13 @@ object LinkManager {
      * Sincroniza o histórico com o outro aparelho apertando o botão em UM só: envia o histórico, o outro mescla e
      * devolve o dele, que mesclamos aqui. Retorna null se o outro aparelho não respondeu (cai no método antigo).
      */
-    fun syncHistory(context: Context, store: Store): Result? {
-        val req = JSONObject().put("cmd", "history_sync").put("history", store.getHistoryRawJson())
-        val pref = Store(context).settings().linkTransport
-        val reply = requestPeer(context, req, pref, 25_000) ?: return null
+    fun syncHistory(context: Context, store: Store, transport: String? = null): Result? {
+        val req = JSONObject().put("cmd", "history_sync").put("ack", true).put("history", store.getHistoryRawJson())
+        val pref = transport ?: Store(context).settings().linkTransport
+        val reply = requestPeer(context, req, pref, 40_000) ?: run {
+            DiagLog.log("SYNC", "sincronização com um toque: o outro aparelho não respondeu (ou a resposta não chegou) — usando o método antigo")
+            return null
+        }
         if (!reply.json.optBoolean("ok", false)) return Result(false, "O outro aparelho recusou a sincronização")
         val device = reply.json.optString("device", "outro aparelho")
         val (n, total) = store.mergeHistoryJson(reply.json.optString("history", "[]"))
@@ -403,8 +414,10 @@ object LinkManager {
             Socket().use { s ->
                 s.connect(InetSocketAddress(peer, PORT), 1500)
                 s.soTimeout = timeoutMs
-                PrintWriter(s.getOutputStream().bufferedWriter(Charsets.UTF_8), true).println(req.toString())
+                val out = PrintWriter(s.getOutputStream().bufferedWriter(Charsets.UTF_8), true)
+                out.println(req.toString())
                 val line = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8)).readLine()
+                if (line != null && req.optBoolean("ack", false)) out.println("ack") // recebi tudo: o outro pode fechar
                 line?.let { JSONObject(it) }?.takeIf { it.optString("app") == "amigao" }
             }
         } catch (_: Exception) {
@@ -505,8 +518,10 @@ object LinkManager {
                         val sock = dev.createInsecureRfcommSocketToServiceRecord(LINK_UUID)
                         sockets.add(sock)
                         sock.connect()
-                        PrintWriter(sock.outputStream.bufferedWriter(Charsets.UTF_8), true).println(req.toString())
+                        val out = PrintWriter(sock.outputStream.bufferedWriter(Charsets.UTF_8), true)
+                        out.println(req.toString())
                         val line = BufferedReader(InputStreamReader(sock.inputStream, Charsets.UTF_8)).readLine()
+                        if (line != null && req.optBoolean("ack", false)) out.println("ack") // recebi tudo: o outro pode fechar
                         val json = line?.let { JSONObject(it) }?.takeIf { it.optString("app") == "amigao" }
                         if (json != null) winner.compareAndSet(null, json to dev)
                     } catch (_: Throwable) {

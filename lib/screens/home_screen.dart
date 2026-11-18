@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.sync_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Sincronização em Um Aparelho Corrigida (v1.3.88)',
+                  description:
+                      'Apertando sincronizar em um aparelho, o histórico agora vai e volta: o outro aparelho só encerra a conexão depois que a resposta chega (pelo Bluetooth ela se perdia).',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.car_rental_rounded,
                   iconColor: const Color(0xFF22C55E),
                   title: 'Carro Quitado, Financiado ou Alugado (v1.3.87)',
