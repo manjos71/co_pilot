@@ -186,6 +186,19 @@ class OfferAccessibilityService : AccessibilityService() {
                 }
                 return
             }
+            if (action == "ai.gcodeflow.PROMPT_ADD") {
+                // Diagnóstico/configuração: salva um prompt favorito do Assistente (e valores iniciais dos campos)
+                intent.getStringExtra("prompt")?.takeIf { it.isNotBlank() }?.let { store.savePrompt(it) }
+                intent.getStringExtra("vars")?.let { v ->
+                    val prefs = getSharedPreferences("copilot", Context.MODE_PRIVATE)
+                    val cur = try { org.json.JSONObject(prefs.getString("prompt_vars", "{}") ?: "{}") } catch (_: Exception) { org.json.JSONObject() }
+                    val add = try { org.json.JSONObject(v) } catch (_: Exception) { org.json.JSONObject() }
+                    add.keys().forEach { k -> if (!cur.has(k)) cur.put(k, add.get(k)) }
+                    prefs.edit().putString("prompt_vars", cur.toString()).apply()
+                }
+                DiagLog.log("ASSISTENTE", "prompt favorito adicionado")
+                return
+            }
             if (action == "ai.gcodeflow.HISTORY_ADD") {
                 // Diagnóstico: cria um card de corrida que o app não registrou (mesmo formato dos automáticos)
                 val m = HashMap<String, Any?>()
@@ -320,6 +333,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 addAction("ai.gcodeflow.RIDE_TEST")
                 addAction("ai.gcodeflow.HISTORY_FIX")
                 addAction("ai.gcodeflow.HISTORY_ADD")
+                addAction("ai.gcodeflow.PROMPT_ADD")
                 addAction("ai.gcodeflow.CANCEL_NOTIFICATION")
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
