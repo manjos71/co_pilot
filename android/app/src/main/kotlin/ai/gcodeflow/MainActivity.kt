@@ -214,7 +214,7 @@ class MainActivity : FlutterActivity() {
 
                 "diagLog" -> {
                     DiagLog.init(this)
-                    DiagLog.log(call.argument<String>("tag") ?: "APP", (call.argument<String>("message") ?: "").replace('\n', ' ⏎ '))
+                    DiagLog.log(call.argument<String>("tag") ?: "APP", (call.argument<String>("message") ?: "").replace("\n", " ⏎ "))
                     result.success(null)
                 }
 
