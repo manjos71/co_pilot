@@ -40,11 +40,10 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
-            // Release = Dart compilado (AOT): abre em < 1 s (no debug a tela preta da abertura durava 2–4 s).
-            // Continua "debuggable" para o adb ler o diário (run-as); sem R8 para não remover classes do serviço/OCR.
-            isDebuggable = true
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // ATENÇÃO: não marcar release como debuggable — o plugin do Flutter passa a gerar o Dart em modo debug
+            // e o APK sai sem o libapp.so (app abortava: "Precompiled runtime requires a precompiled snapshot").
+            // Instalação nos aparelhos: `flutter build apk --profile` (Dart AOT, abre rápido, e continua debuggable
+            // para o adb ler o diário).
         }
     }
 }
