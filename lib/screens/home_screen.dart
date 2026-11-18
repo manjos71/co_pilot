@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.directions_car_rounded,
+                  iconColor: const Color(0xFF22C55E),
+                  title: 'Custo Operacional por Km (v1.3.84)',
+                  description:
+                      'Em Custos do Veículo escolha marca, modelo e ano: o valor de mercado vem da Tabela FIPE e pneus/troca de óleo são estimados pela IA (confira). Manutenção agora é mensal, depreciação com sugestões de 1% a 3%, e o custo operacional por km aparece calculado. A tarja mostra só "Custo R\$ X" = deslocamento total da corrida × custo por km.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.local_gas_station_rounded,
                   iconColor: const Color(0xFF22C55E),
                   title: 'Custo e Líquido na Tarja (v1.3.83)',

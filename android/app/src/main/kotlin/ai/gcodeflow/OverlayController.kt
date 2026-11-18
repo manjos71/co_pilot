@@ -276,22 +276,15 @@ class OverlayController(private val context: Context) {
                 ).apply { topMargin = sdp(2f) }
             })
 
-            // --- 3b. Custo da corrida (Settings → Custos do Veículo): km da oferta × custo/km, e o que sobra
+            // --- 3b. Custo da corrida (Settings → Custos do Veículo): deslocamento total × custo operacional/km
             try {
                 val costJson = Store(context).settings().costConfigJson
                 val perKm = VehicleCost.perKm(costJson)
                 if (perKm != null && VehicleCost.showOnOverlay(costJson) && e.totalKm > 0.0) {
+                    // Somente: deslocamento total da corrida (embarque + viagem) × custo operacional por km
                     val cost = e.totalKm * perKm
-                    val net = offer.price - cost
-                    fun brl(v: Double) = "R$ " + "%.2f".format(v).replace('.', ',')
                     card.addView(TextView(context).apply {
-                        val txt = "Custo ${brl(cost)}  •  Líquido ${brl(net)}"
-                        text = android.text.SpannableString(txt).apply {
-                            val i = txt.indexOf("Líquido")
-                            setSpan(android.text.style.ForegroundColorSpan(
-                                if (net < 0) Color.parseColor("#EF4444") else fgColor), i, txt.length, 0)
-                            setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), i, txt.length, 0)
-                        }
+                        text = "Custo R$ " + "%.2f".format(cost).replace('.', ',')
                         setTextColor(subColor)
                         textSize = ssp(14f)
                         typeface = interMedium

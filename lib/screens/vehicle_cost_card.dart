@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../services/gemini_service.dart';
 import '../services/vehicle_cost.dart';
+import '../services/vehicle_lookup.dart';
 import '../theme.dart';
 
-/// Settings → Custos do Veículo. Calcula o custo por km (combustível, pneus, documentação, manutenção e
-/// depreciação) que aparece na tarja como "Custo R$ X • Líquido R$ Y" e vai para o Assistente.
 /// "6,19" → 6.19; "60.000" → 60000; "0.10" → 0.1; "1.234,5" → 1234.5
 double parseBrNumber(String raw) {
-  var t = raw.trim().replaceAll(' ', '');
+  var t = raw.trim().replaceAll(' ', '').replaceAll('R\$', '');
   if (t.isEmpty) return 0;
   if (t.contains(',')) {
     t = t.replaceAll('.', '').replaceAll(',', '.');
@@ -17,6 +17,9 @@ double parseBrNumber(String raw) {
   return double.tryParse(t) ?? 0;
 }
 
+/// Settings → Custos do Veículo. Marca/modelo/ano pela Tabela FIPE (valor de mercado) e estimativa de pneus e óleo
+/// pela IA; o motorista confere/edita. Resultado: custo operacional por km (somente leitura), usado na tarja
+/// ("Custo R$ X" = deslocamento total da corrida × custo/km) e no Assistente.
 class VehicleCostCard extends StatefulWidget {
   const VehicleCostCard({super.key, required this.json, required this.onChanged});
   final String? json;
@@ -30,17 +33,21 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
   late VehicleCostConfig _c;
   String? _lastEmitted;
   final _ctrls = <String, TextEditingController>{};
+  bool _busy = false;
+  String? _status;
 
   static const _fields = <(String, String, String)>[
     ('fuelPrice', 'Preço do litro do combustível', 'R\$'),
     ('kmPerLiter', 'Consumo médio', 'km/l'),
     ('tireSetPrice', 'Jogo de pneus', 'R\$'),
     ('tireLifeKm', 'Duração do jogo de pneus', 'km'),
+    ('oilChangePrice', 'Troca de óleo (com filtro)', 'R\$'),
+    ('oilIntervalKm', 'Troca de óleo a cada', 'km'),
     ('annualDocs', 'Documentação anual (IPVA, licenciamento, seguro)', 'R\$'),
     ('annualKm', 'Km rodados por ano', 'km'),
-    ('maintenancePerKm', 'Reserva de manutenção', 'R\$/km'),
+    ('maintenanceMonthly', 'Reserva de manutenção', 'R\$/mês'),
     ('vehicleValue', 'Valor de mercado do veículo', 'R\$'),
-    ('depreciationPct10k', 'Perda de valor a cada 10 mil km', '%'),
+    ('depreciationPct10k', 'Depreciação a cada 10 mil km', '%'),
   ];
 
   double _get(String k) => switch (k) {
@@ -48,9 +55,11 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
         'kmPerLiter' => _c.kmPerLiter,
         'tireSetPrice' => _c.tireSetPrice,
         'tireLifeKm' => _c.tireLifeKm,
+        'oilChangePrice' => _c.oilChangePrice,
+        'oilIntervalKm' => _c.oilIntervalKm,
         'annualDocs' => _c.annualDocs,
         'annualKm' => _c.annualKm,
-        'maintenancePerKm' => _c.maintenancePerKm,
+        'maintenanceMonthly' => _c.maintenanceMonthly,
         'vehicleValue' => _c.vehicleValue,
         _ => _c.depreciationPct10k,
       };
@@ -61,9 +70,11 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
       case 'kmPerLiter': _c.kmPerLiter = v;
       case 'tireSetPrice': _c.tireSetPrice = v;
       case 'tireLifeKm': _c.tireLifeKm = v;
+      case 'oilChangePrice': _c.oilChangePrice = v;
+      case 'oilIntervalKm': _c.oilIntervalKm = v;
       case 'annualDocs': _c.annualDocs = v;
       case 'annualKm': _c.annualKm = v;
-      case 'maintenancePerKm': _c.maintenancePerKm = v;
+      case 'maintenanceMonthly': _c.maintenanceMonthly = v;
       case 'vehicleValue': _c.vehicleValue = v;
       default: _c.depreciationPct10k = v;
     }
@@ -78,6 +89,11 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
     }
   }
 
+  void _setField(String k, double v) {
+    _set(k, v);
+    _ctrls[k]?.text = _fmt(v);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -87,7 +103,6 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
   @override
   void didUpdateWidget(covariant VehicleCostCard old) {
     super.didUpdateWidget(old);
-    // Configurações carregadas depois (assíncrono) ou trocadas por fora
     if (widget.json != old.json && widget.json != _lastEmitted) setState(() => _load(widget.json));
   }
 
@@ -105,41 +120,177 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
     setState(() {});
   }
 
+  /// Lista com busca (marcas e modelos da FIPE são centenas).
+  Future<Map<String, String>?> _pick(String title, List<Map<String, String>> items) {
+    return showDialog<Map<String, String>>(
+      context: context,
+      builder: (ctx) {
+        var q = '';
+        return StatefulBuilder(builder: (ctx, setD) {
+          final shown = items.where((e) => e['nome']!.toLowerCase().contains(q.toLowerCase())).toList();
+          return AlertDialog(
+            backgroundColor: Neon.surface,
+            title: Text(title, style: const TextStyle(fontSize: 16)),
+            contentPadding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            content: SizedBox(
+              width: double.maxFinite,
+              height: 420,
+              child: Column(children: [
+                TextField(
+                  autofocus: true,
+                  decoration: const InputDecoration(hintText: 'Buscar…', isDense: true, prefixIcon: Icon(Icons.search)),
+                  onChanged: (v) => setD(() => q = v),
+                ),
+                const SizedBox(height: 6),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: shown.length,
+                    itemBuilder: (_, i) => ListTile(
+                      dense: true,
+                      title: Text(shown[i]['nome']!, style: const TextStyle(fontSize: 13.5)),
+                      onTap: () => Navigator.pop(ctx, shown[i]),
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+            actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar'))],
+          );
+        });
+      },
+    );
+  }
+
+  Future<void> _chooseVehicle() async {
+    setState(() {
+      _busy = true;
+      _status = 'Carregando marcas da Tabela FIPE…';
+    });
+    try {
+      final brand = await _pick('Marca', await VehicleLookup.brands());
+      if (brand == null) return;
+      setState(() => _status = 'Carregando modelos…');
+      final model = await _pick('Modelo', await VehicleLookup.models(brand['codigo']!));
+      if (model == null) return;
+      setState(() => _status = 'Carregando anos…');
+      final year = await _pick('Ano', await VehicleLookup.years(brand['codigo']!, model['codigo']!));
+      if (year == null) return;
+      _c.fipeBrand = brand['codigo']!;
+      _c.fipeModel = model['codigo']!;
+      _c.fipeYear = year['codigo']!;
+      _c.vehicle = '${brand['nome']} ${model['nome']} ${year['nome']}';
+      _emit();
+      await _fetchValues();
+    } catch (e) {
+      setState(() => _status = 'Não foi possível consultar a Tabela FIPE: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Valor FIPE + estimativa de pneus e óleo pela IA. Sobrescreve os campos (o motorista pode corrigir depois).
+  Future<void> _fetchValues() async {
+    if (_c.fipeBrand.isEmpty) return;
+    setState(() {
+      _busy = true;
+      _status = 'Buscando valor na Tabela FIPE…';
+    });
+    final msgs = <String>[];
+    try {
+      final f = await VehicleLookup.fipeValue(_c.fipeBrand, _c.fipeModel, _c.fipeYear);
+      if (f.value > 0) {
+        _setField('vehicleValue', f.value);
+        _c.fipeReference = f.reference;
+        msgs.add('Valor FIPE ${VehicleCostConfig.brl(f.value, 0)} (${f.reference})');
+      }
+    } catch (e) {
+      msgs.add('FIPE indisponível ($e)');
+    }
+    if (GeminiAssistantService.instance.isConfigured) {
+      setState(() => _status = 'Estimando pneus e troca de óleo com a IA…');
+      try {
+        final p = await VehicleLookup.estimateParts(_c.vehicle);
+        if (p.tireSet > 0) _setField('tireSetPrice', p.tireSet);
+        if (p.tireLifeKm > 0) _setField('tireLifeKm', p.tireLifeKm);
+        if (p.oilChange > 0) _setField('oilChangePrice', p.oilChange);
+        if (p.oilIntervalKm > 0) _setField('oilIntervalKm', p.oilIntervalKm);
+        msgs.add('Pneus e óleo: estimativa da IA — confira com o seu preço');
+      } catch (e) {
+        msgs.add('IA não estimou pneus/óleo ($e)');
+      }
+    } else {
+      msgs.add('Configure a IA no Assistente para estimar pneus e óleo');
+    }
+    _emit();
+    if (mounted) {
+      setState(() {
+        _busy = false;
+        _status = msgs.join('\n');
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    String brl(double v) => VehicleCostConfig.brl(v, 3);
+    String brl3(double v) => VehicleCostConfig.brl(v, 3);
+    const green = Color(0xFF22C55E);
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Neon.surface,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFF22C55E).withValues(alpha: 0.5)),
+        border: Border.all(color: green.withValues(alpha: 0.5)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
-            const Icon(Icons.local_gas_station_rounded, color: Color(0xFF22C55E), size: 20),
+            const Icon(Icons.local_gas_station_rounded, color: green, size: 20),
             const SizedBox(width: 8),
             const Expanded(
-              child: Text('Custos do Veículo',
-                  style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w900)),
+              child: Text('Custos do Veículo', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w900)),
             ),
             Switch(
               value: _c.showOnOverlay,
-              activeTrackColor: const Color(0xFF22C55E),
+              activeTrackColor: green,
               onChanged: (v) {
                 _c.showOnOverlay = v;
                 _emit();
               },
             ),
           ]),
-          const Text(
-            'Mostra na tarja "Custo R\$ X • Líquido R\$ Y" (km da oferta × custo por km). Campos vazios não contam.',
-            style: TextStyle(color: Neon.textDim, fontSize: 12),
-          ),
+          const Text('Na tarja: "Custo R\$ X" = deslocamento total da corrida × custo operacional por km.',
+              style: TextStyle(color: Neon.textDim, fontSize: 12)),
           const SizedBox(height: 10),
-          for (final f in _fields)
+
+          // Veículo (Tabela FIPE) + busca de valores
+          Row(children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: _busy ? null : _chooseVehicle,
+                icon: const Icon(Icons.directions_car_rounded, size: 18),
+                label: Text(_c.vehicle.isEmpty ? 'Escolher marca, modelo e ano' : _c.vehicle,
+                    maxLines: 2, overflow: TextOverflow.ellipsis),
+              ),
+            ),
+            if (_c.fipeBrand.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              IconButton(
+                tooltip: 'Buscar valores de novo',
+                onPressed: _busy ? null : _fetchValues,
+                icon: const Icon(Icons.travel_explore_rounded, color: green),
+              ),
+            ],
+          ]),
+          if (_busy) const Padding(padding: EdgeInsets.only(top: 6), child: LinearProgressIndicator(minHeight: 2)),
+          if (_status != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(_status!, style: const TextStyle(color: Neon.textDim, fontSize: 11.5)),
+            ),
+          const SizedBox(height: 10),
+
+          for (final f in _fields) ...[
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: TextField(
@@ -150,6 +301,7 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
                   suffixText: f.$3,
                   isDense: true,
                   border: const OutlineInputBorder(),
+                  helperText: f.$1 == 'vehicleValue' && _c.fipeReference.isNotEmpty ? 'Tabela FIPE · ${_c.fipeReference}' : null,
                 ),
                 onChanged: (t) {
                   _set(f.$1, parseBrNumber(t));
@@ -157,21 +309,45 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
                 },
               ),
             ),
-          const Text(
-            'Depreciação: quanto o carro perde de valor a cada 10 mil km a mais (referência de mercado: 1% a 3%). '
-            'Ex.: R\$ 60.000 × 2% = R\$ 1.200 a cada 10 mil km = R\$ 0,12/km.',
-            style: TextStyle(color: Neon.textDim, fontSize: 11.5),
-          ),
-          const SizedBox(height: 10),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(color: Neon.surfaceHi, borderRadius: BorderRadius.circular(10)),
-            child: Text(
-              'Custo por km: ${brl(_c.perKm)}\n'
-              'combustível ${brl(_c.fuel)} · pneus ${brl(_c.tires)} · documentação ${brl(_c.docs)}\n'
-              'manutenção ${brl(_c.maintenancePerKm)} · depreciação ${brl(_c.depreciation)}',
-              style: const TextStyle(color: Colors.white, fontSize: 12.5, height: 1.4),
+            if (f.$1 == 'depreciationPct10k')
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Wrap(spacing: 6, children: [
+                  for (final p in const [1.0, 2.0, 3.0])
+                    ChoiceChip(
+                      label: Text('${p.toStringAsFixed(0)}%'),
+                      selected: _c.depreciationPct10k == p,
+                      onSelected: (_) {
+                        _setField('depreciationPct10k', p);
+                        _emit();
+                      },
+                    ),
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: Text('sugestões (mercado: 1% a 3%)', style: TextStyle(color: Neon.textDim, fontSize: 11)),
+                  ),
+                ]),
+              ),
+          ],
+
+          // Somente leitura: custo operacional por km
+          InputDecorator(
+            decoration: const InputDecoration(
+              labelText: 'Custo operacional por km (calculado)',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(brl3(_c.perKm), style: const TextStyle(color: green, fontSize: 20, fontWeight: FontWeight.w900)),
+                const SizedBox(height: 4),
+                Text(
+                  'combustível ${brl3(_c.fuel)} · pneus ${brl3(_c.tires)} · óleo ${brl3(_c.oil)}\n'
+                  'documentação ${brl3(_c.docs)} · manutenção ${brl3(_c.maintenance)} · depreciação ${brl3(_c.depreciation)}',
+                  style: const TextStyle(color: Colors.white70, fontSize: 11.5, height: 1.4),
+                ),
+              ],
             ),
           ),
         ],

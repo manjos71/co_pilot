@@ -308,6 +308,27 @@ class GeminiAssistantService {
     return 'Não consegui obter uma resposta do Gemini no momento. Tente novamente.';
   }
 
+  /// Pergunta simples ao motor configurado, sem o contexto do Assistente (ex.: estimativas de preço).
+  Future<String> completeText(String prompt) async {
+    if (!isConfigured) throw StateError('IA não configurada');
+    if (_provider.id != 'gemini') return _compatComplete(prompt, withSystem: false);
+    Object? lastError;
+    for (final m in [_currentModelName, ...candidateModels.where((x) => x != _currentModelName)]) {
+      try {
+        final model = GenerativeModel(model: m, apiKey: _currentApiKey!);
+        final r = await model.generateContent([Content.text(prompt)]);
+        final t = r.text?.trim() ?? '';
+        if (t.isNotEmpty) {
+          _currentModelName = m;
+          return t;
+        }
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    throw lastError ?? StateError('Sem resposta da IA');
+  }
+
   /// Extrai a lista de logradouros, ruas e avenidas contidos dentro de um contorno geográfico (polígono).
   Future<List<Map<String, String>>> extractStreetsInPolygon({
     required String zoneName,
