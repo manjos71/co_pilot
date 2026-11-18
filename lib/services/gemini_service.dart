@@ -77,11 +77,33 @@ class GeminiAssistantService {
     if (s.geminiApiKey != null && s.geminiApiKey!.isNotEmpty) {
       init(apiKey: s.geminiApiKey!, modelName: s.geminiModel);
     }
+    // Chave do Gemini também pode estar no config novo
+    final cfgGemini = cfg.keys['gemini']?.trim();
+    if ((_currentApiKey == null || _currentApiKey!.isEmpty) && cfgGemini != null && cfgGemini.isNotEmpty) {
+      init(apiKey: cfgGemini, modelName: s.geminiModel);
+    }
+    fallbackNote = null;
     if (_provider.id != 'gemini') {
       _compatKey = cfg.keys[_provider.id]?.trim();
       _compatModel = cfg.modelFor(_provider);
       _compatBaseUrl = cfg.baseUrlFor(_provider);
+      // Motor escolhido sem chave, mas há chave do Gemini: usa o Gemini (antes caía no assistente local sem avisar)
+      final compatOk = _compatKey != null && _compatKey!.isNotEmpty && _compatBaseUrl.isNotEmpty && _compatModel.isNotEmpty;
+      if (!compatOk && _currentApiKey != null && _currentApiKey!.isNotEmpty) {
+        fallbackNote = '${_provider.label} sem chave — usando Google Gemini';
+        _provider = AiProvider.gemini;
+      }
     }
+  }
+
+  /// Aviso quando o motor escolhido não pôde ser usado e outro entrou no lugar.
+  String? fallbackNote;
+
+  /// Por que a IA não está disponível (para avisar o motorista), ou null se está.
+  String? get notConfiguredReason {
+    if (isConfigured) return null;
+    if (_provider.id == 'gemini') return 'falta a chave do Google Gemini';
+    return 'falta a chave do motor ${_provider.label}';
   }
 
   String get activeLabel => _provider.id == 'gemini'

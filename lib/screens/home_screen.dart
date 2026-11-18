@@ -409,6 +409,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.smart_toy_rounded,
+                  iconColor: const Color(0xFFA855F7),
+                  title: 'IA Sempre Avisada (v1.3.82)',
+                  description:
+                      'Se o motor de IA escolhido estiver sem chave, o Assistente usa o Gemini (se houver chave) e avisa. Respostas do assistente local agora dizem por que a IA não respondeu, e mesmo sem IA ele salva o resumo do dia em Downloads/Amigão e desenha o gráfico de R\$/h.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.tune_rounded,
                   iconColor: Neon.amber,
                   title: 'Prompts com Campos Variáveis (v1.3.81)',

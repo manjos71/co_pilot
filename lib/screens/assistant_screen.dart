@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../bridge.dart';
+import '../services/day_report.dart';
 import '../services/gemini_service.dart';
 import '../theme.dart';
 import '../widgets/chart_view.dart';
@@ -733,6 +734,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
           conversation: convo,
         );
         final done = await _runActions(answer);
+        final fb = GeminiAssistantService.instance.fallbackNote;
+        if (fb != null) done.notes.insert(0, 'ℹ️ $fb');
         if (mounted) {
           setState(() {
             _messages.add(_ChatMessage(isUser: false, text: done.text, time: DateTime.now(), charts: done.charts, notes: done.notes));
@@ -744,6 +747,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
       } catch (e) {
         // Se falhar chamada de rede à API, alerta o motorista e exibe o fallback
         debugPrint('Falha Gemini API: $e');
+        Native.diagLog('ASSISTENTE', 'erro da IA (${GeminiAssistantService.instance.activeLabel}): $e');
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -756,14 +760,18 @@ class _AssistantScreenState extends State<AssistantScreen> {
       }
     }
 
-    // Fallback Local (raciocínio determinístico offline com dados reais):
-    final answer = _generateIntelligentAnswer(
+    // Fallback Local (sem IA): avisa o motivo e ainda executa os dois pedidos que não dependem de IA —
+    // salvar o resumo do dia e o gráfico de R$/h (com as escalas pedidas)
+    final reason = GeminiAssistantService.instance.notConfiguredReason ?? 'a IA não respondeu';
+    Native.diagLog('ASSISTENTE', 'resposta pelo assistente local ($reason): "$promptText"');
+    final local = await _localActions(promptText);
+    final answer = '⚠️ Assistente local — $reason (Assistente → engrenagem).\n\n${local.text ?? _generateIntelligentAnswer(
       promptText,
       attachmentAnalysis: currentAttachAnalysis,
-    );
+    )}';
     if (mounted) {
       setState(() {
-        _messages.add(_ChatMessage(isUser: false, text: answer, time: DateTime.now()));
+        _messages.add(_ChatMessage(isUser: false, text: answer, time: DateTime.now(), charts: local.charts, notes: local.notes));
         _loading = false;
       });
       _scrollToBottom();
@@ -832,6 +840,33 @@ class _AssistantScreenState extends State<AssistantScreen> {
       }
     }
     text = text.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+    return (text: text, charts: charts, notes: notes);
+  }
+
+  /// Sem IA: salvar o resumo do dia e/ou o gráfico de R$/h, lendo as escalas pedidas ("de 30 em 30 min", "R$ 5").
+  Future<({String? text, List<ChartSpec> charts, List<String> notes})> _localActions(String q) async {
+    final l = q.toLowerCase();
+    final report = DayReport.build(_history);
+    final charts = <ChartSpec>[];
+    final notes = <String>[];
+    String? text;
+    if (l.contains('gráfico') || l.contains('grafico')) {
+      final minStep = int.tryParse(RegExp(r'(\d{1,3})\s*(?:em\s*\d{1,3}\s*)?min').firstMatch(l)?.group(1) ?? '') ?? 30;
+      final ySt = double.tryParse((RegExp(r'r\$\s*(\d+(?:[.,]\d+)?)').firstMatch(l)?.group(1) ?? '').replaceAll(',', '.')) ?? 5;
+      if (report.perHourSeries.isEmpty) {
+        notes.add('Sem corridas realizadas hoje para o gráfico.');
+      } else {
+        charts.add(report.perHourChart(stepMin: minStep, stepY: ySt));
+      }
+      text = 'Gráfico de R\$/h da jornada (x de $minStep em $minStep min, y de R\$ ${ySt.toStringAsFixed(0)}).';
+    }
+    if (l.contains('salv') || l.contains('export') || l.contains('arquivo') || l.contains('download')) {
+      final d = report.day;
+      final name = 'resumo-${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}.txt';
+      final path = await Native.saveTextFile(name, report.toPlainText());
+      notes.add(path != null ? '📄 Salvo em $path' : '⚠️ Não foi possível salvar o resumo.');
+      text ??= report.toPlainText();
+    }
     return (text: text, charts: charts, notes: notes);
   }
 
