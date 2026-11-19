@@ -5,8 +5,15 @@ import '../theme.dart';
 import 'gps_addresses_sheet.dart';
 import 'vehicle_cost_card.dart';
 
+/// Semáforo (parâmetros da tarja) ou Configurações (tela dividida, conexão, sincronização, custos do veículo —
+/// embutidas no fim da aba Configurações).
+enum SettingsSection { semaforo, configuracoes }
+
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({super.key, this.section = SettingsSection.semaforo, this.active = true});
+
+  final SettingsSection section;
+  final bool active;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -64,9 +71,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  @override
+  void didUpdateWidget(covariant SettingsScreen old) {
+    super.didUpdateWidget(old);
+    // Aba voltou a ficar visível: relê (a outra aba pode ter mudado configurações)
+    if (widget.active && !old.active) _load();
+  }
+
+  /// Últimas configurações lidas/gravadas por esta tela: base para gravar só o que ELA mudou.
+  Map<String, dynamic> _baseline = const {};
+
+  /// Grava só os campos que esta tela mudou desde [_baseline], por cima das configurações atuais — as abas
+  /// Semáforo e Configurações editam o mesmo objeto e uma não pode apagar a mudança da outra.
+  Future<AppSettings> _saveMerged(AppSettings mine) async {
+    final changed = mine.toMap();
+    final fresh = (await Native.getSettings()).toMap();
+    changed.forEach((k, v) {
+      if ('${_baseline[k]}' != '$v') fresh[k] = v;
+    });
+    final merged = AppSettings.fromMap(fresh);
+    await Native.saveSettings(merged);
+    _baseline = merged.toMap();
+    return merged;
+  }
+
   Future<void> _load() async {
     try {
       final s = await Native.getSettings();
+      _baseline = s.toMap();
       final ver = await Native.getAppVersion();
       final ip = await Native.getLocalIp();
       if (mounted) {
@@ -86,11 +118,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _saveCurrent() async {
     setState(() => _isSaving = true);
     try {
-      await Native.saveSettings(_s);
+      final merged = await _saveMerged(_s);
+      if (mounted) setState(() => _s = merged);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Configurações do Filtro salvas com sucesso!'),
+            content: Text('Semáforo salvo com sucesso!'),
             backgroundColor: Color(0xFF15803D),
             duration: Duration(seconds: 2),
           ),
@@ -118,6 +151,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     if (!_loaded) return const Center(child: CircularProgressIndicator(color: Neon.cyan));
 
+    if (widget.section == SettingsSection.configuracoes) return _buildConfigSection();
+
     final currentCfg = _currentConfig();
 
     return ListView(
@@ -130,7 +165,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(width: 10),
             const Expanded(
               child: Text(
-                'FILTRO DE CORRIDAS',
+                'SEMÁFORO DE CORRIDAS',
                 style: TextStyle(
                   color: Colors.white,
                   fontSize: 18,
@@ -152,12 +187,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 6),
         const Text(
-          'Defina os parâmetros para leitura da corrida. A tarja indicará se a corrida compensa com base nas cores do filtro configurado.',
+          'Defina os parâmetros para leitura da corrida. A tarja indicará se a corrida compensa com base nas cores do semáforo configurado.',
           style: TextStyle(color: Neon.textDim, fontSize: 13),
         ),
         const SizedBox(height: 16),
 
-        // --- Legenda do Filtro ---
+        // --- Legenda do Semáforo ---
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
@@ -433,23 +468,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const SizedBox(height: 14),
 
-                // Modo Tablet / Tela Dividida (leitura de cards que ultrapassam a janela da plataforma)
-                _buildTabletSplitModeCard(),
-                const SizedBox(height: 14),
-
-                // Aparelho conectado (tablet ↔ celular), GPS padrão e endereços para o GPS
-                _buildLinkGpsCard(),
-                const SizedBox(height: 14),
-
                 // Popup "sem corridas há X min"
                 _buildIdlePopupCard(),
-                const SizedBox(height: 14),
-
-                // Custos do veículo → "Custo • Líquido" na tarja e no Assistente
-                VehicleCostCard(
-                  json: _s.costConfigJson,
-                  onChanged: (j) => _updateSettings(_s.copyWith(costConfigJson: j)),
-                ),
                 const SizedBox(height: 14),
 
                 // Configurações de Cores da Tarja (Overlay Preferences)
@@ -462,10 +482,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                 // Limite de Tempo até Embarque no inDrive (Fundo Marrom vs Contorno Marrom)
                 _buildInDrivePickupTimeCard(),
-                const SizedBox(height: 14),
-
-                // Sincronização entre Aparelhos (Bluetooth / Wi-Fi Local)
-                _buildSyncCard(),
                 const SizedBox(height: 14),
 
                 // Resumo Comparativo das Plataformas
@@ -1622,9 +1638,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  /// Aba Configurações: tela dividida, conexão entre aparelhos, sincronização e custos do veículo.
+  Widget _buildConfigSection() => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Row(children: [
+            Icon(Icons.settings_rounded, color: Neon.cyan, size: 22),
+            SizedBox(width: 8),
+            Text('CONFIGURAÇÕES',
+                style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w900, letterSpacing: 1.3)),
+          ]),
+          const SizedBox(height: 12),
+          // Modo Tablet / Tela Dividida (leitura de cards que ultrapassam a janela da plataforma)
+          _buildTabletSplitModeCard(),
+          const SizedBox(height: 14),
+          // Aparelho conectado (tablet ↔ celular), GPS padrão e endereços para o GPS
+          _buildLinkGpsCard(),
+          const SizedBox(height: 14),
+          // Sincronização entre Aparelhos (Bluetooth / Wi-Fi Local)
+          _buildSyncCard(),
+          const SizedBox(height: 14),
+          // Custos do veículo → "Custo R$ X" na tarja, no histórico e no Assistente
+          VehicleCostCard(
+            json: _s.costConfigJson,
+            onChanged: (j) => _updateSettings(_s.copyWith(costConfigJson: j)),
+          ),
+        ],
+      );
+
   void _updateSettings(AppSettings updated) {
     setState(() => _s = updated);
-    Native.saveSettings(updated);
+    _saveMerged(updated);
   }
 
   Widget _cardBox({required Color accent, required List<Widget> children}) => Container(

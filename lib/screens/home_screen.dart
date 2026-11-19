@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../bridge.dart';
 import '../theme.dart';
+import 'settings_screen.dart';
 import '../widgets/semaforo_tarja.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -409,6 +410,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.view_carousel_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Abas Reorganizadas (v1.3.89)',
+                  description:
+                      'Histórico é a primeira aba. "Settings" voltou a se chamar Semáforo (parâmetros da tarja). O antigo Painel agora é Configurações, no fim, e reúne Tela Dividida, Aparelho Conectado e GPS, Sincronização e Custos do Veículo.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.sync_rounded,
                   iconColor: Neon.cyan,
                   title: 'Sincronização em Um Aparelho Corrigida (v1.3.88)',
@@ -445,7 +454,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   iconColor: const Color(0xFF22C55E),
                   title: 'Custo e Líquido na Tarja (v1.3.83)',
                   description:
-                      'Em Settings → Custos do Veículo informe combustível (R\$/litro e km/l), pneus, documentação anual, reserva de manutenção e depreciação. A tarja ganha a última linha "Custo R\$ X • Líquido R\$ Y" e o Assistente calcula o lucro com esses custos. Endereços do popup do GPS não são mais trocados por datas ou mensagens da tela.',
+                      'Em Configurações → Custos do Veículo informe combustível (R\$/litro e km/l), pneus, documentação anual, reserva de manutenção e depreciação. A tarja ganha a última linha "Custo R\$ X • Líquido R\$ Y" e o Assistente calcula o lucro com esses custos. Endereços do popup do GPS não são mais trocados por datas ou mensagens da tela.',
                 ),
                 const SizedBox(height: 10),
                 _whatsNewItem(
@@ -645,7 +654,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   iconColor: Neon.lime,
                   title: 'Celular como Visor e Ponte de GPS (v1.3.55)',
                   description:
-                      'Em Settings, ligue "Este aparelho não tem Android Auto": os botões de mapa abrem o Street View no celular ligado e os endereços vão sozinhos ao GPS dele (embarque ao aceitar, destino ao iniciar), aparecendo na multimídia. inDrive: embarque e viagem não se invertem mais. Histórico: filtro "Realizadas", atualização automática da lista e botão de mapa corrigido.',
+                      'Em Configurações, ligue "Este aparelho não tem Android Auto": os botões de mapa abrem o Street View no celular ligado e os endereços vão sozinhos ao GPS dele (embarque ao aceitar, destino ao iniciar), aparecendo na multimídia. inDrive: embarque e viagem não se invertem mais. Histórico: filtro "Realizadas", atualização automática da lista e botão de mapa corrigido.',
                 ),
                 const SizedBox(height: 10),
                 _whatsNewItem(
@@ -653,7 +662,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   iconColor: const Color(0xFF38BDF8),
                   title: 'Ligação por Bluetooth (v1.3.53)',
                   description:
-                      'Tablet e celular agora se falam também por Bluetooth, sem precisar de Wi-Fi. Em Settings escolha Automático, Wi-Fi ou Bluetooth; o Automático usa o que responder. Os cards da leitura ganharam os botões MAPA EMB. e MAPA DEST., como na notificação.',
+                      'Tablet e celular agora se falam também por Bluetooth, sem precisar de Wi-Fi. Em Configurações escolha Automático, Wi-Fi ou Bluetooth; o Automático usa o que responder. Os cards da leitura ganharam os botões MAPA EMB. e MAPA DEST., como na notificação.',
                 ),
                 const SizedBox(height: 10),
                 _whatsNewItem(
@@ -661,7 +670,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   iconColor: Neon.lime,
                   title: 'Tablet e Celular Conectados (v1.3.52)',
                   description:
-                      'Envie embarque, paradas e destino ao GPS do celular (Android Auto), abra o Street View das notificações e do histórico no outro aparelho e receba o popup "sem corridas" com o local de demanda. Configure em Settings.',
+                      'Envie embarque, paradas e destino ao GPS do celular (Android Auto), abra o Street View das notificações e do histórico no outro aparelho e receba o popup "sem corridas" com o local de demanda. Configure em Configurações.',
                 ),
                 const SizedBox(height: 10),
                 _whatsNewItem(
@@ -1368,6 +1377,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               onLongPress: () => _showItemOptionsHome(_history.first),
             ),
           ],
+          const SizedBox(height: 24),
+          // Tela dividida, conexão entre aparelhos, sincronização e custos do veículo
+          SettingsScreen(section: SettingsSection.configuracoes, active: widget.active),
         ],
       ),
     );
@@ -1434,7 +1446,7 @@ class _Header extends StatelessWidget {
                     ),
                 ],
               ),
-              const Text('Filtro inteligente para motoristas', style: TextStyle(color: Neon.textDim, fontSize: 12)),
+              const Text('Semáforo inteligente para motoristas', style: TextStyle(color: Neon.textDim, fontSize: 12)),
             ],
           ),
         ),
@@ -1479,7 +1491,7 @@ class _StatusCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  on ? 'Leitura ativa (Filtro ON)' : 'Leitura desligada',
+                  on ? 'Leitura ativa (Semáforo ON)' : 'Leitura desligada',
                   style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 15),
                 ),
                 const SizedBox(height: 2),

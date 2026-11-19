@@ -49,12 +49,13 @@ class _ShellState extends State<Shell> {
 
   @override
   Widget build(BuildContext context) {
+    // Ordem: Histórico, Semáforo, Mapas, Assistente, Configurações (antigo Painel, com os ajustes do app)
     final pages = <Widget>[
-      HomeScreen(active: _index == 0),
-      HistoryScreen(active: _index == 1),
-      const SettingsScreen(),
-      MapsScreen(active: _index == 3),
-      AssistantScreen(active: _index == 4),
+      HistoryScreen(active: _index == 0),
+      SettingsScreen(active: _index == 1),
+      MapsScreen(active: _index == 2),
+      AssistantScreen(active: _index == 3),
+      HomeScreen(active: _index == 4),
     ];
     return Scaffold(
       body: SafeArea(child: IndexedStack(index: _index, children: pages)),
@@ -62,12 +63,11 @@ class _ShellState extends State<Shell> {
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.radar), label: 'Painel'),
           NavigationDestination(icon: Icon(Icons.history), label: 'Histórico'),
           NavigationDestination(
-            icon: Icon(Icons.tune_rounded),
-            selectedIcon: Icon(Icons.tune),
-            label: 'Settings',
+            icon: Icon(Icons.traffic_outlined),
+            selectedIcon: Icon(Icons.traffic),
+            label: 'Semáforo',
           ),
           NavigationDestination(
             icon: Icon(Icons.map_outlined),
@@ -78,6 +78,11 @@ class _ShellState extends State<Shell> {
             icon: Icon(Icons.auto_awesome_outlined),
             selectedIcon: Icon(Icons.auto_awesome),
             label: 'Assistente',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings),
+            label: 'Configurações',
           ),
         ],
       ),

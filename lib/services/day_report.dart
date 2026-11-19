@@ -34,7 +34,7 @@ class DayReport {
 
   double get revenue => completed.fold(0.0, (a, o) => a + o.price);
 
-  /// Custo operacional das corridas realizadas (km da corrida × custo/km das Settings).
+  /// Custo operacional das corridas realizadas (km da corrida × custo/km das Configurações).
   double get operatingCost => completed.fold(0.0, (a, o) => a + (o.operatingCost ?? 0));
   bool get hasCost => completed.any((o) => (o.operatingCost ?? 0) > 0);
 
@@ -113,7 +113,7 @@ class DayReport {
         '${journeyHours > 0 ? brl(revenue / journeyHours) : '-'} | R\$/h em corrida: ${rideHours > 0 ? brl(revenue / rideHours) : '-'}');
     if (hasCost) {
       b.writeln('Custo operacional (realizadas): ${brl(operatingCost)} | Lucro líquido: ${brl(revenue - operatingCost)} '
-          '(já calculado com o custo/km das Settings; o motorista não precisa informar combustível)');
+          '(já calculado com o custo/km das Configurações; o motorista não precisa informar combustível)');
     }
     b.writeln('\n[POR PLATAFORMA] plataforma;lidas;aceitas;realizadas;canceladas;aceitas_sem_inicio;faturamento;km_realizadas;%realizadas_das_aceitas;custo_operacional');
     for (final p in platforms) {

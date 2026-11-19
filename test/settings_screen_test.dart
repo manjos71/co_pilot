@@ -38,7 +38,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Verifica que o título e a legenda do filtro são renderizados
-    expect(find.text('FILTRO DE CORRIDAS'), findsOneWidget);
+    expect(find.text('SEMÁFORO DE CORRIDAS'), findsOneWidget);
     expect(find.text('Ruim (Recusar)'), findsOneWidget);
     expect(find.text('Atenção (Avaliar)'), findsOneWidget);
     expect(find.text('Bom (Aceitar)'), findsOneWidget);
@@ -66,7 +66,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('FILTRO DE CORRIDAS'), findsOneWidget);
+    expect(find.text('SEMÁFORO DE CORRIDAS'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
