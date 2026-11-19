@@ -410,6 +410,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.pin_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Número no Popup do GPS (v1.3.90)',
+                  description:
+                      'No popup de endereços do celular, endereço que vier sem número ganha o campo "Nº / complemento": o que você digitar vai junto para o GPS, logo depois do nome da rua. A aba Configurações tem o próprio botão "Salvar Configurações" no final.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.view_carousel_rounded,
                   iconColor: Neon.cyan,
                   title: 'Abas Reorganizadas (v1.3.89)',

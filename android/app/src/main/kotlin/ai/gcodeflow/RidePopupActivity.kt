@@ -133,6 +133,30 @@ class RidePopupActivity : Activity() {
                 "DESTINO" -> Color.parseColor("#22C55E")
                 else -> Color.parseColor("#F59E0B")
             }
+            // Endereço sem número: campo "Nº / complemento" (o que for digitado vai junto para o GPS)
+            val needsNumber = !pending && !RideRelay.hasNumber(a.optString("text"))
+            val numberField = if (!needsNumber) null else android.widget.EditText(this).apply {
+                hint = "Nº / complemento (endereço veio sem número)"
+                setText(a.optString("extra"))
+                setTextColor(Color.WHITE)
+                setHintTextColor(Color.parseColor("#8A8AA3"))
+                textSize = 15f
+                setSingleLine(true)
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#1B1B2E"))
+                    cornerRadius = dp(10).toFloat()
+                    setStroke(dp(1), accent)
+                }
+                addTextChangedListener(object : android.text.TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a2: Int) {}
+                    override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+                    override fun afterTextChanged(s: android.text.Editable?) {
+                        RideBuffer.setExtra(this@RidePopupActivity, cur, k, s?.toString().orEmpty())
+                    }
+                })
+            }
             root.addView(Button(this).apply {
                 isAllCaps = false
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -148,10 +172,17 @@ class RidePopupActivity : Activity() {
                     cornerRadius = dp(12).toFloat()
                     setStroke(dp(2), if (done) Color.parseColor("#4B5563") else accent)
                 }
-                setOnClickListener { sendToGps(cur, k, a.optString("text")) }
+                setOnClickListener {
+                    sendToGps(cur, k, RideRelay.withNumber(a.optString("text"), numberField?.text?.toString()))
+                }
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(8)
             })
+            numberField?.let {
+                root.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(4)
+                })
+            }
         }
 
         // Navegação entre corridas e fechar

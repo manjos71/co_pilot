@@ -54,6 +54,7 @@
         <!-- Celular: popup com os endereços da corrida aceita no tablet (um botão por endereço para o GPS) -->
         <activity
             android:name="ai.gcodeflow.RidePopupActivity"
+            android:windowSoftInputMode="adjustResize"
             android:exported="false"
             android:excludeFromRecents="true"
             android:launchMode="singleTask"

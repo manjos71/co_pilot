@@ -27,6 +27,27 @@ object RideRelay {
     private const val TAG = "RideRelay"
     private val main = Handler(Looper.getMainLooper())
 
+    private val cepRe = Regex("""\b\d{5}-?\d{3}\b""")
+    private val houseNumberRe = Regex("""(?:^|[\s,])(?:n[º°o]?\.?\s*)?\d{1,5}[A-Za-z]?(?=$|[\s,()\-–])""", RegexOption.IGNORE_CASE)
+
+    /** O endereço já tem número de casa/prédio? (CEP não conta) */
+    fun hasNumber(address: String): Boolean = houseNumberRe.containsMatchIn(cepRe.replace(address, " "))
+
+    /**
+     * Endereço + número/complemento digitado no popup: entra logo depois do nome da rua (1º trecho).
+     * "Rua Laranjal, Bela Vista, Guarulhos" + "45" → "Rua Laranjal, 45, Bela Vista, Guarulhos".
+     */
+    fun withNumber(address: String, extra: String?): String {
+        val e = extra?.trim().orEmpty()
+        if (e.isEmpty()) return address
+        val cut = address.indexOfFirst { it == ',' || it == '(' }.let { i ->
+            val dash = address.indexOf(" - ")
+            listOf(i, dash).filter { it > 0 }.minOrNull() ?: -1
+        }
+        return if (cut < 0) "$address, $e" else "${address.substring(0, cut).trimEnd()}, $e${if (address[cut] == ',') "" else " "}${address.substring(cut).let { if (it.startsWith(",")) it else it }}"
+            .replace(Regex(""",\s*,"""), ",")
+    }
+
     /** Monta a lista de endereços na ordem: embarque, paradas…, destino. */
     fun addressesOf(item: Map<String, Any?>): List<Pair<String, String>> {
         val out = ArrayList<Pair<String, String>>()
@@ -259,6 +280,18 @@ object RideBuffer {
             return true
         }
         return false
+    }
+
+    /** Número/complemento digitado no popup para um endereço sem número (gravado sem redesenhar a tela). */
+    @Synchronized
+    fun setExtra(c: Context, rideIdx: Int, addrIdx: Int, text: String) {
+        val o = load(c)
+        val arr = rides(o)
+        if (rideIdx !in 0 until arr.length()) return
+        val addrs = arr.getJSONObject(rideIdx).optJSONArray("addresses") ?: return
+        if (addrIdx !in 0 until addrs.length()) return
+        addrs.getJSONObject(addrIdx).put("extra", text)
+        prefs(c).edit().putString(PREF, o.toString()).apply() // sem avisar o listener: não perde o foco ao digitar
     }
 
     /** Endereço enviado ao GPS. Com todos os da corrida atual enviados, a próxima da fila passa a ser exibida. */

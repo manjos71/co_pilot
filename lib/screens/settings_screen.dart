@@ -115,15 +115,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (mounted) setState(() => _loaded = true);
   }
 
-  Future<void> _saveCurrent() async {
+  Future<void> _saveCurrent({String message = 'Semáforo salvo com sucesso!'}) async {
     setState(() => _isSaving = true);
     try {
       final merged = await _saveMerged(_s);
       if (mounted) setState(() => _s = merged);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Semáforo salvo com sucesso!'),
+          SnackBar(
+            content: Text(message),
             backgroundColor: Color(0xFF15803D),
             duration: Duration(seconds: 2),
           ),
@@ -1662,6 +1662,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
           VehicleCostCard(
             json: _s.costConfigJson,
             onChanged: (j) => _updateSettings(_s.copyWith(costConfigJson: j)),
+          ),
+          const SizedBox(height: 16),
+          // Botão próprio da aba Configurações (o do Semáforo fica no fim da aba Semáforo)
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: _isSaving ? null : () => _saveCurrent(message: 'Configurações salvas com sucesso!'),
+              icon: const Icon(Icons.save_rounded),
+              label: const Text('SALVAR CONFIGURAÇÕES', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Neon.cyan,
+                foregroundColor: Colors.black,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
           ),
         ],
       );
