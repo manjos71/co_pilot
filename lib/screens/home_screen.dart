@@ -410,6 +410,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.check_circle_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'Selo "Corrida Aceita" Legível (v1.3.92)',
+                  description:
+                      'Nos temas Claro e Cappuccino, o selo "CORRIDA ACEITA" do histórico e a etapa "Aceita" usam verde-escuro para ficarem visíveis no fundo claro.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.palette_rounded,
                   iconColor: Neon.magenta,
                   title: 'Temas e Corrida do inDrive (v1.3.91)',
@@ -1763,9 +1771,9 @@ class OfferTile extends StatelessWidget {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF15803D).withValues(alpha: 0.3),
+                      color: const Color(0xFF15803D).withValues(alpha: Neon.isLight ? 0.14 : 0.3),
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: const Color(0xFF22C55E), width: 1.5),
+                      border: Border.all(color: Neon.isLight ? const Color(0xFF166534) : const Color(0xFF22C55E), width: 1.5),
                       boxShadow: [
                         BoxShadow(
                           color: const Color(0xFF22C55E).withValues(alpha: 0.25),
@@ -1774,15 +1782,15 @@ class OfferTile extends StatelessWidget {
                         ),
                       ],
                     ),
-                    child: const Row(
+                    child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.check_circle_rounded, size: 13, color: Color(0xFF4ADE80)),
+                        Icon(Icons.check_circle_rounded, size: 13, color: Neon.okGreen),
                         SizedBox(width: 4),
                         Text(
                           'CORRIDA ACEITA',
                           style: TextStyle(
-                            color: Color(0xFF4ADE80),
+                            color: Neon.okGreen,
                             fontWeight: FontWeight.w900,
                             fontSize: 11,
                             letterSpacing: 0.5,
@@ -1917,7 +1925,7 @@ class OfferTile extends StatelessWidget {
           if (offer.acceptedAt != null || offer.arrivedAt != null || offer.tripStartedAt != null || offer.tripEndedAt != null || offer.canceledAt != null) ...[
             const SizedBox(height: 4),
             if (offer.acceptedAt != null)
-              _lifecycleRow(Icons.check_circle_rounded, 'Aceita', offer.acceptedAt!, offer.acceptedVia, const Color(0xFF4ADE80)),
+              _lifecycleRow(Icons.check_circle_rounded, 'Aceita', offer.acceptedAt!, offer.acceptedVia, Neon.okGreen),
             if (offer.arrivedAt != null)
               _lifecycleRow(Icons.place_rounded, 'Chegada', offer.arrivedAt!, offer.arrivedVia, Neon.amber),
             if (offer.tripStartedAt != null)
@@ -1965,7 +1973,7 @@ class OfferTile extends StatelessWidget {
                             : Icons.compare_arrows_rounded),
                     size: 15,
                     color: offer.durationArrow == 'UP'
-                        ? const Color(0xFF4ADE80)
+                        ? Neon.okGreen
                         : (offer.durationArrow == 'DOWN' ? const Color(0xFFF87171) : Neon.white70),
                   ),
                   const SizedBox(width: 5),
@@ -1974,7 +1982,7 @@ class OfferTile extends StatelessWidget {
                     '${offer.durationDiffMin != null && offer.durationDiffMin != 0 ? " (${offer.durationDiffMin! > 0 ? "+${offer.durationDiffMin}" : "${offer.durationDiffMin}"} min)" : ""}',
                     style: TextStyle(
                       color: offer.durationArrow == 'UP'
-                          ? const Color(0xFF4ADE80)
+                          ? Neon.okGreen
                           : (offer.durationArrow == 'DOWN' ? const Color(0xFFF87171) : Neon.white70),
                       fontSize: 11.5,
                       fontWeight: FontWeight.w800,

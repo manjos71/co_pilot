@@ -133,6 +133,9 @@ class Neon {
   /// Texto/ícone sobre botão ou selo na cor de destaque (preto no Neon, branco nos temas claros).
   static Color get onAccent => _p.onAccent;
 
+  /// Verde de "aceita/ok" legível: verde-claro nos temas escuros, verde-escuro nos claros.
+  static Color get okGreen => _p.light ? const Color(0xFF166534) : const Color(0xFF4ADE80);
+
   /// Fundo de campo de texto.
   static Color get inputFill => _p.light ? _p.surfaceHi : Colors.black26;
 
