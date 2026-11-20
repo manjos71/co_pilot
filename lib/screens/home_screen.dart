@@ -410,6 +410,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.map_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Mapas em Marrom no Cappuccino (v1.3.96)',
+                  description:
+                      'A aba Mapas também perde o roxo no tema Cappuccino: o card principal do mapa, botões, chips e o controle deslizante ficam em marrom.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.coffee_rounded,
                   iconColor: Neon.cyan,
                   title: 'Cappuccino sem Roxo (v1.3.95)',

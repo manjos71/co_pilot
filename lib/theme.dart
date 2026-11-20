@@ -143,6 +143,7 @@ class Neon {
 
   /// Roxo de destaque (botões, chips, gráficos). No Cappuccino vira marrom, com contraste para texto branco/escuro.
   static Color get purple => theme == AppTheme.cappuccino ? const Color(0xFF7A5238) : const Color(0xFFA855F7);
+  static Color get purpleMid => theme == AppTheme.cappuccino ? const Color(0xFF7A5238) : const Color(0xFF9333EA);
   static Color get purpleDeep => theme == AppTheme.cappuccino ? const Color(0xFF6D4C41) : const Color(0xFF7C3AED);
 
   /// Fundo de campo de texto.

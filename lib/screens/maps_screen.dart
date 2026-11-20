@@ -1299,7 +1299,7 @@ class _MapsScreenState extends State<MapsScreen> {
 
           // --- Card Principal do Mapa Selecionado ---
           NeonCard(
-            color: const Color(0xFF9333EA),
+            color: Neon.purpleMid,
             padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
