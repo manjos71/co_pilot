@@ -410,6 +410,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.contrast_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Mais Contraste nos Temas Claros (v1.3.94)',
+                  description:
+                      'O selo "Motivo" do card, textos em lilás, verde-claro e amarelo-claro passam a usar tons escuros nos temas Claro e Cappuccino.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.traffic_rounded,
                   iconColor: Neon.amber,
                   title: 'Selo do Semáforo Legível (v1.3.93)',
@@ -2043,7 +2051,9 @@ class OfferTile extends StatelessWidget {
                   Icon(
                     offer.overallStatus == 'PURPLE' ? Icons.block : Icons.warning_amber_rounded,
                     size: 13,
-                    color: offer.overallStatus == 'PURPLE' ? const Color(0xFFD8B4FE) : const Color(0xFFFCA5A5),
+                    color: Neon.isLight
+                        ? (offer.overallStatus == 'PURPLE' ? const Color(0xFF6B21A8) : const Color(0xFF991B1B))
+                        : (offer.overallStatus == 'PURPLE' ? const Color(0xFFD8B4FE) : const Color(0xFFFCA5A5)),
                   ),
                   const SizedBox(width: 5),
                   Flexible(
@@ -2052,7 +2062,9 @@ class OfferTile extends StatelessWidget {
                           ? (offer.badReason ?? 'Local Indesejado')
                           : 'Motivo: ${offer.badReason ?? (offer.kmStatus == 'BAD' && offer.hourStatus == 'BAD' ? 'R\$/Hora e R\$/Km' : (offer.kmStatus == 'BAD' ? 'R\$/Km' : 'R\$/Hora'))}',
                       style: TextStyle(
-                        color: offer.overallStatus == 'PURPLE' ? const Color(0xFFE9D5FF) : const Color(0xFFFEE2E2),
+                        color: Neon.isLight
+                            ? (offer.overallStatus == 'PURPLE' ? const Color(0xFF581C87) : const Color(0xFF7F1D1D))
+                            : (offer.overallStatus == 'PURPLE' ? const Color(0xFFE9D5FF) : const Color(0xFFFEE2E2)),
                         fontSize: 11,
                         fontWeight: FontWeight.w800,
                       ),

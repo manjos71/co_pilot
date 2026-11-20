@@ -136,6 +136,9 @@ class Neon {
   /// Verde de "aceita/ok" legível: verde-claro nos temas escuros, verde-escuro nos claros.
   static Color get okGreen => _p.light ? const Color(0xFF166534) : const Color(0xFF4ADE80);
 
+  /// Lilás de destaque legível: claro nos temas escuros, roxo-escuro nos claros.
+  static Color get lilac => _p.light ? const Color(0xFF6B21A8) : const Color(0xFFC084FC);
+
   /// Fundo de campo de texto.
   static Color get inputFill => _p.light ? _p.surfaceHi : Colors.black26;
 

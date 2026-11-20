@@ -920,7 +920,7 @@ class _MapsScreenState extends State<MapsScreen> {
                             color: selectedMatchType == 'contains' ? const Color(0xFF7C3AED).withValues(alpha: 0.25) : Neon.surface,
                             borderRadius: BorderRadius.circular(8),
                             border: Border.all(
-                              color: selectedMatchType == 'contains' ? const Color(0xFFC084FC) : Neon.white12,
+                              color: selectedMatchType == 'contains' ? Neon.lilac : Neon.white12,
                               width: 1.5,
                             ),
                           ),
@@ -946,7 +946,7 @@ class _MapsScreenState extends State<MapsScreen> {
                             color: selectedMatchType == 'exact' ? const Color(0xFF7C3AED).withValues(alpha: 0.25) : Neon.surface,
                             borderRadius: BorderRadius.circular(8),
                             border: Border.all(
-                              color: selectedMatchType == 'exact' ? const Color(0xFFC084FC) : Neon.white12,
+                              color: selectedMatchType == 'exact' ? Neon.lilac : Neon.white12,
                               width: 1.5,
                             ),
                           ),
@@ -977,7 +977,7 @@ class _MapsScreenState extends State<MapsScreen> {
                   subtitle: 'Qualquer número nesta rua sobe com tarja roxa',
                   value: 'all',
                   selectedValue: selectedOp,
-                  color: const Color(0xFFC084FC),
+                  color: Neon.lilac,
                   onSelected: (v) => setDlgState(() => selectedOp = v),
                 ),
 
@@ -1180,7 +1180,7 @@ class _MapsScreenState extends State<MapsScreen> {
                     ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.black.withValues(alpha: 0.85),
-                      side: const BorderSide(color: Color(0xFFC084FC), width: 1.5),
+                      side: BorderSide(color: Neon.lilac, width: 1.5),
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
                     ),
@@ -1203,7 +1203,7 @@ class _MapsScreenState extends State<MapsScreen> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.layers, color: Color(0xFF86EFAC), size: 16),
+                        Icon(Icons.layers, color: Neon.okGreen, size: 16),
                         const SizedBox(width: 6),
                         Text(
                           currentMap.name,
@@ -1234,9 +1234,9 @@ class _MapsScreenState extends State<MapsScreen> {
                 decoration: BoxDecoration(
                   color: const Color(0xFF7C3AED).withValues(alpha: 0.2),
                   shape: BoxShape.circle,
-                  border: Border.all(color: const Color(0xFFC084FC)),
+                  border: Border.all(color: Neon.lilac),
                 ),
-                child: const Icon(Icons.map, color: Color(0xFFC084FC), size: 24),
+                child: Icon(Icons.map, color: Neon.lilac, size: 24),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -1322,7 +1322,7 @@ class _MapsScreenState extends State<MapsScreen> {
                                 ),
                               ),
                               IconButton(
-                                icon: const Icon(Icons.edit, size: 16, color: Color(0xFFC084FC)),
+                                icon: Icon(Icons.edit, size: 16, color: Neon.lilac),
                                 tooltip: 'Renomear',
                                 onPressed: _renameCurrentMap,
                               ),
@@ -1360,7 +1360,7 @@ class _MapsScreenState extends State<MapsScreen> {
                     Expanded(
                       child: Row(
                         children: [
-                          Icon(Icons.touch_app, color: Color(0xFFC084FC), size: 18),
+                          Icon(Icons.touch_app, color: Neon.lilac, size: 18),
                           SizedBox(width: 6),
                           Expanded(
                             child: Text(
@@ -1422,7 +1422,7 @@ class _MapsScreenState extends State<MapsScreen> {
                 // --- Seção: Linhas de Endereços e Logradouros Compreendidos ---
                 Row(
                   children: [
-                    const Icon(Icons.location_on, color: Color(0xFFC084FC), size: 20),
+                    Icon(Icons.location_on, color: Neon.lilac, size: 20),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -1435,11 +1435,11 @@ class _MapsScreenState extends State<MapsScreen> {
                       decoration: BoxDecoration(
                         color: const Color(0xFF7C3AED).withValues(alpha: 0.2),
                         borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: const Color(0xFFC084FC)),
+                        border: Border.all(color: Neon.lilac),
                       ),
                       child: Text(
                         '${currentMap.rules.length} linhas',
-                        style: const TextStyle(color: Color(0xFFC084FC), fontSize: 11, fontWeight: FontWeight.bold),
+                        style: TextStyle(color: Neon.lilac, fontSize: 11, fontWeight: FontWeight.bold),
                       ),
                     ),
                   ],
@@ -1456,13 +1456,13 @@ class _MapsScreenState extends State<MapsScreen> {
                   width: double.infinity,
                   child: OutlinedButton.icon(
                     onPressed: () => _openRuleConfigDialog(),
-                    icon: const Icon(Icons.add_road, color: Color(0xFFC084FC), size: 18),
-                    label: const Text(
+                    icon: Icon(Icons.add_road, color: Neon.lilac, size: 18),
+                    label: Text(
                       'ADICIONAR NOVO LOGRADOURO (& MUNICÍPIO)',
-                      style: TextStyle(color: Color(0xFFC084FC), fontWeight: FontWeight.bold, fontSize: 12),
+                      style: TextStyle(color: Neon.lilac, fontWeight: FontWeight.bold, fontSize: 12),
                     ),
                     style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: Color(0xFFC084FC)),
+                      side: BorderSide(color: Neon.lilac),
                       padding: const EdgeInsets.symmetric(vertical: 11),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     ),
@@ -1522,7 +1522,7 @@ class _MapsScreenState extends State<MapsScreen> {
                                         child: Icon(
                                           hasCondition ? Icons.filter_alt_outlined : Icons.block,
                                           size: 16,
-                                          color: hasCondition ? Neon.cyan : const Color(0xFFC084FC),
+                                          color: hasCondition ? Neon.cyan : Neon.lilac,
                                         ),
                                       ),
                                       const SizedBox(width: 10),
@@ -1545,11 +1545,11 @@ class _MapsScreenState extends State<MapsScreen> {
                                                     decoration: BoxDecoration(
                                                       color: const Color(0xFF15803D).withValues(alpha: 0.25),
                                                       borderRadius: BorderRadius.circular(4),
-                                                      border: Border.all(color: const Color(0xFF86EFAC)),
+                                                      border: Border.all(color: Neon.okGreen),
                                                     ),
                                                     child: Text(
                                                       '& ${rule.city}',
-                                                      style: const TextStyle(color: Color(0xFF86EFAC), fontSize: 10.5, fontWeight: FontWeight.bold),
+                                                      style: TextStyle(color: Neon.okGreen, fontSize: 10.5, fontWeight: FontWeight.bold),
                                                     ),
                                                   ),
                                                 if (rule.matchType == 'exact')
@@ -1558,11 +1558,11 @@ class _MapsScreenState extends State<MapsScreen> {
                                                     decoration: BoxDecoration(
                                                       color: const Color(0xFF7C3AED).withValues(alpha: 0.25),
                                                       borderRadius: BorderRadius.circular(4),
-                                                      border: Border.all(color: const Color(0xFFC084FC)),
+                                                      border: Border.all(color: Neon.lilac),
                                                     ),
-                                                    child: const Text(
+                                                    child: Text(
                                                       'Exato',
-                                                      style: TextStyle(color: Color(0xFFC084FC), fontSize: 10.5, fontWeight: FontWeight.bold),
+                                                      style: TextStyle(color: Neon.lilac, fontSize: 10.5, fontWeight: FontWeight.bold),
                                                     ),
                                                   ),
                                               ],
@@ -1590,8 +1590,8 @@ class _MapsScreenState extends State<MapsScreen> {
                                     children: [
                                       TextButton.icon(
                                         onPressed: () => _openRuleConfigDialog(rule),
-                                        icon: const Icon(Icons.tune, size: 16, color: Color(0xFFC084FC)),
-                                        label: const Text('CONFIGURAR', style: TextStyle(color: Color(0xFFC084FC), fontSize: 11.5, fontWeight: FontWeight.bold)),
+                                        icon: Icon(Icons.tune, size: 16, color: Neon.lilac),
+                                        label: Text('CONFIGURAR', style: TextStyle(color: Neon.lilac, fontSize: 11.5, fontWeight: FontWeight.bold)),
                                       ),
                                       const SizedBox(width: 4),
                                       TextButton.icon(
@@ -1633,7 +1633,7 @@ class _MapsScreenState extends State<MapsScreen> {
                                   child: Icon(
                                     hasCondition ? Icons.filter_alt_outlined : Icons.block,
                                     size: 16,
-                                    color: hasCondition ? Neon.cyan : const Color(0xFFC084FC),
+                                    color: hasCondition ? Neon.cyan : Neon.lilac,
                                   ),
                                 ),
                                 const SizedBox(width: 10),
@@ -1656,11 +1656,11 @@ class _MapsScreenState extends State<MapsScreen> {
                                               decoration: BoxDecoration(
                                                 color: const Color(0xFF15803D).withValues(alpha: 0.25),
                                                 borderRadius: BorderRadius.circular(4),
-                                                border: Border.all(color: const Color(0xFF86EFAC)),
+                                                border: Border.all(color: Neon.okGreen),
                                               ),
                                               child: Text(
                                                 '& ${rule.city}',
-                                                style: const TextStyle(color: Color(0xFF86EFAC), fontSize: 10.5, fontWeight: FontWeight.bold),
+                                                style: TextStyle(color: Neon.okGreen, fontSize: 10.5, fontWeight: FontWeight.bold),
                                               ),
                                             ),
                                           if (rule.matchType == 'exact')
@@ -1669,11 +1669,11 @@ class _MapsScreenState extends State<MapsScreen> {
                                               decoration: BoxDecoration(
                                                 color: const Color(0xFF7C3AED).withValues(alpha: 0.25),
                                                 borderRadius: BorderRadius.circular(4),
-                                                border: Border.all(color: const Color(0xFFC084FC)),
+                                                border: Border.all(color: Neon.lilac),
                                               ),
-                                              child: const Text(
+                                              child: Text(
                                                 'Exato',
-                                                style: TextStyle(color: Color(0xFFC084FC), fontSize: 10.5, fontWeight: FontWeight.bold),
+                                                style: TextStyle(color: Neon.lilac, fontSize: 10.5, fontWeight: FontWeight.bold),
                                               ),
                                             ),
                                         ],
@@ -1693,7 +1693,7 @@ class _MapsScreenState extends State<MapsScreen> {
                                   ),
                                 ),
                                 IconButton(
-                                  icon: const Icon(Icons.tune, size: 18, color: Color(0xFFC084FC)),
+                                  icon: Icon(Icons.tune, size: 18, color: Neon.lilac),
                                   tooltip: 'Configurar logradouro e números',
                                   onPressed: () => _openRuleConfigDialog(rule),
                                 ),
@@ -1768,7 +1768,7 @@ class _MapsScreenState extends State<MapsScreen> {
                         Text(
                           _testResult!,
                           style: TextStyle(
-                            color: _testResult!.startsWith('🟣') ? const Color(0xFFC084FC) : const Color(0xFF86EFAC),
+                            color: _testResult!.startsWith('🟣') ? Neon.lilac : Neon.okGreen,
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
                           ),
@@ -2058,7 +2058,7 @@ class _MapsScreenState extends State<MapsScreen> {
                   IconButton(
                     icon: Icon(
                       isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-                      color: const Color(0xFFC084FC),
+                      color: Neon.lilac,
                       size: 20,
                     ),
                     tooltip: isFullscreen ? 'Voltar à janela' : 'Tela cheia',
@@ -2091,7 +2091,7 @@ class _MapsScreenState extends State<MapsScreen> {
           color: isSelected ? const Color(0xFF7C3AED) : Neon.surfaceHi,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: isSelected ? const Color(0xFFC084FC) : (map.enabled ? Neon.lime.withValues(alpha: 0.3) : Neon.white12),
+            color: isSelected ? Neon.lilac : (map.enabled ? Neon.lime.withValues(alpha: 0.3) : Neon.white12),
           ),
         ),
         child: Row(

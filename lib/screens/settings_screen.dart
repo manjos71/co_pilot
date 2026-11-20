@@ -201,7 +201,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: Neon.white.withValues(alpha: 0.1)),
           ),
-          child: const SingleChildScrollView(
+          child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -212,7 +212,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 SizedBox(width: 10),
                 _StatusLegend(color: Color(0xFF22C55E), label: 'Bom (Aceitar)'),
                 SizedBox(width: 10),
-                _StatusLegend(color: Color(0xFFC084FC), label: 'Local Indesejado'),
+                _StatusLegend(color: Neon.lilac, label: 'Local Indesejado'),
                 SizedBox(width: 10),
                 _StatusLegend(color: Color(0xFFD97706), label: 'Embarque Longo'),
               ],
@@ -1333,13 +1333,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       color: !isBorder ? const Color(0xFF7C3AED).withValues(alpha: 0.3) : Neon.surfaceHi,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                        color: !isBorder ? const Color(0xFFC084FC) : Neon.white12,
+                        color: !isBorder ? Neon.lilac : Neon.white12,
                         width: !isBorder ? 2 : 1,
                       ),
                     ),
                     child: Column(
                       children: [
-                        Icon(Icons.format_paint, color: !isBorder ? const Color(0xFFC084FC) : Neon.textDim, size: 22),
+                        Icon(Icons.format_paint, color: !isBorder ? Neon.lilac : Neon.textDim, size: 22),
                         const SizedBox(height: 6),
                         Text(
                           'Fundo Roxo',
@@ -1375,13 +1375,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       color: isBorder ? const Color(0xFF7C3AED).withValues(alpha: 0.2) : Neon.surfaceHi,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                        color: isBorder ? const Color(0xFFC084FC) : Neon.white12,
+                        color: isBorder ? Neon.lilac : Neon.white12,
                         width: isBorder ? 2 : 1,
                       ),
                     ),
                     child: Column(
                       children: [
-                        Icon(Icons.crop_square_rounded, color: isBorder ? const Color(0xFFC084FC) : Neon.textDim, size: 22),
+                        Icon(Icons.crop_square_rounded, color: isBorder ? Neon.lilac : Neon.textDim, size: 22),
                         const SizedBox(height: 6),
                         Text(
                           'Contorno Roxo',
@@ -1449,7 +1449,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 child: Text(
                   '${_s.inDriveMaxPickupMin} min',
-                  style: const TextStyle(color: Color(0xFFFDE68A), fontSize: 13, fontWeight: FontWeight.w900),
+                  style: TextStyle(color: (Neon.isLight ? const Color(0xFF92400E) : const Color(0xFFFDE68A)), fontSize: 13, fontWeight: FontWeight.w900),
                 ),
               ),
             ],
