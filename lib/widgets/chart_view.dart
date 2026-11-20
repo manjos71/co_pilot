@@ -120,7 +120,7 @@ class ChartSpec {
   }
 }
 
-const _palette = [Color(0xFFC1F11D), Color(0xFF38BDF8), Color(0xFFF59E0B), Color(0xFFA855F7), Color(0xFFEF4444)];
+List<Color> get _palette => [const Color(0xFFC1F11D), const Color(0xFF38BDF8), const Color(0xFFF59E0B), Neon.purple, const Color(0xFFEF4444)];
 
 /// Gráfico desenhado na conversa do Assistente. Rola na horizontal quando há muitos intervalos no eixo x.
 class ChartView extends StatelessWidget {

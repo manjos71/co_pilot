@@ -89,7 +89,7 @@ class Palette {
     surface: Color(0xFFFBF6EF),
     surfaceHi: Color(0xFFE8DCCB),
     cyan: Color(0xFF8B5E3C),
-    magenta: Color(0xFFB07A8C),
+    magenta: Color(0xFF6D4C41),
     lime: Color(0xFF5F8A4A),
     amber: Color(0xFFB7832F),
     red: Color(0xFFB5523B),
@@ -137,7 +137,13 @@ class Neon {
   static Color get okGreen => _p.light ? const Color(0xFF166534) : const Color(0xFF4ADE80);
 
   /// Lilás de destaque legível: claro nos temas escuros, roxo-escuro nos claros.
-  static Color get lilac => _p.light ? const Color(0xFF6B21A8) : const Color(0xFFC084FC);
+  static Color get lilac => theme == AppTheme.cappuccino
+      ? const Color(0xFF5D4037)
+      : (_p.light ? const Color(0xFF6B21A8) : const Color(0xFFC084FC));
+
+  /// Roxo de destaque (botões, chips, gráficos). No Cappuccino vira marrom, com contraste para texto branco/escuro.
+  static Color get purple => theme == AppTheme.cappuccino ? const Color(0xFF7A5238) : const Color(0xFFA855F7);
+  static Color get purpleDeep => theme == AppTheme.cappuccino ? const Color(0xFF6D4C41) : const Color(0xFF7C3AED);
 
   /// Fundo de campo de texto.
   static Color get inputFill => _p.light ? _p.surfaceHi : Colors.black26;

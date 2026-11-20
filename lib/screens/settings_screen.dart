@@ -1294,14 +1294,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
       decoration: BoxDecoration(
         color: Neon.white.withValues(alpha: 0.04),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFA855F7).withValues(alpha: 0.35)),
+        border: Border.all(color: Neon.purple.withValues(alpha: 0.35)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(Icons.block_rounded, color: Color(0xFFA855F7), size: 20),
+              Icon(Icons.block_rounded, color: Neon.purple, size: 20),
               SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -1330,7 +1330,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
                     decoration: BoxDecoration(
-                      color: !isBorder ? const Color(0xFF7C3AED).withValues(alpha: 0.3) : Neon.surfaceHi,
+                      color: !isBorder ? Neon.purpleDeep.withValues(alpha: 0.3) : Neon.surfaceHi,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
                         color: !isBorder ? Neon.lilac : Neon.white12,
@@ -1372,7 +1372,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
                     decoration: BoxDecoration(
-                      color: isBorder ? const Color(0xFF7C3AED).withValues(alpha: 0.2) : Neon.surfaceHi,
+                      color: isBorder ? Neon.purpleDeep.withValues(alpha: 0.2) : Neon.surfaceHi,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
                         color: isBorder ? Neon.lilac : Neon.white12,

@@ -587,7 +587,7 @@ class _MapsScreenState extends State<MapsScreen> {
               }
               Navigator.pop(ctx);
             },
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF7C3AED)),
+            style: ElevatedButton.styleFrom(backgroundColor: Neon.purpleDeep),
             child: Text('SALVAR', style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold)),
           ),
         ],
@@ -917,7 +917,7 @@ class _MapsScreenState extends State<MapsScreen> {
                         child: Container(
                           padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
                           decoration: BoxDecoration(
-                            color: selectedMatchType == 'contains' ? const Color(0xFF7C3AED).withValues(alpha: 0.25) : Neon.surface,
+                            color: selectedMatchType == 'contains' ? Neon.purpleDeep.withValues(alpha: 0.25) : Neon.surface,
                             borderRadius: BorderRadius.circular(8),
                             border: Border.all(
                               color: selectedMatchType == 'contains' ? Neon.lilac : Neon.white12,
@@ -943,7 +943,7 @@ class _MapsScreenState extends State<MapsScreen> {
                         child: Container(
                           padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
                           decoration: BoxDecoration(
-                            color: selectedMatchType == 'exact' ? const Color(0xFF7C3AED).withValues(alpha: 0.25) : Neon.surface,
+                            color: selectedMatchType == 'exact' ? Neon.purpleDeep.withValues(alpha: 0.25) : Neon.surface,
                             borderRadius: BorderRadius.circular(8),
                             border: Border.all(
                               color: selectedMatchType == 'exact' ? Neon.lilac : Neon.white12,
@@ -1079,7 +1079,7 @@ class _MapsScreenState extends State<MapsScreen> {
                 _saveMaps();
                 Navigator.pop(ctx);
               },
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF7C3AED)),
+              style: ElevatedButton.styleFrom(backgroundColor: Neon.purpleDeep),
               child: Text('SALVAR LOGRADOURO', style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold)),
             ),
           ],
@@ -1232,7 +1232,7 @@ class _MapsScreenState extends State<MapsScreen> {
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF7C3AED).withValues(alpha: 0.2),
+                  color: Neon.purpleDeep.withValues(alpha: 0.2),
                   shape: BoxShape.circle,
                   border: Border.all(color: Neon.lilac),
                 ),
@@ -1343,7 +1343,7 @@ class _MapsScreenState extends State<MapsScreen> {
                     ),
                     Switch(
                       value: currentMap.enabled,
-                      activeTrackColor: const Color(0xFF7C3AED),
+                      activeTrackColor: Neon.purpleDeep,
                       onChanged: (on) {
                         setState(() => currentMap.enabled = on);
                         _saveMaps();
@@ -1378,7 +1378,7 @@ class _MapsScreenState extends State<MapsScreen> {
                       icon: Icon(Icons.fullscreen, color: Neon.white, size: 16),
                       label: Text('TELA CHEIA', style: TextStyle(color: Neon.white, fontSize: 11, fontWeight: FontWeight.w900)),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF7C3AED),
+                        backgroundColor: Neon.purpleDeep,
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                       ),
@@ -1433,7 +1433,7 @@ class _MapsScreenState extends State<MapsScreen> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF7C3AED).withValues(alpha: 0.2),
+                        color: Neon.purpleDeep.withValues(alpha: 0.2),
                         borderRadius: BorderRadius.circular(6),
                         border: Border.all(color: Neon.lilac),
                       ),
@@ -1516,7 +1516,7 @@ class _MapsScreenState extends State<MapsScreen> {
                                         decoration: BoxDecoration(
                                           color: hasCondition
                                               ? Neon.cyan.withValues(alpha: 0.2)
-                                              : const Color(0xFF7C3AED).withValues(alpha: 0.25),
+                                              : Neon.purpleDeep.withValues(alpha: 0.25),
                                           shape: BoxShape.circle,
                                         ),
                                         child: Icon(
@@ -1556,7 +1556,7 @@ class _MapsScreenState extends State<MapsScreen> {
                                                   Container(
                                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                                                     decoration: BoxDecoration(
-                                                      color: const Color(0xFF7C3AED).withValues(alpha: 0.25),
+                                                      color: Neon.purpleDeep.withValues(alpha: 0.25),
                                                       borderRadius: BorderRadius.circular(4),
                                                       border: Border.all(color: Neon.lilac),
                                                     ),
@@ -1627,7 +1627,7 @@ class _MapsScreenState extends State<MapsScreen> {
                                   decoration: BoxDecoration(
                                     color: hasCondition
                                         ? Neon.cyan.withValues(alpha: 0.2)
-                                        : const Color(0xFF7C3AED).withValues(alpha: 0.25),
+                                        : Neon.purpleDeep.withValues(alpha: 0.25),
                                     shape: BoxShape.circle,
                                   ),
                                   child: Icon(
@@ -1667,7 +1667,7 @@ class _MapsScreenState extends State<MapsScreen> {
                                             Container(
                                               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                                               decoration: BoxDecoration(
-                                                color: const Color(0xFF7C3AED).withValues(alpha: 0.25),
+                                                color: Neon.purpleDeep.withValues(alpha: 0.25),
                                                 borderRadius: BorderRadius.circular(4),
                                                 border: Border.all(color: Neon.lilac),
                                               ),
@@ -1755,7 +1755,7 @@ class _MapsScreenState extends State<MapsScreen> {
                           ElevatedButton(
                             onPressed: () => _testAddressLocally(_testAddressController.text),
                             style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF7C3AED),
+                              backgroundColor: Neon.purpleDeep,
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                             ),
@@ -2088,7 +2088,7 @@ class _MapsScreenState extends State<MapsScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFF7C3AED) : Neon.surfaceHi,
+          color: isSelected ? Neon.purpleDeep : Neon.surfaceHi,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
             color: isSelected ? Neon.lilac : (map.enabled ? Neon.lime.withValues(alpha: 0.3) : Neon.white12),

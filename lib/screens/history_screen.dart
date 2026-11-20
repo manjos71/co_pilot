@@ -814,7 +814,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   id: 'unwanted',
                   label: 'Locais Indesejados',
                   count: _countForStatus('unwanted'),
-                  activeColor: const Color(0xFFA855F7),
+                  activeColor: Neon.purple,
                   icon: Icons.block_rounded,
                 ),
                 if (_countForStatus('long_pickup') > 0)

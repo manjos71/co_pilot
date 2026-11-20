@@ -172,7 +172,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           backgroundColor: Neon.surfaceHi,
           title: Row(
             children: [
-              Icon(Icons.cloud_download, color: Color(0xFFA855F7), size: 24),
+              Icon(Icons.cloud_download, color: Neon.purple, size: 24),
               SizedBox(width: 10),
               Text('Restaurar Backup', style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold, fontSize: 18)),
             ],
@@ -202,7 +202,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     const SizedBox(height: 4),
                     Text('• Corridas no Histórico: ${historyList.length}', style: TextStyle(color: Neon.lime, fontSize: 12)),
                     const SizedBox(height: 4),
-                    Text('• Prompts da IA Salvos: ${promptsList.length}', style: const TextStyle(color: Color(0xFFA855F7), fontSize: 12)),
+                    Text('• Prompts da IA Salvos: ${promptsList.length}', style: TextStyle(color: Neon.purple, fontSize: 12)),
                   ],
                 ),
               ),
@@ -220,7 +220,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
             ElevatedButton(
               onPressed: () => Navigator.pop(ctx, true),
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFA855F7)),
+              style: ElevatedButton.styleFrom(backgroundColor: Neon.purple),
               child: Text('RESTAURAR AGORA', style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold)),
             ),
           ],
@@ -410,6 +410,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.coffee_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Cappuccino sem Roxo (v1.3.95)',
+                  description:
+                      'No tema Cappuccino, o que era roxo (botões, chips, gráficos, textos de destaque) agora é marrom, com texto de bom contraste. A tarja e o selo "Local Indesejado" mantêm o roxo, porque a cor tem significado no semáforo.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.contrast_rounded,
                   iconColor: Neon.cyan,
                   title: 'Mais Contraste nos Temas Claros (v1.3.94)',
@@ -502,7 +510,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 const SizedBox(height: 10),
                 _whatsNewItem(
                   icon: Icons.smart_toy_rounded,
-                  iconColor: const Color(0xFFA855F7),
+                  iconColor: Neon.purple,
                   title: 'IA Sempre Avisada (v1.3.82)',
                   description:
                       'Se o motor de IA escolhido estiver sem chave, o Assistente usa o Gemini (se houver chave) e avisa. Respostas do assistente local agora dizem por que a IA não respondeu, e mesmo sem IA ele salva o resumo do dia em Downloads/Amigão e desenha o gráfico de R\$/h.',
@@ -518,7 +526,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 const SizedBox(height: 10),
                 _whatsNewItem(
                   icon: Icons.insert_chart_rounded,
-                  iconColor: const Color(0xFFA855F7),
+                  iconColor: Neon.purple,
                   title: 'Gráficos da IA Mais Robustos (v1.3.80)',
                   description:
                       'O app reconhece o gráfico ou o arquivo pedido pela IA mesmo quando ela responde num formato diferente (bloco json ou sem bloco). Cada resposta da IA fica no diário para diagnóstico.',
@@ -526,7 +534,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 const SizedBox(height: 10),
                 _whatsNewItem(
                   icon: Icons.auto_awesome_rounded,
-                  iconColor: const Color(0xFFA855F7),
+                  iconColor: Neon.purple,
                   title: 'Assistente Livre, com Gráficos e Arquivos (v1.3.79)',
                   description:
                       'A IA recebe todas as suas corridas do dia (e dos últimos 7 dias) e responde qualquer pergunta do jeito que você pedir: relatório por plataforma, % de realizadas, comparações… Ela desenha gráficos na conversa (ex.: R\$/h por horário, com as escalas que você escolher) e salva textos em Downloads/Amigão. Lembra da conversa. No celular o app fica só em retrato.',
@@ -774,7 +782,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 const SizedBox(height: 10),
                 _whatsNewItem(
                   icon: Icons.sync_rounded,
-                  iconColor: const Color(0xFFA855F7),
+                  iconColor: Neon.purple,
                   title: 'Sincronização Entre Aparelhos Corrigida',
                   description:
                       'Bluetooth e Wi-Fi não travam mais na troca do histórico entre celular e tablet.',
@@ -1253,14 +1261,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
           // Card de Backup e Restauração (Local / Nuvem)
           NeonCard(
-            color: const Color(0xFFA855F7),
+            color: Neon.purple,
             padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
-                    Icon(Icons.cloud_sync, color: Color(0xFFA855F7), size: 26),
+                    Icon(Icons.cloud_sync, color: Neon.purple, size: 26),
                     SizedBox(width: 12),
                     Expanded(
                       child: Column(
@@ -1291,7 +1299,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold, fontSize: 11.5),
                         ),
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF7C3AED),
+                          backgroundColor: Neon.purpleDeep,
                           padding: const EdgeInsets.symmetric(vertical: 10),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                         ),
@@ -1301,13 +1309,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     Expanded(
                       child: OutlinedButton.icon(
                         onPressed: _restoreBackup,
-                        icon: const Icon(Icons.restore_page_rounded, size: 17, color: Color(0xFFA855F7)),
-                        label: const Text(
+                        icon: Icon(Icons.restore_page_rounded, size: 17, color: Neon.purple),
+                        label: Text(
                           'RESTAURAR BACKUP',
-                          style: TextStyle(color: Color(0xFFA855F7), fontWeight: FontWeight.bold, fontSize: 11.5),
+                          style: TextStyle(color: Neon.purple, fontWeight: FontWeight.bold, fontSize: 11.5),
                         ),
                         style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: Color(0xFFA855F7)),
+                          side: BorderSide(color: Neon.purple),
                           padding: const EdgeInsets.symmetric(vertical: 10),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                         ),

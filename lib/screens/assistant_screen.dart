@@ -154,7 +154,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
           backgroundColor: Neon.surfaceHi,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
-            side: const BorderSide(color: Color(0xFFA855F7)),
+            side: BorderSide(color: Neon.purple),
           ),
           title: Text('Motor de IA do Assistente',
               style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold, fontSize: 16)),
@@ -248,7 +248,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   content: Text(ok
                       ? 'Motor ativado: ${GeminiAssistantService.instance.activeLabel}'
                       : 'Informe a chave${selected.id == 'custom' ? ', o modelo e a URL base' : ''}.'),
-                  backgroundColor: ok ? const Color(0xFFA855F7) : Neon.red,
+                  backgroundColor: ok ? Neon.purple : Neon.red,
                 ));
               },
               child: Text(selected.id == 'gemini' ? 'CONFIGURAR GEMINI' : 'SALVAR'),
@@ -294,11 +294,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
           backgroundColor: Neon.surfaceHi,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
-            side: const BorderSide(color: Color(0xFFA855F7)),
+            side: BorderSide(color: Neon.purple),
           ),
           title: Row(
             children: [
-              Icon(Icons.auto_awesome, color: Color(0xFFA855F7), size: 24),
+              Icon(Icons.auto_awesome, color: Neon.purple, size: 24),
               SizedBox(width: 10),
               Text(
                 'Motor IA (Google Gemini)',
@@ -322,7 +322,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   style: TextStyle(color: Neon.white, fontSize: 13),
                   decoration: InputDecoration(
                     labelText: 'Chave Gemini API (AIzaSy...)',
-                    labelStyle: const TextStyle(color: Color(0xFFA855F7), fontSize: 12),
+                    labelStyle: TextStyle(color: Neon.purple, fontSize: 12),
                     hintText: 'Cole sua API Key aqui',
                     hintStyle: TextStyle(color: Neon.white24, fontSize: 12),
                     filled: true,
@@ -333,7 +333,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                     ),
                     focusedBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10),
-                      borderSide: const BorderSide(color: Color(0xFFA855F7)),
+                      borderSide: BorderSide(color: Neon.purple),
                     ),
                   ),
                 ),
@@ -456,13 +456,13 @@ class _AssistantScreenState extends State<AssistantScreen> {
                       content: Text(key.isNotEmpty
                           ? 'Motor Google Gemini ativado com sucesso!'
                           : 'Chave removida. Usando motor local.'),
-                      backgroundColor: key.isNotEmpty ? const Color(0xFFA855F7) : Neon.surfaceHi,
+                      backgroundColor: key.isNotEmpty ? Neon.purple : Neon.surfaceHi,
                     ),
                   );
                 }
               },
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFA855F7),
+                backgroundColor: Neon.purple,
                 foregroundColor: Colors.white,
               ),
               child: const Text('SALVAR', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -1186,11 +1186,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFA855F7).withValues(alpha: 0.15),
+                  color: Neon.purple.withValues(alpha: 0.15),
                   shape: BoxShape.circle,
-                  border: Border.all(color: const Color(0xFFA855F7)),
+                  border: Border.all(color: Neon.purple),
                 ),
-                child: const Icon(Icons.auto_awesome, color: Color(0xFFA855F7), size: 20),
+                child: Icon(Icons.auto_awesome, color: Neon.purple, size: 20),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -1200,7 +1200,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                     Text(
                       'ASSISTENTE IA',
                       style: TextStyle(
-                        color: Color(0xFFA855F7),
+                        color: Neon.purple,
                         fontSize: 18,
                         fontWeight: FontWeight.w900,
                         letterSpacing: 3,
@@ -1216,7 +1216,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
               IconButton(
                 icon: Icon(
                   Icons.vpn_key_rounded,
-                  color: GeminiAssistantService.instance.isConfigured ? const Color(0xFFA855F7) : Neon.textDim,
+                  color: GeminiAssistantService.instance.isConfigured ? Neon.purple : Neon.textDim,
                   size: 20,
                 ),
                 tooltip: GeminiAssistantService.instance.isConfigured
@@ -1310,13 +1310,13 @@ class _AssistantScreenState extends State<AssistantScreen> {
         ),
 
         if (_loading) ...[
-          const Padding(
+          Padding(
             padding: EdgeInsets.symmetric(vertical: 4),
             child: Center(
               child: SizedBox(
                 width: 18,
                 height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFA855F7)),
+                child: CircularProgressIndicator(strokeWidth: 2, color: Neon.purple),
               ),
             ),
           ),
@@ -1330,7 +1330,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
             decoration: BoxDecoration(
               color: Neon.surfaceHi,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFA855F7).withValues(alpha: 0.5)),
+              border: Border.all(color: Neon.purple.withValues(alpha: 0.5)),
             ),
             child: Row(
               children: [
@@ -1356,7 +1356,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                         _attachedAnalysis?['hasOffer'] == true
                             ? '${_attachedAnalysis!['source']} · R\$ ${(_attachedAnalysis!['price'] as num?)?.toStringAsFixed(2)}'
                             : 'Pronto para consulta com a IA',
-                        style: const TextStyle(color: Color(0xFFA855F7), fontSize: 11),
+                        style: TextStyle(color: Neon.purple, fontSize: 11),
                       ),
                     ],
                   ),
@@ -1384,7 +1384,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
             children: [
               // 1. Botão de Anexo (Clip / Galeria)
               IconButton(
-                icon: const Icon(Icons.attach_file_rounded, color: Color(0xFFA855F7), size: 24),
+                icon: Icon(Icons.attach_file_rounded, color: Neon.purple, size: 24),
                 tooltip: 'Anexar print de corrida da galeria',
                 onPressed: _handlePickAttachment,
               ),
@@ -1413,7 +1413,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                     ),
                     focusedBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(24),
-                      borderSide: const BorderSide(color: Color(0xFFA855F7), width: 1.5),
+                      borderSide: BorderSide(color: Neon.purple, width: 1.5),
                     ),
                   ),
                   onSubmitted: (_) => _handleSend(),
@@ -1435,8 +1435,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
 
               // 4. Botão de Enviar
               Container(
-                decoration: const BoxDecoration(
-                  color: Color(0xFFA855F7),
+                decoration: BoxDecoration(
+                  color: Neon.purple,
                   shape: BoxShape.circle,
                 ),
                 child: IconButton(
@@ -1466,11 +1466,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
             Container(
               padding: const EdgeInsets.all(6),
               decoration: BoxDecoration(
-                color: const Color(0xFFA855F7).withValues(alpha: 0.2),
+                color: Neon.purple.withValues(alpha: 0.2),
                 shape: BoxShape.circle,
-                border: Border.all(color: const Color(0xFFA855F7)),
+                border: Border.all(color: Neon.purple),
               ),
-              child: const Icon(Icons.auto_awesome, color: Color(0xFFA855F7), size: 14),
+              child: Icon(Icons.auto_awesome, color: Neon.purple, size: 14),
             ),
             const SizedBox(width: 8),
           ],
@@ -1481,7 +1481,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                 color: isUser ? (Neon.isLight ? Neon.cyan.withValues(alpha: 0.14) : const Color(0xFF1E293B)) : Neon.surfaceHi,
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                  color: isUser ? const Color(0xFFA855F7).withValues(alpha: 0.5) : Neon.white12,
+                  color: isUser ? Neon.purple.withValues(alpha: 0.5) : Neon.white12,
                 ),
               ),
               child: Column(
