@@ -410,6 +410,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.smart_button_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Botões Marrons com Fonte Clara (v1.3.97)',
+                  description:
+                      'No Cappuccino, MAPA EMB. e MAPA DEST. têm fundo marrom e fonte clara, e a regra vale para todo botão de fundo marrom.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.map_rounded,
                   iconColor: Neon.cyan,
                   title: 'Mapas em Marrom no Cappuccino (v1.3.96)',
@@ -1663,16 +1671,28 @@ class OfferTile extends StatelessWidget {
         Expanded(
           child: SizedBox(
             height: 34,
-            child: OutlinedButton.icon(
-              onPressed: open,
-              icon: Icon(Icons.map_rounded, size: 15, color: color),
-              label: Text(label, style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w800)),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                side: BorderSide(color: color.withValues(alpha: 0.6)),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-            ),
+            // Cappuccino: fundo marrom cheio com fonte clara; nos outros temas, o botão vazado de sempre
+            child: Neon.theme == AppTheme.cappuccino
+                ? FilledButton.icon(
+                    onPressed: open,
+                    icon: Icon(Icons.map_rounded, size: 15, color: Neon.creamText),
+                    label: Text(label, style: TextStyle(color: Neon.creamText, fontSize: 11, fontWeight: FontWeight.w800)),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: color,
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                  )
+                : OutlinedButton.icon(
+                    onPressed: open,
+                    icon: Icon(Icons.map_rounded, size: 15, color: color),
+                    label: Text(label, style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w800)),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      side: BorderSide(color: color.withValues(alpha: 0.6)),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                  ),
           ),
         ),
         SizedBox(

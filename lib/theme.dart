@@ -146,6 +146,9 @@ class Neon {
   static Color get purpleMid => theme == AppTheme.cappuccino ? const Color(0xFF7A5238) : const Color(0xFF9333EA);
   static Color get purpleDeep => theme == AppTheme.cappuccino ? const Color(0xFF6D4C41) : const Color(0xFF7C3AED);
 
+  /// Fonte sobre fundo marrom do Cappuccino (creme).
+  static const Color creamText = Color(0xFFFBF6EF);
+
   /// Fundo de campo de texto.
   static Color get inputFill => _p.light ? _p.surfaceHi : Colors.black26;
 
@@ -271,6 +274,13 @@ ThemeData buildTheme() {
     scaffoldBackgroundColor: Neon.bg,
     colorScheme: scheme,
     dividerColor: Neon.white12,
+    // Cappuccino: botão de fundo marrom sempre com fonte clara (sem isso o Material usa o marrom do tema no texto)
+    elevatedButtonTheme: Neon.theme == AppTheme.cappuccino
+        ? ElevatedButtonThemeData(style: ElevatedButton.styleFrom(foregroundColor: Neon.creamText))
+        : null,
+    filledButtonTheme: Neon.theme == AppTheme.cappuccino
+        ? FilledButtonThemeData(style: FilledButton.styleFrom(foregroundColor: Neon.creamText))
+        : null,
     dialogTheme: DialogThemeData(backgroundColor: Neon.surface),
     bottomSheetTheme: BottomSheetThemeData(backgroundColor: Neon.surface),
     snackBarTheme: SnackBarThemeData(
