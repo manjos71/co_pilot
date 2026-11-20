@@ -97,26 +97,26 @@ class _AssistantScreenState extends State<AssistantScreen> {
         backgroundColor: Neon.surfaceHi,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
-          side: const BorderSide(color: Colors.white12),
+          side: BorderSide(color: Neon.white12),
         ),
-        title: const Row(
+        title: Row(
           children: [
             Icon(Icons.delete_sweep_rounded, color: Neon.amber, size: 24),
             SizedBox(width: 10),
             Text(
               'Limpar Conversa',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+              style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold, fontSize: 16),
             ),
           ],
         ),
-        content: const Text(
+        content: Text(
           'Deseja limpar todo o histórico de mensagens desta conversa com o Assistente?',
           style: TextStyle(color: Neon.textDim, fontSize: 13.5),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('CANCELAR', style: TextStyle(color: Neon.textDim)),
+            child: Text('CANCELAR', style: TextStyle(color: Neon.textDim)),
           ),
           ElevatedButton(
             onPressed: () {
@@ -156,8 +156,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
             borderRadius: BorderRadius.circular(16),
             side: const BorderSide(color: Color(0xFFA855F7)),
           ),
-          title: const Text('Motor de IA do Assistente',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+          title: Text('Motor de IA do Assistente',
+              style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold, fontSize: 16)),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -182,18 +182,18 @@ class _AssistantScreenState extends State<AssistantScreen> {
                 ),
                 const SizedBox(height: 12),
                 if (selected.id == 'gemini')
-                  const Text('O Gemini tem configuração própria (chave e modelo).',
+                  Text('O Gemini tem configuração própria (chave e modelo).',
                       style: TextStyle(color: Neon.textDim, fontSize: 12.5))
                 else ...[
                   TextField(
                     controller: keyCtrl,
                     obscureText: true,
-                    style: const TextStyle(color: Colors.white),
+                    style: TextStyle(color: Neon.white),
                     decoration: const InputDecoration(labelText: 'Chave da API (API key)'),
                   ),
                   TextField(
                     controller: modelCtrl,
-                    style: const TextStyle(color: Colors.white),
+                    style: TextStyle(color: Neon.white),
                     decoration: InputDecoration(
                       labelText: 'Modelo',
                       hintText: selected.defaultModel.isEmpty ? 'ex: deepseek-chat' : selected.defaultModel,
@@ -202,7 +202,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   if (selected.id == 'custom')
                     TextField(
                       controller: baseCtrl,
-                      style: const TextStyle(color: Colors.white),
+                      style: TextStyle(color: Neon.white),
                       decoration: const InputDecoration(
                         labelText: 'URL base (compatível OpenAI)',
                         hintText: 'ex: https://api.deepseek.com/v1',
@@ -215,7 +215,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                         : selected.id == 'openai'
                             ? 'Chave da OpenAI (platform.openai.com).'
                             : 'DeepSeek, Groq, OpenRouter ou servidor próprio com endpoint /chat/completions.',
-                    style: const TextStyle(color: Neon.textDim, fontSize: 11.5),
+                    style: TextStyle(color: Neon.textDim, fontSize: 11.5),
                   ),
                 ],
               ],
@@ -224,7 +224,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('CANCELAR', style: TextStyle(color: Neon.textDim)),
+              child: Text('CANCELAR', style: TextStyle(color: Neon.textDim)),
             ),
             ElevatedButton(
               onPressed: () async {
@@ -296,13 +296,13 @@ class _AssistantScreenState extends State<AssistantScreen> {
             borderRadius: BorderRadius.circular(16),
             side: const BorderSide(color: Color(0xFFA855F7)),
           ),
-          title: const Row(
+          title: Row(
             children: [
               Icon(Icons.auto_awesome, color: Color(0xFFA855F7), size: 24),
               SizedBox(width: 10),
               Text(
                 'Motor IA (Google Gemini)',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+                style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold, fontSize: 16),
               ),
             ],
           ),
@@ -311,7 +311,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'Insira sua Chave de API do Google Gemini (gratuita no Google AI Studio) para transformar este assistente em um cérebro generativo com visão multimodal:',
                   style: TextStyle(color: Neon.textDim, fontSize: 13),
                 ),
@@ -319,17 +319,17 @@ class _AssistantScreenState extends State<AssistantScreen> {
                 TextField(
                   controller: keyController,
                   obscureText: true,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  style: TextStyle(color: Neon.white, fontSize: 13),
                   decoration: InputDecoration(
                     labelText: 'Chave Gemini API (AIzaSy...)',
                     labelStyle: const TextStyle(color: Color(0xFFA855F7), fontSize: 12),
                     hintText: 'Cole sua API Key aqui',
-                    hintStyle: const TextStyle(color: Colors.white24, fontSize: 12),
+                    hintStyle: TextStyle(color: Neon.white24, fontSize: 12),
                     filled: true,
-                    fillColor: Colors.black26,
+                    fillColor: Neon.inputFill,
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10),
-                      borderSide: const BorderSide(color: Colors.white12),
+                      borderSide: BorderSide(color: Neon.white12),
                     ),
                     focusedBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10),
@@ -338,22 +338,22 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                const Text(
+                Text(
                   'Modelo Generativo:',
-                  style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.bold),
+                  style: TextStyle(color: Neon.white70, fontSize: 12, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 6),
                 DropdownButtonFormField<String>(
                   initialValue: selectedModel,
                   dropdownColor: Neon.surfaceHi,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  style: TextStyle(color: Neon.white, fontSize: 13),
                   decoration: InputDecoration(
                     filled: true,
-                    fillColor: Colors.black26,
+                    fillColor: Neon.inputFill,
                     contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10),
-                      borderSide: const BorderSide(color: Colors.white12),
+                      borderSide: BorderSide(color: Neon.white12),
                     ),
                   ),
                   items: const [
@@ -418,9 +418,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   decoration: BoxDecoration(
                     color: Colors.black12,
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.white10),
+                    border: Border.all(color: Neon.white10),
                   ),
-                  child: const Text(
+                  child: Text(
                     '💡 Dica: Obtenha sua chave gratuitamente em aistudio.google.com. Sem a chave, o assistente continuará funcionando com o cálculo local offline.',
                     style: TextStyle(color: Neon.textDim, fontSize: 11),
                   ),
@@ -431,7 +431,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('CANCELAR', style: TextStyle(color: Neon.textDim)),
+              child: Text('CANCELAR', style: TextStyle(color: Neon.textDim)),
             ),
             ElevatedButton(
               onPressed: () async {
@@ -481,7 +481,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
       _addInitialGreeting();
     });
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
+      SnackBar(
         content: Text('Conversa reiniciada com sucesso.'),
         backgroundColor: Neon.surfaceHi,
         duration: Duration(seconds: 2),
@@ -601,7 +601,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
       );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text('Este prompt já está na sua lista de salvos.'),
           backgroundColor: Neon.amber,
           duration: Duration(seconds: 2),
@@ -615,7 +615,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     await _loadData();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
+      SnackBar(
         content: Text('Prompt removido dos salvos.'),
         backgroundColor: Neon.surfaceHi,
         duration: Duration(seconds: 2),
@@ -877,7 +877,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     var last = 0;
     for (final m in re.allMatches(text)) {
       if (m.start > last) spans.add(TextSpan(text: text.substring(last, m.start)));
-      spans.add(TextSpan(text: m.group(1), style: const TextStyle(fontWeight: FontWeight.w800, color: Colors.white)));
+      spans.add(TextSpan(text: m.group(1), style: TextStyle(fontWeight: FontWeight.w800, color: Neon.white)));
       last = m.end;
     }
     if (last < text.length) spans.add(TextSpan(text: text.substring(last)));
@@ -1193,7 +1193,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                 child: const Icon(Icons.auto_awesome, color: Color(0xFFA855F7), size: 20),
               ),
               const SizedBox(width: 12),
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1225,12 +1225,12 @@ class _AssistantScreenState extends State<AssistantScreen> {
                 onPressed: _showAiProviderDialog,
               ),
               IconButton(
-                icon: const Icon(Icons.delete_sweep_outlined, color: Neon.textDim, size: 22),
+                icon: Icon(Icons.delete_sweep_outlined, color: Neon.textDim, size: 22),
                 tooltip: 'Limpar conversa',
                 onPressed: _confirmClearChat,
               ),
               IconButton(
-                icon: const Icon(Icons.refresh, color: Neon.textDim, size: 22),
+                icon: Icon(Icons.refresh, color: Neon.textDim, size: 22),
                 tooltip: 'Atualizar dados do histórico',
                 onPressed: _loadData,
               ),
@@ -1247,9 +1247,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
-                  const Icon(Icons.bookmark_added, size: 14, color: Neon.lime),
+                  Icon(Icons.bookmark_added, size: 14, color: Neon.lime),
                   const SizedBox(width: 6),
-                  const Text(
+                  Text(
                     'Prompts Salvos: ',
                     style: TextStyle(color: Neon.lime, fontSize: 11.5, fontWeight: FontWeight.bold),
                   ),
@@ -1257,11 +1257,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   ..._savedPrompts.map((p) => Padding(
                         padding: const EdgeInsets.only(right: 6),
                         child: InputChip(
-                          label: Text(p, style: const TextStyle(fontSize: 11, color: Colors.white)),
+                          label: Text(p, style: TextStyle(fontSize: 11, color: Neon.white)),
                           backgroundColor: Neon.surfaceHi,
                           side: const BorderSide(color: Color(0xFF15803D)),
                           onPressed: () => _handleSend(p),
-                          deleteIcon: const Icon(Icons.close, size: 12, color: Neon.textDim),
+                          deleteIcon: Icon(Icons.close, size: 12, color: Neon.textDim),
                           onDeleted: () => _deletePrompt(p),
                         ),
                       )),
@@ -1282,10 +1282,10 @@ class _AssistantScreenState extends State<AssistantScreen> {
                 return Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: ActionChip(
-                    avatar: const Icon(Icons.lightbulb_outline, size: 14, color: Neon.cyan),
-                    label: Text(s, style: const TextStyle(fontSize: 11.5, color: Colors.white70)),
+                    avatar: Icon(Icons.lightbulb_outline, size: 14, color: Neon.cyan),
+                    label: Text(s, style: TextStyle(fontSize: 11.5, color: Neon.white70)),
                     backgroundColor: Neon.surface,
-                    side: const BorderSide(color: Colors.white12),
+                    side: BorderSide(color: Neon.white12),
                     onPressed: () => _handleSend(s),
                   ),
                 );
@@ -1294,7 +1294,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
           ),
         ),
 
-        const Divider(color: Colors.white10, height: 1),
+        Divider(color: Neon.white10, height: 1),
 
         // Área de Mensagens / Conversa
         Expanded(
@@ -1348,9 +1348,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
+                      Text(
                         'Print Selecionado',
-                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                        style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold, fontSize: 12),
                       ),
                       Text(
                         _attachedAnalysis?['hasOffer'] == true
@@ -1362,7 +1362,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.close, color: Neon.textDim, size: 18),
+                  icon: Icon(Icons.close, color: Neon.textDim, size: 18),
                   tooltip: 'Remover anexo',
                   onPressed: () => setState(() {
                     _attachedFilePath = null;
@@ -1376,9 +1376,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
         // Barra Inferior de Entrada de Pergunta com Anexo e Microfone
         Container(
           padding: const EdgeInsets.fromLTRB(10, 6, 12, 12),
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             color: Neon.surface,
-            border: Border(top: BorderSide(color: Colors.white12)),
+            border: Border(top: BorderSide(color: Neon.white12)),
           ),
           child: Row(
             children: [
@@ -1394,22 +1394,22 @@ class _AssistantScreenState extends State<AssistantScreen> {
               Expanded(
                 child: TextField(
                   controller: _inputController,
-                  style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                  style: TextStyle(color: Neon.white, fontSize: 13.5),
                   decoration: InputDecoration(
                     hintText: _attachedFilePath != null
                         ? 'Digite sua dúvida sobre o print...'
                         : 'Pergunte ou use o microfone para falar...',
-                    hintStyle: const TextStyle(color: Neon.textDim, fontSize: 12.5),
+                    hintStyle: TextStyle(color: Neon.textDim, fontSize: 12.5),
                     filled: true,
                     fillColor: Neon.surfaceHi,
                     contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(24),
-                      borderSide: const BorderSide(color: Colors.white12),
+                      borderSide: BorderSide(color: Neon.white12),
                     ),
                     enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(24),
-                      borderSide: const BorderSide(color: Colors.white12),
+                      borderSide: BorderSide(color: Neon.white12),
                     ),
                     focusedBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(24),
@@ -1440,7 +1440,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                   shape: BoxShape.circle,
                 ),
                 child: IconButton(
-                  icon: const Icon(Icons.send_rounded, size: 18, color: Colors.white),
+                  icon: Icon(Icons.send_rounded, size: 18, color: Neon.white),
                   tooltip: 'Enviar prompt',
                   onPressed: () => _handleSend(),
                 ),
@@ -1478,10 +1478,10 @@ class _AssistantScreenState extends State<AssistantScreen> {
             child: Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: isUser ? const Color(0xFF1E293B) : Neon.surfaceHi,
+                color: isUser ? (Neon.isLight ? Neon.cyan.withValues(alpha: 0.14) : const Color(0xFF1E293B)) : Neon.surfaceHi,
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                  color: isUser ? const Color(0xFFA855F7).withValues(alpha: 0.5) : Colors.white12,
+                  color: isUser ? const Color(0xFFA855F7).withValues(alpha: 0.5) : Neon.white12,
                 ),
               ),
               child: Column(
@@ -1496,7 +1496,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                         child: Image.file(
                           File(msg.attachmentPath!),
                           fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => const Padding(
+                          errorBuilder: (_, __, ___) => Padding(
                             padding: EdgeInsets.all(8),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -1512,14 +1512,14 @@ class _AssistantScreenState extends State<AssistantScreen> {
                     ),
                     const SizedBox(height: 8),
                   ],
-                  if (msg.text.isNotEmpty) _richText(msg.text, isUser ? Colors.white : const Color(0xFFE2E8F0)),
+                  if (msg.text.isNotEmpty) _richText(msg.text, isUser ? Neon.white : const Color(0xFFE2E8F0)),
                   for (final c in msg.charts) ...[
                     const SizedBox(height: 10),
                     ChartView(spec: c),
                   ],
                   for (final n in msg.notes) ...[
                     const SizedBox(height: 8),
-                    Text(n, style: const TextStyle(color: Neon.lime, fontSize: 12, fontWeight: FontWeight.w700)),
+                    Text(n, style: TextStyle(color: Neon.lime, fontSize: 12, fontWeight: FontWeight.w700)),
                   ],
                   if (isUser && msg.savedPrompt != null) ...[
                     const SizedBox(height: 6),
@@ -1563,10 +1563,10 @@ class _AssistantScreenState extends State<AssistantScreen> {
             Container(
               padding: const EdgeInsets.all(6),
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.1),
+                color: Neon.white.withValues(alpha: 0.1),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(Icons.person, color: Colors.white70, size: 14),
+              child: Icon(Icons.person, color: Neon.white70, size: 14),
             ),
           ],
         ],

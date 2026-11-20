@@ -275,8 +275,8 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
           Row(children: [
             const Icon(Icons.local_gas_station_rounded, color: green, size: 20),
             const SizedBox(width: 8),
-            const Expanded(
-              child: Text('Custos do Veículo', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w900)),
+            Expanded(
+              child: Text('Custos do Veículo', style: TextStyle(color: Neon.white, fontSize: 15, fontWeight: FontWeight.w900)),
             ),
             Switch(
               value: _c.showOnOverlay,
@@ -287,12 +287,12 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
               },
             ),
           ]),
-          const Text('Na tarja: "Custo R\$ X" = deslocamento total da corrida × custo operacional por km.',
+          Text('Na tarja: "Custo R\$ X" = deslocamento total da corrida × custo operacional por km.',
               style: TextStyle(color: Neon.textDim, fontSize: 12)),
           const SizedBox(height: 10),
 
           // Situação do carro: define quais custos entram
-          const Text('O carro é', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700)),
+          Text('O carro é', style: TextStyle(color: Neon.white70, fontSize: 12, fontWeight: FontWeight.w700)),
           const SizedBox(height: 4),
           Wrap(spacing: 8, children: [
             for (final o in const [('quitado', 'Quitado'), ('financiado', 'Financiado'), ('alugado', 'Alugado')])
@@ -313,7 +313,7 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
                 'financiado' => 'Financiado: todos os custos do carro próprio + a parcela do financiamento.',
                 _ => 'Quitado: combustível, pneus, óleo, documentação, manutenção e depreciação.',
               },
-              style: const TextStyle(color: Neon.textDim, fontSize: 11.5),
+              style: TextStyle(color: Neon.textDim, fontSize: 11.5),
             ),
           ),
 
@@ -340,7 +340,7 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
           if (_status != null)
             Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: Text(_status!, style: const TextStyle(color: Neon.textDim, fontSize: 11.5)),
+              child: Text(_status!, style: TextStyle(color: Neon.textDim, fontSize: 11.5)),
             ),
           const SizedBox(height: 10),
 
@@ -376,7 +376,7 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
                         _emit();
                       },
                     ),
-                  const Padding(
+                  Padding(
                     padding: EdgeInsets.only(top: 8),
                     child: Text('sugestões (mercado: 1% a 3%)', style: TextStyle(color: Neon.textDim, fontSize: 11)),
                   ),
@@ -402,7 +402,7 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
                       : 'combustível ${brl3(_c.fuel)} · pneus ${brl3(_c.tires)} · óleo ${brl3(_c.oil)}\n'
                           'documentação ${brl3(_c.docs)} · manutenção ${brl3(_c.maintenance)} · depreciação ${brl3(_c.depreciation)}'
                           '${_c.isFinanced ? ' · parcela ${brl3(_c.financing)}' : ''}',
-                  style: const TextStyle(color: Colors.white70, fontSize: 11.5, height: 1.4),
+                  style: TextStyle(color: Neon.white70, fontSize: 11.5, height: 1.4),
                 ),
               ],
             ),

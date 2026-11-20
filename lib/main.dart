@@ -7,17 +7,38 @@ import 'screens/history_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/maps_screen.dart';
 import 'screens/settings_screen.dart';
+import 'bridge.dart';
 import 'theme.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
-    statusBarColor: Colors.transparent,
-    statusBarIconBrightness: Brightness.light,
-    systemNavigationBarColor: Neon.surface,
-    systemNavigationBarIconBrightness: Brightness.light,
-  ));
+  Neon.apply(AppThemeInfo.parse(await Native.getAppTheme()));
+  _applySystemBars();
   runApp(const AmigaoApp());
+}
+
+void _applySystemBars() {
+  final light = Neon.isLight;
+  SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: light ? Brightness.dark : Brightness.light,
+    systemNavigationBarColor: Neon.surface,
+    systemNavigationBarIconBrightness: light ? Brightness.dark : Brightness.light,
+  ));
+}
+
+/// Troca o tema na hora: grava, refaz o tema do MaterialApp e reconstrói todas as telas (as cores vêm de [Neon]).
+Future<void> setAppTheme(BuildContext context, AppTheme t) async {
+  Neon.apply(t);
+  _applySystemBars();
+  await Native.setAppTheme(t.name);
+  if (!context.mounted) return;
+  void rebuild(Element e) {
+    e.markNeedsBuild();
+    e.visitChildren(rebuild);
+  }
+  final root = context.findRootAncestorStateOfType<NavigatorState>()?.context ?? context;
+  (root as Element).visitChildren(rebuild);
 }
 
 typedef CoPilotApp = AmigaoApp;
@@ -28,11 +49,14 @@ class AmigaoApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Amigão',
-      debugShowCheckedModeBanner: false,
-      theme: buildTheme(),
-      home: const SplashScreen(),
+    return ValueListenableBuilder<AppTheme>(
+      valueListenable: Neon.notifier,
+      builder: (context, _, __) => MaterialApp(
+        title: 'Amigão',
+        debugShowCheckedModeBanner: false,
+        theme: buildTheme(),
+        home: const SplashScreen(),
+      ),
     );
   }
 }

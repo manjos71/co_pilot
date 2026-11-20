@@ -711,8 +711,23 @@ object OfferParser {
      */
     fun extractNavHeaderAddress(texts: List<String>, maxLines: Int = 10): String? {
         val head = texts.take(maxLines).map { it.trim() }.filter { it.isNotEmpty() }
+        // Regra do Send_Adress (Uber): o quadradinho ▪ marca a linha do DESTINO FIXO, que sempre tem número do
+        // logradouro (a linha de manobra nunca tem). Se aparecer, ela vale; senão, segue a busca abaixo.
         for ((i, raw) in head.withIndex()) {
-            var t = raw.replace(Regex("""^[•●·◦○o\-–*]\s+"""), "").trim()
+            val idx = when {
+                navSquareOnlyRe.matches(raw) -> i + 1
+                navSquareStartRe.containsMatchIn(raw) -> i
+                else -> continue
+            }
+            val line = head.getOrNull(idx)?.replace(navSquareStartRe, "")?.trim() ?: continue
+            if (!buildingNumberRe.containsMatchIn(line) || !isLikelyAddress(line)) continue
+            var t = line
+            val next = head.getOrNull(idx + 1)?.trim()
+            if (next != null && cityCepRe.matches(next)) t = "$t, $next"
+            return cleanAddress(t).trim(' ', ',')
+        }
+        for ((i, raw) in head.withIndex()) {
+            var t = raw.replace(Regex("""^[•●·◦○o\-–*]\s+"""), "").replace(navSquareStartRe, "").trim()
             if (navInstructionRe.containsMatchIn(t) || navNoiseRe.matches(t)) continue
             if (systemLabelRe.containsMatchIn(t.lowercase())) continue
             if (!isLikelyAddress(t)) continue
@@ -725,6 +740,15 @@ object OfferParser {
         }
         return null
     }
+
+    private const val NAV_SQUARES = "▪■◼◾▫□◻◽▮⬛⬜"
+    private val navSquareStartRe = Regex("""^\s*[$NAV_SQUARES]\s*""")
+    private val navSquareOnlyRe = Regex("""^[\s$NAV_SQUARES]+$""")
+    /** Número do logradouro: ", 210" / " - 210" / " nº 210" / "… 210" no fim / ", s/n" (do Send_Adress). */
+    private val buildingNumberRe = Regex(
+        """,\s*\d{1,5}[A-Za-z]?\b|\s+(?:nº|n°|no|num\.?)\s*\d{1,5}[A-Za-z]?\b|\s*-\s*\d{1,5}[A-Za-z]?\b|\s+\d{1,5}[A-Za-z]?\s*$|,\s*s/n\b""",
+        RegexOption.IGNORE_CASE,
+    )
 
     private val logradouroRe = Regex(
         """(?:^|[\s,(•-])(?:rua|r\.|av\.|av\s|avenida|estrada|estr\.|rodovia|rod\.|travessa|tv\.|trav\.|alameda|al\.|""" +

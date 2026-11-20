@@ -101,7 +101,7 @@ Future<bool> _reviewAndSave(BuildContext context, Map<String, dynamic> d) async 
                   ChoiceChip(label: Text(p), selected: source == p, onSelected: (_) => setD(() => source = p)),
               ]),
               const SizedBox(height: 8),
-              Text('Início: ${fmt(startMs)}   Fim: ${fmt(endMs)}', style: const TextStyle(color: Neon.textDim, fontSize: 12)),
+              Text('Início: ${fmt(startMs)}   Fim: ${fmt(endMs)}', style: TextStyle(color: Neon.textDim, fontSize: 12)),
               const SizedBox(height: 10),
               field('Valor (R\$)', price, kb: const TextInputType.numberWithOptions(decimal: true)),
               Row(children: [
@@ -111,7 +111,7 @@ Future<bool> _reviewAndSave(BuildContext context, Map<String, dynamic> d) async 
               ]),
               field('Embarque', pickup, lines: 3),
               field('Destino', dropoff, lines: 3),
-              const Text('Confira e complete o que faltar antes de salvar.',
+              Text('Confira e complete o que faltar antes de salvar.',
                   style: TextStyle(color: Neon.textDim, fontSize: 11.5)),
             ],
           ),

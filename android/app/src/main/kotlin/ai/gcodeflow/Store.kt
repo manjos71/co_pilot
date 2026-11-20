@@ -380,6 +380,36 @@ class Store(context: Context) {
             return null
         }
 
+        /**
+         * Corrida aceita ainda ATIVA (aceita há até 3 h, ainda não iniciada, sem fim nem cancelamento) que é a mesma da tela de corrida
+         * aceita: mesmo embarque (e mesmo destino quando os dois são conhecidos); sem endereço na tela, o mesmo valor
+         * combinado. A tela de corrida aceita do inDrive reaparece várias vezes até o embarque (19/11, R$ 114: 4 cards
+         * para uma corrida) — cada reaparição NÃO é um novo aceite. Pura, para teste. Retorna o "time" ou null.
+         */
+        fun findActiveAcceptedIn(arr: JSONArray, source: String, pickup: String?, dropoff: String?, price: Double?, atMs: Long): Long? {
+            fun t(o: JSONObject, k: String) = if (o.has(k) && !o.isNull(k)) o.optLong(k, 0L) else 0L
+            fun str(o: JSONObject, k: String) = o.optString(k, "").takeIf { it.isNotBlank() && it != "null" }
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                if (!o.optString("source", "").equals(source, ignoreCase = true) || !o.optBoolean("accepted", false)) continue
+                val acc = t(o, "acceptedAt").takeIf { it > 0L } ?: o.optLong("time", 0L)
+                if (atMs - acc > 3 * 3600_000L || acc > atMs + 60_000L) continue
+                if (t(o, "tripEndedAt") > 0L || t(o, "canceledAt") > 0L) continue
+                // Só antes do início: é aí que a tela de aceite reaparece. Corrida já iniciada nunca absorve um aceite
+                // (se o fim dela se perdeu, a próxima corrida com o mesmo embarque continua sendo uma corrida nova)
+                if (t(o, "tripStartedAt") > 0L) continue
+                if (!pickup.isNullOrBlank()) {
+                    val p = str(o, "pickupAddress") ?: continue
+                    if (!OfferParser.sameAddress(p, pickup)) continue
+                    val d = str(o, "dropoffAddress")
+                    if (!dropoff.isNullOrBlank() && d != null && !OfferParser.sameAddress(d, dropoff)) continue
+                    return o.optLong("time")
+                }
+                if (price != null && price > 0.0 && kotlin.math.abs(o.optDouble("price", 0.0) - price) < 0.01) return o.optLong("time")
+            }
+            return null
+        }
+
         /** Corrida a encerrar numa tela de fim (ver [markTripEnded]). Pura, para teste. */
         fun pickTripToEnd(arr: JSONArray, source: String, atMs: Long, onlyStarted: Boolean = false): JSONObject? {
             fun done(o: JSONObject, k: String) = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
@@ -505,11 +535,11 @@ class Store(context: Context) {
                     }
                     if (reservation) updatedItem.put("reservation", true)
                     arr.put(0, updatedItem)
-                    prefs.edit().putString("history", arr.toString()).apply()
+                    saveHistory(arr)
                     return "atualizada (leitura mais completa da mesma oferta)"
                 } else if (reservation && !last.optBoolean("reservation", false)) {
                     last.put("reservation", true)
-                    prefs.edit().putString("history", arr.toString()).apply()
+                    saveHistory(arr)
                 }
                 return "duplicada (mesma oferta nos últimos 45s)"
             }
@@ -521,7 +551,7 @@ class Store(context: Context) {
         // Mais recente primeiro, limitado a 200 itens.
         val out = JSONArray().put(item)
         for (i in 0 until minOf(arr.length(), MAX_HISTORY - 1)) out.put(arr.get(i))
-        prefs.edit().putString("history", out.toString()).apply()
+        saveHistory(out)
         return "registrada"
     }
 
@@ -574,6 +604,53 @@ class Store(context: Context) {
     }
 
     @Synchronized
+    /** Identificador deste aparelho (gerado uma vez): marca a ORIGEM dos cards criados aqui. */
+    fun deviceId(): String = prefs.getString("device_id", null) ?: java.util.UUID.randomUUID().toString().also {
+        prefs.edit().putString("device_id", it).apply()
+    }
+
+    /**
+     * Grava o histórico. Com [stamp], cards NOVOS (que não estavam gravados) recebem "origin" = este aparelho: na
+     * sincronização vale o card do aparelho onde a corrida foi lida (ver [mergeHistoryJson]).
+     */
+    private fun saveHistory(arr: JSONArray, stamp: Boolean = true) {
+        if (stamp) {
+            val known = HashSet<Long>()
+            try {
+                val prev = JSONArray(prefs.getString("history", "[]"))
+                for (i in 0 until prev.length()) known.add(prev.getJSONObject(i).optLong("time"))
+            } catch (_: Exception) {}
+            val me = deviceId()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                if (!known.contains(o.optLong("time")) && o.optString("origin", "").isBlank()) o.put("origin", me)
+            }
+        }
+        prefs.edit().putString("history", arr.toString()).apply()
+    }
+
+    /** Cards excluídos (time → quando): a sincronização não os traz de volta do outro aparelho. */
+    fun deletedJson(): String = prefs.getString("history_deleted", "{}") ?: "{}"
+
+    @Synchronized
+    fun applyDeleted(remote: String?) {
+        if (remote.isNullOrBlank()) return
+        try {
+            val mine = JSONObject(deletedJson())
+            val other = JSONObject(remote)
+            other.keys().forEach { k -> if (!mine.has(k)) mine.put(k, other.get(k)) }
+            prefs.edit().putString("history_deleted", mine.toString()).apply()
+            val arr = JSONArray(prefs.getString("history", "[]"))
+            val out = JSONArray()
+            var removed = 0
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                if (mine.has(o.optLong("time").toString())) removed++ else out.put(o)
+            }
+            if (removed > 0) saveHistory(out, stamp = false)
+        } catch (_: Exception) {}
+    }
+
     fun deleteHistoryItem(time: Long): Boolean {
         val arr = JSONArray(prefs.getString("history", "[]"))
         val out = JSONArray()
@@ -588,7 +665,9 @@ class Store(context: Context) {
             }
         }
         if (removed) {
-            prefs.edit().putString("history", out.toString()).apply()
+            saveHistory(out)
+            val del = JSONObject(deletedJson()).put(time.toString(), System.currentTimeMillis())
+            prefs.edit().putString("history_deleted", del.toString()).apply()
         }
         return removed
     }
@@ -628,7 +707,7 @@ class Store(context: Context) {
         o.put("tripStartedAt", atMs)
         o.put("tripStartedAtText", formatDateTime(atMs))
         o.put("tripStartedVia", via)
-        prefs.edit().putString("history", arr.toString()).apply()
+        saveHistory(arr)
         val kind = if (o.optBoolean("reservation", false)) "RESERVA" else "corrida"
         android.util.Log.i("CoPilot", "🚗 INÍCIO da $kind registrado: $source R$ ${o.optDouble("price", 0.0)} em ${formatDateTime(atMs)} (via $via)")
         return o.optLong("time", 0L)
@@ -652,7 +731,7 @@ class Store(context: Context) {
             // A corrida aceita mais recente decide
             if (done("arrivedAt") || done("tripStartedAt") || done("tripEndedAt") || done("canceledAt")) return false
             o.put("arrivedAt", atMs).put("arrivedAtText", formatDateTime(atMs)).put("arrivedVia", via)
-            prefs.edit().putString("history", arr.toString()).apply()
+            saveHistory(arr)
             android.util.Log.i("CoPilot", "📍 CHEGADA ao embarque registrada: $source R$ ${o.optDouble("price", 0.0)} em ${formatDateTime(atMs)} (via $via)")
             return true
         }
@@ -676,7 +755,7 @@ class Store(context: Context) {
             val done = { k: String -> o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L }
             if (done("tripEndedAt") || done("canceledAt")) return null
             o.put("canceledAt", atMs).put("canceledAtText", formatDateTime(atMs)).put("canceledBy", by)
-            prefs.edit().putString("history", arr.toString()).apply()
+            saveHistory(arr)
             android.util.Log.i("CoPilot", "❌ CANCELAMENTO registrado: $source R$ ${o.optDouble("price", 0.0)} em ${formatDateTime(atMs)} (por $by)")
             return o.optLong("time")
         }
@@ -712,7 +791,7 @@ class Store(context: Context) {
             val idx = n?.minus(1)?.takeIf { it in stops.indices } ?: stops.indexOfFirst { it.isBlank() }.takeIf { it >= 0 } ?: return null
             stops[idx] = address
             o.put("stopAddresses", JSONArray(stops))
-            prefs.edit().putString("history", arr.toString()).apply()
+            saveHistory(arr)
             android.util.Log.i("CoPilot", "📍 Parada ${idx + 1} de $source preenchida: $address")
             return o.optLong("time")
         }
@@ -724,8 +803,13 @@ class Store(context: Context) {
      * na janela, a que tem o mesmo embarque. Pelo preço escolhia a oferta errada quando o motorista olhou várias
      * (17/11: 3 de 7 corridas do inDrive com endereços de outra oferta). Retorna o "time" ou null.
      */
+    /** Corrida aceita ainda ativa (sem fim nem cancelamento) com o mesmo embarque/destino — ver [findActiveAcceptedIn]. */
     @Synchronized
-    fun markAcceptedByPickup(source: String, pickup: String, atMs: Long, via: String, windowMs: Long): Long? {
+    fun findActiveAccepted(source: String, pickup: String?, dropoff: String?, price: Double?, atMs: Long): Long? =
+        findActiveAcceptedIn(JSONArray(prefs.getString("history", "[]")), source, pickup, dropoff, price, atMs)
+
+    @Synchronized
+    fun markAcceptedByPickup(source: String, pickup: String, atMs: Long, via: String, windowMs: Long, dropoff: String? = null): Long? {
         val arr = JSONArray(prefs.getString("history", "[]"))
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
@@ -733,8 +817,11 @@ class Store(context: Context) {
             if (!o.optString("source", "").equals(source, ignoreCase = true)) continue
             if (o.optString("entryType", "offer") == "bonus" || o.optBoolean("accepted", false)) continue
             if (!OfferParser.sameAddress(o.optString("pickupAddress"), pickup)) continue
+            val offerDrop = o.optString("dropoffAddress", "")
+            if (!dropoff.isNullOrBlank() && offerDrop.isNotBlank() && offerDrop != "null" &&
+                !OfferParser.sameAddress(offerDrop, dropoff)) continue // mesmo embarque, outra viagem
             o.put("accepted", true).put("acceptedAt", atMs).put("acceptedAtText", formatDateTime(atMs)).put("acceptedVia", via)
-            prefs.edit().putString("history", arr.toString()).apply()
+            saveHistory(arr)
             return o.optLong("time")
         }
         return null
@@ -766,7 +853,7 @@ class Store(context: Context) {
         }
         if (OfferParser.sameAddress(o.optString(k), address)) return null
         o.put(k, address).put(k + "Confirmed", "navegação")
-        prefs.edit().putString("history", arr.toString()).apply()
+        saveHistory(arr)
         return o.optLong("time") to k
     }
 
@@ -781,7 +868,7 @@ class Store(context: Context) {
             if (ended == 0L || atMs - ended > 10 * 60_000L) return null
             if (kotlin.math.abs(o.optDouble("price", 0.0) - price) < 0.01) return null
             val t = o.optLong("time")
-            prefs.edit().putString("history", arr.toString()).apply()
+            saveHistory(arr)
             return if (updateHistoryItem(t, mapOf("price" to price))) t else null
         }
         return null
@@ -795,7 +882,7 @@ class Store(context: Context) {
             val o = arr.getJSONObject(i)
             if (o.optLong("time", 0L) != time) continue
             o.put("stopAddresses", if (stops.isEmpty()) JSONObject.NULL else JSONArray(stops))
-            prefs.edit().putString("history", arr.toString()).apply()
+            saveHistory(arr)
             return true
         }
         return false
@@ -815,7 +902,7 @@ class Store(context: Context) {
                 val now = System.currentTimeMillis()
                 o.put("canceledAt", now).put("canceledAtText", formatDateTime(now)).put("canceledBy", "manual")
             }
-            prefs.edit().putString("history", arr.toString()).apply()
+            saveHistory(arr)
             return !canceled
         }
         return false
@@ -885,7 +972,7 @@ class Store(context: Context) {
                 }
             }
             o.put("edited", true)
-            prefs.edit().putString("history", arr.toString()).apply()
+            saveHistory(arr)
             android.util.Log.i("CoPilot", "✏️ Card do histórico editado: time=$time")
             return true
         }
@@ -954,7 +1041,7 @@ class Store(context: Context) {
         o.put("actualDurationMin", elapsedMin)
         o.put("durationDiffMin", diff)
         o.put("durationArrow", arrow)
-        prefs.edit().putString("history", arr.toString()).apply()
+        saveHistory(arr)
         val kind = if (isReservation) "RESERVA" else "corrida"
         android.util.Log.i("CoPilot", "🏁 FIM da $kind registrado: $source em ${formatDateTime(atMs)} duração real=${elapsedMin}min (previsto=${totalMin}min, diff=${diff}min, seta=$arrow)")
         return true
@@ -993,7 +1080,7 @@ class Store(context: Context) {
             }
         }
         if (changed) {
-            prefs.edit().putString("history", arr.toString()).apply()
+            saveHistory(arr)
         }
         return newStatus
     }
@@ -1035,7 +1122,7 @@ class Store(context: Context) {
             break
         }
         if (acceptedTime != null) {
-            prefs.edit().putString("history", arr.toString()).apply()
+            saveHistory(arr)
         }
         return acceptedTime
     }
@@ -1136,7 +1223,7 @@ class Store(context: Context) {
             if (out.length() < MAX_HISTORY) out.put(o)
         }
         if (!inserted && out.length() < MAX_HISTORY) out.put(item)
-        prefs.edit().putString("history", out.toString()).apply()
+        saveHistory(out)
         android.util.Log.i("CoPilot", "📝 Card manual ($type) criado no histórico: $source R$ $price em ${formatDateTime(time)}")
         return time
     }
@@ -1160,7 +1247,7 @@ class Store(context: Context) {
             val min = o.optInt("totalMin", 0)
             if (km > 0.1) o.put("perKm", agreedPrice / km)
             if (min > 0) o.put("perHour", agreedPrice / (min / 60.0))
-            prefs.edit().putString("history", arr.toString()).apply()
+            saveHistory(arr)
             android.util.Log.i("CoPilot", "💰 Valor combinado registrado: R$ $agreedPrice (oferta original R$ $current)")
             return
         }
@@ -1175,7 +1262,7 @@ class Store(context: Context) {
             if (o.optLong("time", 0L) == time) {
                 if (!o.optBoolean("reservation", false)) {
                     o.put("reservation", true)
-                    prefs.edit().putString("history", arr.toString()).apply()
+                    saveHistory(arr)
                 }
                 return
             }
@@ -1269,17 +1356,28 @@ class Store(context: Context) {
                 if (t > 0) map[t] = o
             }
 
+            val deleted = JSONObject(deletedJson())
+            val me = deviceId()
             var newCount = 0
             for (i in 0 until remoteArr.length()) {
                 val o = remoteArr.getJSONObject(i)
                 val t = o.optLong("time", 0L)
                 if (t > 0) {
-                    if (!map.containsKey(t)) {
+                    if (deleted.has(t.toString())) continue // excluído aqui: não volta
+                    val localItem = map[t]
+                    if (localItem == null) {
                         map[t] = o
                         newCount++
-                    } else {
-                        // Se o registro remoto foi aceito e o local não, atualiza
+                        continue
+                    }
+                    // Vale o card do aparelho ONDE A CORRIDA FOI LIDA ("origin"); do outro, só completa o que falta
+                    // (etapas, endereços) — nunca sobrescreve. Card antigo sem origem: fica o daqui, completado.
+                    val origin = o.optString("origin", "").ifBlank { localItem.optString("origin", "") }
+                    val remoteWins = origin.isNotBlank() && origin != me
+                    if (remoteWins) map[t] = JSONObject(o.toString())
+                    run {
                         val local = map[t]!!
+                        @Suppress("NAME_SHADOWING") val o = if (remoteWins) localItem else o
                         // Remoto aceito e local não: só copia se o motorista não desmarcou aqui de propósito
                         if (!local.optBoolean("accepted", false) && o.optBoolean("accepted", false) &&
                             local.optLong("acceptEditedAt", 0L) == 0L) {
@@ -1318,7 +1416,7 @@ class Store(context: Context) {
             for (item in sortedList.take(MAX_HISTORY)) {
                 mergedArr.put(item)
             }
-            prefs.edit().putString("history", mergedArr.toString()).apply()
+            saveHistory(mergedArr, stamp = false)
             Pair(newCount, mergedArr.length())
         } catch (e: Exception) {
             android.util.Log.e("CoPilot", "Erro ao mesclar historico: ${e.message}")

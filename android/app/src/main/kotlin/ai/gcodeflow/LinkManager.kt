@@ -179,8 +179,9 @@ object LinkManager {
                     // Sincronização iniciada pelo OUTRO aparelho: mescla o histórico dele e devolve o nosso (já
                     // mesclado), então basta apertar o botão em um aparelho só
                     val st = Store(context)
+                    st.applyDeleted(req.optString("deleted", "{}"))
                     val (n, total) = st.mergeHistoryJson(req.optString("history", "[]"))
-                    resp.put("history", st.getHistoryRawJson()).put("merged", n).put("total", total)
+                    resp.put("history", st.getHistoryRawJson()).put("deleted", st.deletedJson()).put("merged", n).put("total", total)
                     DiagLog.log("SYNC", "histórico recebido de $who: $n novo(s), total $total")
                 }
                 "open" -> {
@@ -373,7 +374,8 @@ object LinkManager {
      * devolve o dele, que mesclamos aqui. Retorna null se o outro aparelho não respondeu (cai no método antigo).
      */
     fun syncHistory(context: Context, store: Store, transport: String? = null): Result? {
-        val req = JSONObject().put("cmd", "history_sync").put("ack", true).put("history", store.getHistoryRawJson())
+        val req = JSONObject().put("cmd", "history_sync").put("ack", true)
+            .put("history", store.getHistoryRawJson()).put("deleted", store.deletedJson())
         val pref = transport ?: Store(context).settings().linkTransport
         val reply = requestPeer(context, req, pref, 40_000) ?: run {
             DiagLog.log("SYNC", "sincronização com um toque: o outro aparelho não respondeu (ou a resposta não chegou) — usando o método antigo")
@@ -381,6 +383,7 @@ object LinkManager {
         }
         if (!reply.json.optBoolean("ok", false)) return Result(false, "O outro aparelho recusou a sincronização")
         val device = reply.json.optString("device", "outro aparelho")
+        store.applyDeleted(reply.json.optString("deleted", "{}"))
         val (n, total) = store.mergeHistoryJson(reply.json.optString("history", "[]"))
         val theirs = reply.json.optInt("merged", 0)
         DiagLog.log("SYNC", "histórico sincronizado com $device via ${reply.via}: $n novo(s) aqui, $theirs novo(s) lá, total $total")

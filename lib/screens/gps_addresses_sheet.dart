@@ -98,16 +98,16 @@ class _GpsAddressesSheetState extends State<GpsAddressesSheet> {
           Expanded(
             child: TextField(
               controller: c,
-              style: const TextStyle(color: Colors.white, fontSize: 14),
+              style: TextStyle(color: Neon.white, fontSize: 14),
               decoration: InputDecoration(
                 labelText: label,
                 isDense: true,
                 filled: true,
                 fillColor: Neon.surfaceHi,
-                labelStyle: const TextStyle(color: Neon.textDim, fontSize: 12),
+                labelStyle: TextStyle(color: Neon.textDim, fontSize: 12),
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
                 suffixIcon: onRemove != null
-                    ? IconButton(icon: const Icon(Icons.close_rounded, size: 18, color: Neon.textDim), onPressed: onRemove)
+                    ? IconButton(icon: Icon(Icons.close_rounded, size: 18, color: Neon.textDim), onPressed: onRemove)
                     : null,
               ),
               onChanged: (_) => _save(),
@@ -119,12 +119,12 @@ class _GpsAddressesSheetState extends State<GpsAddressesSheet> {
           else ...[
             IconButton(
               tooltip: 'Enviar ao GPS do celular (Android Auto)',
-              icon: const Icon(Icons.send_to_mobile_rounded, color: Neon.lime),
+              icon: Icon(Icons.send_to_mobile_rounded, color: Neon.lime),
               onPressed: () => _send(c.text, toPeer: true),
             ),
             IconButton(
               tooltip: 'Abrir GPS neste aparelho',
-              icon: const Icon(Icons.navigation_rounded, color: Neon.cyan),
+              icon: Icon(Icons.navigation_rounded, color: Neon.cyan),
               onPressed: () => _send(c.text, toPeer: false),
             ),
           ],
@@ -145,17 +145,17 @@ class _GpsAddressesSheetState extends State<GpsAddressesSheet> {
           children: [
             Row(
               children: [
-                const Icon(Icons.alt_route_rounded, color: Neon.lime),
+                Icon(Icons.alt_route_rounded, color: Neon.lime),
                 const SizedBox(width: 8),
-                const Expanded(
+                Expanded(
                   child: Text('Endereços para o GPS',
-                      style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w900)),
+                      style: TextStyle(color: Neon.white, fontSize: 16, fontWeight: FontWeight.w900)),
                 ),
-                IconButton(icon: const Icon(Icons.close_rounded, color: Neon.textDim), onPressed: () => Navigator.pop(context)),
+                IconButton(icon: Icon(Icons.close_rounded, color: Neon.textDim), onPressed: () => Navigator.pop(context)),
               ],
             ),
             Text('➤ envia ao $gpsName do celular ligado (multimídia / Android Auto)  •  ⬈ abre aqui',
-                style: const TextStyle(color: Neon.textDim, fontSize: 11.5)),
+                style: TextStyle(color: Neon.textDim, fontSize: 11.5)),
             const SizedBox(height: 12),
             _row('Embarque', Icons.trip_origin_rounded, Neon.cyan, _pickup),
             for (var i = 0; i < _stops.length; i++)

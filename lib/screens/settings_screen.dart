@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../bridge.dart';
+import '../main.dart' show setAppTheme;
 import '../theme.dart';
 import 'gps_addresses_sheet.dart';
 import 'vehicle_cost_card.dart';
@@ -149,7 +150,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_loaded) return const Center(child: CircularProgressIndicator(color: Neon.cyan));
+    if (!_loaded) return Center(child: CircularProgressIndicator(color: Neon.cyan));
 
     if (widget.section == SettingsSection.configuracoes) return _buildConfigSection();
 
@@ -161,13 +162,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         // --- Título / Cabeçalho ---
         Row(
           children: [
-            const Icon(Icons.tune_rounded, color: Neon.amber, size: 28),
+            Icon(Icons.tune_rounded, color: Neon.amber, size: 28),
             const SizedBox(width: 10),
-            const Expanded(
+            Expanded(
               child: Text(
                 'SEMÁFORO DE CORRIDAS',
                 style: TextStyle(
-                  color: Colors.white,
+                  color: Neon.white,
                   fontSize: 18,
                   fontWeight: FontWeight.w900,
                   letterSpacing: 1.5,
@@ -177,7 +178,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             if (_isSaving) ...[
               const SizedBox(width: 8),
-              const SizedBox(
+              SizedBox(
                 width: 20,
                 height: 20,
                 child: CircularProgressIndicator(strokeWidth: 2, color: Neon.cyan),
@@ -186,7 +187,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
         ),
         const SizedBox(height: 6),
-        const Text(
+        Text(
           'Defina os parâmetros para leitura da corrida. A tarja indicará se a corrida compensa com base nas cores do semáforo configurado.',
           style: TextStyle(color: Neon.textDim, fontSize: 13),
         ),
@@ -198,7 +199,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           decoration: BoxDecoration(
             color: Neon.surfaceHi,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+            border: Border.all(color: Neon.white.withValues(alpha: 0.1)),
           ),
           child: const SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -250,8 +251,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     child: Text(
                       'Parâmetros: $_selectedApp',
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: Neon.white,
                         fontSize: 16,
                         fontWeight: FontWeight.w800,
                       ),
@@ -279,14 +280,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                 ],
               ),
-              const Divider(color: Colors.white12, height: 20),
+              Divider(color: Neon.white12, height: 20),
 
               if (_selectedApp == 'Geral') ...[
                 // Seletor Deslizante Geral de R$/Hora com divisão de 1 em vez de 5
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.04),
+                    color: Neon.white.withValues(alpha: 0.04),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: Neon.cyan.withValues(alpha: 0.35)),
                   ),
@@ -296,7 +297,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Expanded(
+                          Expanded(
                             child: Row(
                               children: [
                                 Icon(Icons.tune, color: Neon.cyan, size: 20),
@@ -304,7 +305,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 Flexible(
                                   child: Text(
                                     'Ajuste Geral de \$/Hora',
-                                    style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w800),
+                                    style: TextStyle(color: Neon.white, fontSize: 13.5, fontWeight: FontWeight.w800),
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
@@ -316,7 +317,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                             decoration: BoxDecoration(
                               color: _s.hourDelta == 0
-                                  ? Colors.white12
+                                  ? Neon.white12
                                   : (_s.hourDelta > 0 ? const Color(0xFF15803D) : const Color(0xFF991B1B)),
                               borderRadius: BorderRadius.circular(8),
                             ),
@@ -324,13 +325,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               _s.hourDelta == 0
                                   ? 'Padrão (0)'
                                   : (_s.hourDelta > 0 ? '+R\$ ${_s.hourDelta.toStringAsFixed(0)}' : '-R\$ ${_s.hourDelta.abs().toStringAsFixed(0)}'),
-                              style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w900),
+                              style: TextStyle(color: Neon.white, fontSize: 12.5, fontWeight: FontWeight.w900),
                             ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 6),
-                      const Text(
+                      Text(
                         'Aumenta ou diminui os valores hora de todas as plataformas simultaneamente em escala de R\$ 1,00.',
                         style: TextStyle(color: Neon.textDim, fontSize: 12),
                       ),
@@ -338,11 +339,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       SliderTheme(
                         data: SliderTheme.of(context).copyWith(
                           activeTrackColor: Neon.cyan,
-                          inactiveTrackColor: Colors.white12,
+                          inactiveTrackColor: Neon.white12,
                           thumbColor: Neon.cyan,
                           overlayColor: Neon.cyan.withValues(alpha: 0.2),
                           valueIndicatorColor: Neon.cyan,
-                          valueIndicatorTextStyle: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+                          valueIndicatorTextStyle: TextStyle(color: Neon.onAccent, fontWeight: FontWeight.bold),
                         ),
                         child: Slider(
                           value: _s.hourDelta.clamp(-15.0, 15.0),
@@ -358,7 +359,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           },
                         ),
                       ),
-                      const Row(
+                      Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Text('-R\$ 15', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
@@ -367,7 +368,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               'Padrão (0)',
                               textAlign: TextAlign.center,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: Colors.white70, fontSize: 9.5, fontWeight: FontWeight.bold),
+                              style: TextStyle(color: Neon.white70, fontSize: 9.5, fontWeight: FontWeight.bold),
                             ),
                           ),
                           Text('+R\$ 15', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
@@ -382,9 +383,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.04),
+                    color: Neon.white.withValues(alpha: 0.04),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.white12),
+                    border: Border.all(color: Neon.white12),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -392,7 +393,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Expanded(
+                          Expanded(
                             child: Row(
                               children: [
                                 Icon(Icons.timer_outlined, color: Neon.lime, size: 20),
@@ -400,7 +401,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 Flexible(
                                   child: Text(
                                     'Tempo da Tarja Flutuante',
-                                    style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w800),
+                                    style: TextStyle(color: Neon.white, fontSize: 13.5, fontWeight: FontWeight.w800),
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
@@ -417,13 +418,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                             child: Text(
                               '${_s.overlayDurationSeconds}s',
-                              style: const TextStyle(color: Neon.lime, fontSize: 13, fontWeight: FontWeight.w900),
+                              style: TextStyle(color: Neon.lime, fontSize: 13, fontWeight: FontWeight.w900),
                             ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 6),
-                      const Text(
+                      Text(
                         'Tempo único de exibição da tarja sobre as ofertas da Uber, 99 e inDrive (toque fecha imediatamente).',
                         style: TextStyle(color: Neon.textDim, fontSize: 12),
                       ),
@@ -431,7 +432,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       SliderTheme(
                         data: SliderTheme.of(context).copyWith(
                           activeTrackColor: Neon.lime,
-                          inactiveTrackColor: Colors.white12,
+                          inactiveTrackColor: Neon.white12,
                           thumbColor: Neon.lime,
                           overlayColor: Neon.lime.withValues(alpha: 0.2),
                         ),
@@ -448,7 +449,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           },
                         ),
                       ),
-                      const Row(
+                      Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Text('2s', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
@@ -457,7 +458,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               '5s (Padrão)',
                               textAlign: TextAlign.center,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: Colors.white70, fontSize: 9.5, fontWeight: FontWeight.bold),
+                              style: TextStyle(color: Neon.white70, fontSize: 9.5, fontWeight: FontWeight.bold),
                             ),
                           ),
                           Text('15s', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
@@ -501,10 +502,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       );
                     },
-                    icon: const Icon(Icons.check_circle_outline, color: Colors.black, size: 20),
-                    label: const Text(
+                    icon: Icon(Icons.check_circle_outline, color: Neon.onAccent, size: 20),
+                    label: Text(
                       'SALVAR CONFIGURAÇÃO GERAL',
-                      style: TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 13),
+                      style: TextStyle(color: Neon.onAccent, fontWeight: FontWeight.w900, fontSize: 13),
                     ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Neon.cyan,
@@ -519,18 +520,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   margin: const EdgeInsets.only(bottom: 14),
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.04),
+                    color: Neon.white.withValues(alpha: 0.04),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.white12),
+                    border: Border.all(color: Neon.white12),
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.link, color: Neon.lime, size: 18),
+                      Icon(Icons.link, color: Neon.lime, size: 18),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           'Ajuste Geral Atual: ${_s.hourDelta == 0 ? "0 (Sem alteração)" : (_s.hourDelta > 0 ? "+R\$ ${_s.hourDelta.round()}" : "-R\$ ${_s.hourDelta.abs().round()}")}',
-                          style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700),
+                          style: TextStyle(color: Neon.white, fontSize: 12.5, fontWeight: FontWeight.w700),
                         ),
                       ),
                       Container(
@@ -540,7 +541,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           borderRadius: BorderRadius.circular(6),
                           border: Border.all(color: Neon.lime.withValues(alpha: 0.4)),
                         ),
-                        child: const Text(
+                        child: Text(
                           'Sincronizado',
                           style: TextStyle(color: Neon.lime, fontSize: 10.5, fontWeight: FontWeight.w800),
                         ),
@@ -619,10 +620,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       );
                     },
-                    icon: const Icon(Icons.check_circle_outline, color: Colors.black, size: 20),
+                    icon: Icon(Icons.check_circle_outline, color: Neon.onAccent, size: 20),
                     label: Text(
                       'SALVAR CONFIGURAÇÃO ($_selectedApp)',
-                      style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 13),
+                      style: TextStyle(color: Neon.onAccent, fontWeight: FontWeight.w900, fontSize: 13),
                     ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Neon.lime,
@@ -642,7 +643,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Center(
             child: Text(
               'Amigão • $_versionDisplay',
-              style: const TextStyle(
+              style: TextStyle(
                 color: Neon.textDim,
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
@@ -696,20 +697,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
       decoration: BoxDecoration(
         color: Neon.surface,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.white12),
+        border: Border.all(color: Neon.white12),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'Comparativo das Plataformas (com Ajuste Geral):',
             style: TextStyle(color: Neon.textDim, fontSize: 11.5, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 8),
-          _platformRow('Uber', Colors.white, uberBase),
-          const Divider(color: Colors.white10, height: 12),
+          _platformRow('Uber', Neon.white, uberBase),
+          Divider(color: Neon.white10, height: 12),
           _platformRow('99', const Color(0xFFFFC800), app99Base),
-          const Divider(color: Colors.white10, height: 12),
+          Divider(color: Neon.white10, height: 12),
           _platformRow('inDrive', const Color(0xFF76BC21), indriveBase),
         ],
       ),
@@ -731,7 +732,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Expanded(
           child: Text(
             'Km: ${base.kmRuim.toStringAsFixed(1)}-${base.kmBom.toStringAsFixed(1)}',
-            style: const TextStyle(color: Colors.white70, fontSize: 10.5),
+            style: TextStyle(color: Neon.white70, fontSize: 10.5),
             overflow: TextOverflow.ellipsis,
           ),
         ),
@@ -739,12 +740,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
           decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.05),
+            color: Neon.white.withValues(alpha: 0.05),
             borderRadius: BorderRadius.circular(6),
           ),
           child: Text(
             'Hora: $effRuim-$effBom',
-            style: const TextStyle(color: Neon.cyan, fontSize: 10.5, fontWeight: FontWeight.w800),
+            style: TextStyle(color: Neon.cyan, fontSize: 10.5, fontWeight: FontWeight.w800),
           ),
         ),
       ],
@@ -768,9 +769,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.04),
+        color: Neon.white.withValues(alpha: 0.04),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white12),
+        border: Border.all(color: Neon.white12),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -782,7 +783,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Expanded(
                 child: Text(
                   title,
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13.5),
+                  style: TextStyle(color: Neon.white, fontWeight: FontWeight.w700, fontSize: 13.5),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -853,7 +854,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           decoration: BoxDecoration(
             color: Neon.surfaceHi,
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: Colors.white24),
+            border: Border.all(color: Neon.white24),
           ),
           child: Row(
             children: [
@@ -862,10 +863,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   final next = (value - step).clamp(min, max);
                   onChanged(double.parse(next.toStringAsFixed(decimals)));
                 },
-                child: const SizedBox(
+                child: SizedBox(
                   width: 32,
                   height: 40,
-                  child: Icon(Icons.remove, size: 16, color: Colors.white70),
+                  child: Icon(Icons.remove, size: 16, color: Neon.white70),
                 ),
               ),
               Expanded(
@@ -874,8 +875,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: Text(
                     '$prefix$formatted',
                     textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: Neon.white,
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
                     ),
@@ -887,10 +888,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   final next = (value + step).clamp(min, max);
                   onChanged(double.parse(next.toStringAsFixed(decimals)));
                 },
-                child: const SizedBox(
+                child: SizedBox(
                   width: 32,
                   height: 40,
-                  child: Icon(Icons.add, size: 16, color: Colors.white70),
+                  child: Icon(Icons.add, size: 16, color: Neon.white70),
                 ),
               ),
             ],
@@ -906,12 +907,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
       decoration: BoxDecoration(
         color: Neon.surface,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.white12),
+        border: Border.all(color: Neon.white12),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'Parâmetros Ativos em Execução:',
             style: TextStyle(color: Neon.textDim, fontSize: 11.5, fontWeight: FontWeight.bold),
           ),
@@ -956,9 +957,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.03),
+        color: Neon.white.withValues(alpha: 0.03),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.white10),
+        border: Border.all(color: Neon.white10),
       ),
       child: Column(
         children: [
@@ -966,7 +967,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             fit: BoxFit.scaleDown,
             child: Text(
               title,
-              style: const TextStyle(color: Neon.textDim, fontSize: 10, fontWeight: FontWeight.bold),
+              style: TextStyle(color: Neon.textDim, fontSize: 10, fontWeight: FontWeight.bold),
             ),
           ),
           const SizedBox(height: 4),
@@ -976,7 +977,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Text(ruim, style: const TextStyle(color: Color(0xFFEF4444), fontSize: 11, fontWeight: FontWeight.w800)),
-                const Text(' / ', style: TextStyle(color: Colors.white24, fontSize: 11)),
+                Text(' / ', style: TextStyle(color: Neon.white24, fontSize: 11)),
                 Text(bom, style: const TextStyle(color: Color(0xFF22C55E), fontSize: 11, fontWeight: FontWeight.w800)),
               ],
             ),
@@ -990,27 +991,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.04),
+        color: Neon.white.withValues(alpha: 0.04),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white12),
+        border: Border.all(color: Neon.white12),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
               Icon(Icons.palette_outlined, color: Neon.cyan, size: 20),
               SizedBox(width: 8),
               Expanded(
                 child: Text(
                   'Preferências de Cores da Tarja',
-                  style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w800),
+                  style: TextStyle(color: Neon.white, fontSize: 14, fontWeight: FontWeight.w800),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'Selecione os parâmetros que acionam cada cor de fundo na tarja:',
             style: TextStyle(color: Neon.textDim, fontSize: 12),
           ),
@@ -1041,7 +1042,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                 ),
                 const SizedBox(height: 4),
-                const Text(
+                Text(
                   'Fica vermelha se qualquer um destes parâmetros estiver abaixo do limite mínimo:',
                   style: TextStyle(color: Neon.textDim, fontSize: 11),
                 ),
@@ -1130,7 +1131,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                 ),
                 const SizedBox(height: 4),
-                const Text(
+                Text(
                   'Critérios que mantêm a corrida em status regular caso não seja Vermelha:',
                   style: TextStyle(color: Neon.textDim, fontSize: 11),
                 ),
@@ -1219,7 +1220,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                 ),
                 const SizedBox(height: 4),
-                const Text(
+                Text(
                   'Fica verde quando todos os parâmetros selecionados atingirem o nível Bom:',
                   style: TextStyle(color: Neon.textDim, fontSize: 11),
                 ),
@@ -1291,27 +1292,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.04),
+        color: Neon.white.withValues(alpha: 0.04),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: const Color(0xFFA855F7).withValues(alpha: 0.35)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
               Icon(Icons.block_rounded, color: Color(0xFFA855F7), size: 20),
               SizedBox(width: 8),
               Expanded(
                 child: Text(
                   'Destaque para Locais Indesejados',
-                  style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w800),
+                  style: TextStyle(color: Neon.white, fontSize: 14, fontWeight: FontWeight.w800),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'Como exibir a tarja quando o destino ou busca estiver nos locais indesejados:',
             style: TextStyle(color: Neon.textDim, fontSize: 12),
           ),
@@ -1332,7 +1333,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       color: !isBorder ? const Color(0xFF7C3AED).withValues(alpha: 0.3) : Neon.surfaceHi,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                        color: !isBorder ? const Color(0xFFC084FC) : Colors.white12,
+                        color: !isBorder ? const Color(0xFFC084FC) : Neon.white12,
                         width: !isBorder ? 2 : 1,
                       ),
                     ),
@@ -1344,13 +1345,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           'Fundo Roxo',
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            color: !isBorder ? Colors.white : Neon.textDim,
+                            color: !isBorder ? Neon.white : Neon.textDim,
                             fontWeight: FontWeight.w800,
                             fontSize: 12,
                           ),
                         ),
                         const SizedBox(height: 2),
-                        const Text(
+                        Text(
                           '(Padrão)',
                           style: TextStyle(color: Neon.textDim, fontSize: 10),
                         ),
@@ -1374,7 +1375,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       color: isBorder ? const Color(0xFF7C3AED).withValues(alpha: 0.2) : Neon.surfaceHi,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                        color: isBorder ? const Color(0xFFC084FC) : Colors.white12,
+                        color: isBorder ? const Color(0xFFC084FC) : Neon.white12,
                         width: isBorder ? 2 : 1,
                       ),
                     ),
@@ -1386,13 +1387,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           'Contorno Roxo',
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            color: isBorder ? Colors.white : Neon.textDim,
+                            color: isBorder ? Neon.white : Neon.textDim,
                             fontWeight: FontWeight.w800,
                             fontSize: 12,
                           ),
                         ),
                         const SizedBox(height: 2),
-                        const Text(
+                        Text(
                           '(Borda grossa 4dp)',
                           style: TextStyle(color: Neon.textDim, fontSize: 10),
                         ),
@@ -1413,7 +1414,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.04),
+        color: Neon.white.withValues(alpha: 0.04),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.35)),
       ),
@@ -1423,7 +1424,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Expanded(
+              Expanded(
                 child: Row(
                   children: [
                     Icon(Icons.timer_outlined, color: Color(0xFFF59E0B), size: 20),
@@ -1431,7 +1432,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     Flexible(
                       child: Text(
                         'Tempo até o Embarque (inDrive)',
-                        style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w800),
+                        style: TextStyle(color: Neon.white, fontSize: 13.5, fontWeight: FontWeight.w800),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -1454,7 +1455,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'Limite de deslocamento até o passageiro. Ao exceder, a tarja alerta conforme configurado:',
             style: TextStyle(color: Neon.textDim, fontSize: 12),
           ),
@@ -1462,7 +1463,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           SliderTheme(
             data: SliderTheme.of(context).copyWith(
               activeTrackColor: const Color(0xFFF59E0B),
-              inactiveTrackColor: Colors.white12,
+              inactiveTrackColor: Neon.white12,
               thumbColor: const Color(0xFFF59E0B),
               overlayColor: const Color(0xFFF59E0B).withValues(alpha: 0.2),
             ),
@@ -1479,7 +1480,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               },
             ),
           ),
-          const Row(
+          Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text('3 min', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
@@ -1488,16 +1489,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   '10 min (Padrão)',
                   textAlign: TextAlign.center,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: Colors.white70, fontSize: 9.5, fontWeight: FontWeight.bold),
+                  style: TextStyle(color: Neon.white70, fontSize: 9.5, fontWeight: FontWeight.bold),
                 ),
               ),
               Text('20 min', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
             ],
           ),
           const SizedBox(height: 14),
-          const Text(
+          Text(
             'Efeito ao Exceder o Tempo de Embarque:',
-            style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+            style: TextStyle(color: Neon.white, fontSize: 12, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 8),
           Row(
@@ -1516,7 +1517,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       color: !isBorder ? const Color(0xFF78350F).withValues(alpha: 0.6) : Neon.surfaceHi,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                        color: !isBorder ? const Color(0xFFF59E0B) : Colors.white12,
+                        color: !isBorder ? const Color(0xFFF59E0B) : Neon.white12,
                         width: !isBorder ? 2 : 1,
                       ),
                     ),
@@ -1528,13 +1529,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           'Fundo Marrom',
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            color: !isBorder ? Colors.white : Neon.textDim,
+                            color: !isBorder ? Neon.white : Neon.textDim,
                             fontWeight: FontWeight.w800,
                             fontSize: 12,
                           ),
                         ),
                         const SizedBox(height: 2),
-                        const Text(
+                        Text(
                           '(Padrão)',
                           style: TextStyle(color: Neon.textDim, fontSize: 10),
                         ),
@@ -1558,7 +1559,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       color: isBorder ? const Color(0xFF78350F).withValues(alpha: 0.3) : Neon.surfaceHi,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                        color: isBorder ? const Color(0xFFF59E0B) : Colors.white12,
+                        color: isBorder ? const Color(0xFFF59E0B) : Neon.white12,
                         width: isBorder ? 2 : 1,
                       ),
                     ),
@@ -1570,13 +1571,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           'Contorno Marrom',
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            color: isBorder ? Colors.white : Neon.textDim,
+                            color: isBorder ? Neon.white : Neon.textDim,
                             fontWeight: FontWeight.w800,
                             fontSize: 12,
                           ),
                         ),
                         const SizedBox(height: 2),
-                        const Text(
+                        Text(
                           '(Borda grossa 4dp)',
                           style: TextStyle(color: Neon.textDim, fontSize: 10),
                         ),
@@ -1597,21 +1598,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.04),
+        color: Neon.white.withValues(alpha: 0.04),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: on ? Neon.cyan.withValues(alpha: 0.6) : Colors.white12),
+        border: Border.all(color: on ? Neon.cyan.withValues(alpha: 0.6) : Neon.white12),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(Icons.tablet_android, color: Neon.cyan, size: 20),
+              Icon(Icons.tablet_android, color: Neon.cyan, size: 20),
               const SizedBox(width: 8),
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Tablet em Tela Dividida',
-                  style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w800),
+                  style: TextStyle(color: Neon.white, fontSize: 13.5, fontWeight: FontWeight.w800),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -1627,7 +1628,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
           const SizedBox(height: 4),
-          const Text(
+          Text(
             'Ative se você usa o app da plataforma em tela dividida (ex: tablet com navegação ao lado). '
             'Permite ler cards de oferta que ultrapassam o espaço da janela da plataforma, '
             'como ofertas que chegam durante uma corrida em andamento.',
@@ -1642,13 +1643,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _buildConfigSection() => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Row(children: [
+          Row(children: [
             Icon(Icons.settings_rounded, color: Neon.cyan, size: 22),
             SizedBox(width: 8),
             Text('CONFIGURAÇÕES',
-                style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w900, letterSpacing: 1.3)),
+                style: TextStyle(color: Neon.white, fontSize: 16, fontWeight: FontWeight.w900, letterSpacing: 1.3)),
           ]),
           const SizedBox(height: 12),
+          // Aparência: tema do app (vale na hora, não precisa salvar)
+          _buildThemeCard(),
+          const SizedBox(height: 14),
           // Modo Tablet / Tela Dividida (leitura de cards que ultrapassam a janela da plataforma)
           _buildTabletSplitModeCard(),
           const SizedBox(height: 14),
@@ -1673,7 +1677,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               label: const Text('SALVAR CONFIGURAÇÕES', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1)),
               style: ElevatedButton.styleFrom(
                 backgroundColor: Neon.cyan,
-                foregroundColor: Colors.black,
+                foregroundColor: Neon.onAccent,
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               ),
@@ -1681,6 +1685,57 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
       );
+
+  Widget _buildThemeCard() => _cardBox(
+        accent: Neon.magenta,
+        children: [
+          _cardTitle(Icons.palette_outlined, Neon.magenta, 'APARÊNCIA'),
+          const SizedBox(height: 10),
+          for (final t in AppTheme.values) _themeOption(t),
+        ],
+      );
+
+  Widget _themeOption(AppTheme t) {
+    final p = Palette.of(t);
+    final selected = Neon.theme == t;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: selected ? null : () => setAppTheme(context, t),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: p.bg,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: selected ? Neon.cyan : Neon.white24, width: selected ? 2 : 1),
+          ),
+          child: Row(children: [
+            for (final c in [p.surface, p.cyan, p.magenta, p.lime])
+              Container(
+                width: 18,
+                height: 18,
+                margin: const EdgeInsets.only(right: 4),
+                decoration: BoxDecoration(
+                  color: c,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: p.text.withValues(alpha: 0.25)),
+                ),
+              ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(t == AppTheme.neon ? '${t.label} (padrão)' : t.label,
+                    style: TextStyle(color: p.text, fontWeight: FontWeight.w800, fontSize: 14)),
+                Text(t.hint, style: TextStyle(color: p.textDim, fontSize: 11.5)),
+              ]),
+            ),
+            if (selected) Icon(Icons.check_circle, color: p.cyan, size: 22),
+          ]),
+        ),
+      ),
+    );
+  }
 
   void _updateSettings(AppSettings updated) {
     setState(() => _s = updated);
@@ -1690,7 +1745,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _cardBox({required Color accent, required List<Widget> children}) => Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.04),
+          color: Neon.white.withValues(alpha: 0.04),
           borderRadius: BorderRadius.circular(12),
           border: Border.all(color: accent.withValues(alpha: 0.5)),
         ),
@@ -1702,7 +1757,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Icon(icon, color: color, size: 20),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(title, style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w800)),
+            child: Text(title, style: TextStyle(color: Neon.white, fontSize: 13.5, fontWeight: FontWeight.w800)),
           ),
         ],
       );
@@ -1713,7 +1768,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       children: [
         _cardTitle(Icons.devices_rounded, Neon.lime, 'Aparelho Conectado e GPS'),
         const SizedBox(height: 4),
-        const Text(
+        Text(
           'Tablet e celular se falam pelo Wi-Fi (mesma rede ou tablet no roteador do celular) ou pelo Bluetooth '
           '(aparelhos pareados). No Automático, usa o que responder. Endereços enviados abrem o GPS do celular, '
           'que aparece no Android Auto.',
@@ -1725,9 +1780,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           contentPadding: EdgeInsets.zero,
           dense: true,
           activeTrackColor: Neon.lime,
-          title: const Text('Tablet + celular pareado',
-              style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w800)),
-          subtitle: const Text(
+          title: Text('Tablet + celular pareado',
+              style: TextStyle(color: Neon.white, fontSize: 13, fontWeight: FontWeight.w800)),
+          subtitle: Text(
             'Ligue no TABLET. Ao aceitar uma corrida, os endereços (embarque, paradas, destino) vão ao celular, '
             'que abre um popup com um botão por endereço para o GPS (multimídia do carro). Corridas aceitas '
             'durante a atual ficam na fila; cancelada, sai da fila. O Street View também abre no celular.',
@@ -1739,8 +1794,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
         const SizedBox(height: 10),
-        const Text('Conexão entre os aparelhos',
-            style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700)),
+        Text('Conexão entre os aparelhos',
+            style: TextStyle(color: Neon.white70, fontSize: 12, fontWeight: FontWeight.w700)),
         const SizedBox(height: 4),
         Wrap(spacing: 8, children: [
           ChoiceChip(
@@ -1760,7 +1815,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ]),
         const SizedBox(height: 10),
-        const Text('GPS padrão', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700)),
+        Text('GPS padrão', style: TextStyle(color: Neon.white70, fontSize: 12, fontWeight: FontWeight.w700)),
         const SizedBox(height: 4),
         Wrap(spacing: 8, children: [
           ChoiceChip(
@@ -1775,7 +1830,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ]),
         const SizedBox(height: 10),
-        const Text('Botões de mapa mostram', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700)),
+        Text('Botões de mapa mostram', style: TextStyle(color: Neon.white70, fontSize: 12, fontWeight: FontWeight.w700)),
         const SizedBox(height: 4),
         Wrap(spacing: 8, children: [
           ChoiceChip(
@@ -1790,8 +1845,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ]),
         const SizedBox(height: 10),
-        const Text('Botões de mapa (notificações e histórico) abrem',
-            style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700)),
+        Text('Botões de mapa (notificações e histórico) abrem',
+            style: TextStyle(color: Neon.white70, fontSize: 12, fontWeight: FontWeight.w700)),
         const SizedBox(height: 4),
         Wrap(spacing: 8, children: [
           ChoiceChip(
@@ -1815,9 +1870,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           contentPadding: EdgeInsets.zero,
           dense: true,
           activeTrackColor: Neon.lime,
-          title: const Text('Enviar endereços da corrida aceita ao outro aparelho',
-              style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700)),
-          subtitle: const Text('Abre lá o popup com os botões de cada endereço para o GPS.',
+          title: Text('Enviar endereços da corrida aceita ao outro aparelho',
+              style: TextStyle(color: Neon.white70, fontSize: 12, fontWeight: FontWeight.w700)),
+          subtitle: Text('Abre lá o popup com os botões de cada endereço para o GPS.',
               style: TextStyle(color: Neon.textDim, fontSize: 11.5)),
           value: _s.autoGpsBridge,
           onChanged: (v) => _updateSettings(_s.copyWith(autoGpsBridge: v)),
@@ -1872,7 +1927,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Text(
           'Depois de ${_s.idlePopupMinutes} min sem corridas, abre um popup para informar o local de maior demanda '
           'e enviar ao GPS do celular.',
-          style: const TextStyle(color: Neon.textDim, fontSize: 12),
+          style: TextStyle(color: Neon.textDim, fontSize: 12),
         ),
         if (_s.idlePopupEnabled) ...[
           Slider(
@@ -1890,9 +1945,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             value: _s.idlePopupRepeat,
             activeTrackColor: Neon.amber,
             onChanged: (v) => _updateSettings(_s.copyWith(idlePopupRepeat: v)),
-            title: const Text('Reabrir se continuar sem corridas', style: TextStyle(color: Colors.white, fontSize: 13)),
+            title: Text('Reabrir se continuar sem corridas', style: TextStyle(color: Neon.white, fontSize: 13)),
             subtitle: Text('Se fechar o popup, um novo aparece a cada ${_s.idlePopupMinutes} min',
-                style: const TextStyle(color: Neon.textDim, fontSize: 11.5)),
+                style: TextStyle(color: Neon.textDim, fontSize: 11.5)),
           ),
         ],
       ],
@@ -1904,28 +1959,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.04),
+        color: Neon.white.withValues(alpha: 0.04),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: Neon.cyan.withValues(alpha: 0.35)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
               Icon(Icons.sync_rounded, color: Neon.cyan, size: 20),
               SizedBox(width: 8),
               Expanded(
                 child: Text(
                   'Sincronização entre Aparelhos',
-                  style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w800),
+                  style: TextStyle(color: Neon.white, fontSize: 13.5, fontWeight: FontWeight.w800),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
             ],
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'Mescla o histórico entre o celular e tablet no carro sem duplicar registros:',
             style: TextStyle(color: Neon.textDim, fontSize: 12),
           ),
@@ -1946,7 +2001,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       color: isBt ? Neon.cyan.withValues(alpha: 0.22) : Neon.surfaceHi,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                        color: isBt ? Neon.cyan : Colors.white12,
+                        color: isBt ? Neon.cyan : Neon.white12,
                         width: isBt ? 2 : 1,
                       ),
                     ),
@@ -1958,13 +2013,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           'Bluetooth',
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            color: isBt ? Colors.white : Neon.textDim,
+                            color: isBt ? Neon.white : Neon.textDim,
                             fontWeight: FontWeight.w800,
                             fontSize: 12,
                           ),
                         ),
                         const SizedBox(height: 2),
-                        const Text(
+                        Text(
                           '(Offline / Pareado)',
                           style: TextStyle(color: Neon.textDim, fontSize: 9.5),
                         ),
@@ -1988,7 +2043,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       color: !isBt ? const Color(0xFF22C55E).withValues(alpha: 0.22) : Neon.surfaceHi,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                        color: !isBt ? const Color(0xFF22C55E) : Colors.white12,
+                        color: !isBt ? const Color(0xFF22C55E) : Neon.white12,
                         width: !isBt ? 2 : 1,
                       ),
                     ),
@@ -2000,13 +2055,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           'Wi-Fi Local',
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            color: !isBt ? Colors.white : Neon.textDim,
+                            color: !isBt ? Neon.white : Neon.textDim,
                             fontWeight: FontWeight.w800,
                             fontSize: 12,
                           ),
                         ),
                         const SizedBox(height: 2),
-                        const Text(
+                        Text(
                           '(Roteador Celular)',
                           style: TextStyle(color: Neon.textDim, fontSize: 9.5),
                         ),
@@ -2022,38 +2077,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.03),
+                color: Neon.white.withValues(alpha: 0.03),
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.white10),
+                border: Border.all(color: Neon.white10),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.info_outline, size: 14, color: Neon.textDim),
+                      Icon(Icons.info_outline, size: 14, color: Neon.textDim),
                       const SizedBox(width: 6),
                       Text(
                         _localIp != null ? 'IP deste aparelho: $_localIp' : 'Conecte ao Wi-Fi ou Roteador',
-                        style: const TextStyle(color: Neon.cyan, fontSize: 11.5, fontWeight: FontWeight.w700),
+                        style: TextStyle(color: Neon.cyan, fontSize: 11.5, fontWeight: FontWeight.w700),
                       ),
                     ],
                   ),
                   const SizedBox(height: 6),
                   TextField(
                     controller: _peerIpController,
-                    style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                    style: TextStyle(color: Neon.white, fontSize: 12.5),
                     keyboardType: TextInputType.datetime,
                     decoration: InputDecoration(
                       isDense: true,
                       contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                       hintText: 'IP do outro aparelho (ex: 192.168.15.103)',
-                      hintStyle: const TextStyle(color: Neon.textDim, fontSize: 11.5),
+                      hintStyle: TextStyle(color: Neon.textDim, fontSize: 11.5),
                       filled: true,
-                      fillColor: Colors.black26,
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: const BorderSide(color: Colors.white24)),
-                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: const BorderSide(color: Colors.white24)),
-                      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: const BorderSide(color: Neon.cyan)),
+                      fillColor: Neon.inputFill,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: Neon.white24)),
+                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: Neon.white24)),
+                      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: Neon.cyan)),
                     ),
                     onChanged: (val) {
                       final updated = _s.copyWith(peerSyncIp: val.trim().isEmpty ? null : val.trim());
@@ -2071,7 +2126,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: OutlinedButton.icon(
               onPressed: _isSyncingNow ? null : _triggerSync,
               icon: _isSyncingNow
-                  ? const SizedBox(
+                  ? SizedBox(
                       width: 16,
                       height: 16,
                       child: CircularProgressIndicator(strokeWidth: 2, color: Neon.cyan),
@@ -2104,11 +2159,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       selectedColor: color.withValues(alpha: 0.25),
       backgroundColor: Neon.surfaceHi,
       labelStyle: TextStyle(
-        color: isSelected ? Colors.white : Neon.textDim,
+        color: isSelected ? Neon.white : Neon.textDim,
         fontSize: 12,
         fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
       ),
-      side: BorderSide(color: isSelected ? color : Colors.white12, width: isSelected ? 1.5 : 1.0),
+      side: BorderSide(color: isSelected ? color : Neon.white12, width: isSelected ? 1.5 : 1.0),
       checkmarkColor: color,
     );
   }
@@ -2116,17 +2171,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _appChip(String name, IconData icon) {
     final selected = _selectedApp == name;
     return ChoiceChip(
-      avatar: Icon(icon, size: 18, color: selected ? Colors.black : Neon.textDim),
+      avatar: Icon(icon, size: 18, color: selected ? Neon.onAccent : Neon.textDim),
       label: Text(name),
       selected: selected,
       onSelected: (_) => setState(() => _selectedApp = name),
       selectedColor: Neon.cyan,
       backgroundColor: Neon.surfaceHi,
       labelStyle: TextStyle(
-        color: selected ? Colors.black : Colors.white,
+        color: selected ? Neon.onAccent : Neon.white,
         fontWeight: FontWeight.bold,
       ),
-      side: BorderSide(color: selected ? Neon.cyan : Colors.white12),
+      side: BorderSide(color: selected ? Neon.cyan : Neon.white12),
     );
   }
 

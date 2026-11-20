@@ -170,20 +170,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         context: context,
         builder: (ctx) => AlertDialog(
           backgroundColor: Neon.surfaceHi,
-          title: const Row(
+          title: Row(
             children: [
               Icon(Icons.cloud_download, color: Color(0xFFA855F7), size: 24),
               SizedBox(width: 10),
-              Text('Restaurar Backup', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18)),
+              Text('Restaurar Backup', style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold, fontSize: 18)),
             ],
           ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'Deseja restaurar as configurações e dados deste backup?',
-                style: TextStyle(color: Colors.white70, fontSize: 13.5),
+                style: TextStyle(color: Neon.white70, fontSize: 13.5),
               ),
               const SizedBox(height: 14),
               Container(
@@ -191,23 +191,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 decoration: BoxDecoration(
                   color: Neon.surface,
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.white12),
+                  border: Border.all(color: Neon.white12),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('• Data do Backup: $dateStr', style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    Text('• Data do Backup: $dateStr', style: TextStyle(color: Neon.white, fontSize: 12.5, fontWeight: FontWeight.w600)),
                     const SizedBox(height: 4),
-                    Text('• Mapas e Zonas Cadastradas: $mapsCount', style: const TextStyle(color: Neon.cyan, fontSize: 12)),
+                    Text('• Mapas e Zonas Cadastradas: $mapsCount', style: TextStyle(color: Neon.cyan, fontSize: 12)),
                     const SizedBox(height: 4),
-                    Text('• Corridas no Histórico: ${historyList.length}', style: const TextStyle(color: Neon.lime, fontSize: 12)),
+                    Text('• Corridas no Histórico: ${historyList.length}', style: TextStyle(color: Neon.lime, fontSize: 12)),
                     const SizedBox(height: 4),
                     Text('• Prompts da IA Salvos: ${promptsList.length}', style: const TextStyle(color: Color(0xFFA855F7), fontSize: 12)),
                   ],
                 ),
               ),
               const SizedBox(height: 12),
-              const Text(
+              Text(
                 'Atenção: Os dados atuais serão substituídos pelas informações do backup.',
                 style: TextStyle(color: Neon.amber, fontSize: 11.5),
               ),
@@ -216,12 +216,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('CANCELAR', style: TextStyle(color: Neon.textDim)),
+              child: Text('CANCELAR', style: TextStyle(color: Neon.textDim)),
             ),
             ElevatedButton(
               onPressed: () => Navigator.pop(ctx, true),
               style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFA855F7)),
-              child: const Text('RESTAURAR AGORA', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+              child: Text('RESTAURAR AGORA', style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold)),
             ),
           ],
         ),
@@ -272,7 +272,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         backgroundColor: newStatus ? const Color(0xFF15803D) : const Color(0xFF374151),
         content: Row(
           children: [
-            Icon(newStatus ? Icons.check_circle_rounded : Icons.info_outline, color: Colors.white, size: 20),
+            Icon(newStatus ? Icons.check_circle_rounded : Icons.info_outline, color: Neon.white, size: 20),
             const SizedBox(width: 10),
             Text(
               newStatus ? '✓ Corrida marcada como ACEITA!' : 'Marcação de aceite removida.',
@@ -302,7 +302,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 height: 4,
                 margin: const EdgeInsets.only(bottom: 12),
                 decoration: BoxDecoration(
-                  color: Colors.white24,
+                  color: Neon.white24,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -318,18 +318,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
                 subtitle: Text(
                   item.accepted ? 'Remover status de aceita' : 'Registrar que esta corrida foi realizada',
-                  style: const TextStyle(color: Neon.textDim, fontSize: 12),
+                  style: TextStyle(color: Neon.textDim, fontSize: 12),
                 ),
                 onTap: () => Navigator.pop(ctx, 'toggle'),
               ),
-              const Divider(color: Colors.white12),
+              Divider(color: Neon.white12),
               ListTile(
-                leading: const Icon(Icons.delete_outline, color: Neon.red, size: 24),
-                title: const Text(
+                leading: Icon(Icons.delete_outline, color: Neon.red, size: 24),
+                title: Text(
                   'Excluir Corrida do Histórico',
                   style: TextStyle(color: Neon.red, fontWeight: FontWeight.bold, fontSize: 14),
                 ),
-                subtitle: const Text(
+                subtitle: Text(
                   'Remover esta corrida permanentemente do histórico',
                   style: TextStyle(color: Neon.textDim, fontSize: 12),
                 ),
@@ -349,12 +349,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (mounted) {
         ScaffoldMessenger.of(context).clearSnackBars();
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             duration: Duration(seconds: 2),
             backgroundColor: Color(0xFF991B1B),
             content: Row(
               children: [
-                Icon(Icons.delete_sweep_outlined, color: Colors.white, size: 20),
+                Icon(Icons.delete_sweep_outlined, color: Neon.white, size: 20),
                 SizedBox(width: 10),
                 Text('✓ Corrida excluída!', style: TextStyle(fontWeight: FontWeight.bold)),
               ],
@@ -372,7 +372,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         backgroundColor: Neon.surfaceHi,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
-          side: const BorderSide(color: Neon.cyan, width: 1.5),
+          side: BorderSide(color: Neon.cyan, width: 1.5),
         ),
         title: Row(
           children: [
@@ -382,16 +382,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 color: Neon.cyan.withValues(alpha: 0.15),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(Icons.new_releases_rounded, color: Neon.cyan, size: 24),
+              child: Icon(Icons.new_releases_rounded, color: Neon.cyan, size: 24),
             ),
             const SizedBox(width: 10),
-            const Expanded(
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     'O Que Há de Novo',
-                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 18),
+                    style: TextStyle(color: Neon.white, fontWeight: FontWeight.w900, fontSize: 18),
                   ),
                   Text(
                     'Novidades e melhorias do Amigão',
@@ -409,6 +409,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
+                _whatsNewItem(
+                  icon: Icons.palette_rounded,
+                  iconColor: Neon.magenta,
+                  title: 'Temas e Corrida do inDrive (v1.3.91)',
+                  description:
+                      'Configurações → Aparência: Neon (padrão), Escuro, Claro e Cappuccino (café com leite, creme e marrom). '
+                      'inDrive: a tela de corrida aceita que reaparece até o embarque não cria mais outro card, e o toque em "Viagem concluída" encerra a corrida iniciada. '
+                      'Sincronização: vale o card do aparelho que leu a corrida (o outro só completa o que falta), e cards excluídos não voltam do outro aparelho. '
+                      'Navegação da Uber: o marcador ▪ do destino fixo (regra do Send_Adress) passa a ter prioridade.',
+                ),
+                const SizedBox(height: 10),
                 _whatsNewItem(
                   icon: Icons.pin_rounded,
                   iconColor: Neon.lime,
@@ -753,7 +764,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             onPressed: () => Navigator.pop(ctx),
             style: ElevatedButton.styleFrom(
               backgroundColor: Neon.cyan,
-              foregroundColor: Colors.black,
+              foregroundColor: Neon.onAccent,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
             ),
             child: const Text('ENTENDI', style: TextStyle(fontWeight: FontWeight.w900)),
@@ -774,7 +785,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       decoration: BoxDecoration(
         color: Neon.surface,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.white10),
+        border: Border.all(color: Neon.white10),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -794,12 +805,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               children: [
                 Text(
                   title,
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                  style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold, fontSize: 13),
                 ),
                 const SizedBox(height: 3),
                 Text(
                   description,
-                  style: const TextStyle(color: Neon.textDim, fontSize: 11.5, height: 1.3),
+                  style: TextStyle(color: Neon.textDim, fontSize: 11.5, height: 1.3),
                 ),
               ],
             ),
@@ -858,20 +869,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.check_circle, color: Neon.lime, size: 24),
+                    Icon(Icons.check_circle, color: Neon.lime, size: 24),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
                         'Print Lido com Sucesso (${rec.source})',
-                        style: const TextStyle(
-                          color: Colors.white,
+                        style: TextStyle(
+                          color: Neon.white,
                           fontSize: 17,
                           fontWeight: FontWeight.w800,
                         ),
                       ),
                     ),
                     IconButton(
-                      icon: const Icon(Icons.close, color: Colors.white70),
+                      icon: Icon(Icons.close, color: Neon.white70),
                       onPressed: () => Navigator.pop(ctx),
                     ),
                   ],
@@ -891,7 +902,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   decoration: BoxDecoration(
                     color: Neon.surface,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: Colors.white10),
+                    border: Border.all(color: Neon.white10),
                   ),
                   child: Column(
                     children: [
@@ -912,7 +923,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   onPressed: () => Navigator.pop(ctx),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Neon.cyan,
-                    foregroundColor: Colors.black,
+                    foregroundColor: Neon.onAccent,
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   ),
@@ -932,12 +943,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: const TextStyle(color: Neon.textDim, fontSize: 12)),
+          Text(label, style: TextStyle(color: Neon.textDim, fontSize: 12)),
           Flexible(
             child: Text(
               val,
               textAlign: TextAlign.right,
-              style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+              style: TextStyle(color: Neon.white, fontSize: 12, fontWeight: FontWeight.w700),
             ),
           ),
         ],
@@ -972,7 +983,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await _refresh();
     if (!mounted) return;
     messenger.showSnackBar(
-      const SnackBar(
+      SnackBar(
         content: Text('Pasta de prints restaurada para o padrão da Galeria.'),
         backgroundColor: Neon.cyan,
       ),
@@ -1014,9 +1025,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             child: Row(
               children: [
-                const Icon(Icons.picture_in_picture_alt, color: Neon.cyan, size: 26),
+                Icon(Icons.picture_in_picture_alt, color: Neon.cyan, size: 26),
                 const SizedBox(width: 12),
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -1051,9 +1062,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 // 1. Opção de Salvar Prints das Ofertas
                 Row(
                   children: [
-                    const Icon(Icons.photo_library, color: Neon.lime, size: 26),
+                    Icon(Icons.photo_library, color: Neon.lime, size: 26),
                     const SizedBox(width: 12),
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -1076,14 +1087,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ],
                 ),
 
-                const Divider(color: Colors.white12, height: 20),
+                Divider(color: Neon.white12, height: 20),
 
                 // 2. Opção de Gravar Vídeo do Interior (Câmera Frontal)
                 Row(
                   children: [
                     const Icon(Icons.videocam_rounded, color: Color(0xFF38BDF8), size: 26),
                     const SizedBox(width: 12),
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -1107,8 +1118,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
 
                 if (_settings.saveScreenshots || _settings.saveVideos) ...[
-                  const Divider(color: Colors.white12, height: 20),
-                  const Text(
+                  Divider(color: Neon.white12, height: 20),
+                  Text(
                     'Local de Armazenamento (Prints e Vídeos):',
                     style: TextStyle(color: Neon.textDim, fontSize: 11.5, fontWeight: FontWeight.bold),
                   ),
@@ -1119,7 +1130,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       color: Neon.surface,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                        color: _settings.customStorageDirPath != null ? Neon.lime.withValues(alpha: 0.5) : Colors.white12,
+                        color: _settings.customStorageDirPath != null ? Neon.lime.withValues(alpha: 0.5) : Neon.white12,
                       ),
                     ),
                     child: Row(
@@ -1144,7 +1155,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               ),
                               Text(
                                 _settings.customStorageDirPath ?? 'Pictures/CoPilot/ (Pastas: Uber, 99, inDrive)',
-                                style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                                style: TextStyle(color: Neon.white, fontSize: 13, fontWeight: FontWeight.w600),
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -1160,10 +1171,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       Expanded(
                         child: ElevatedButton.icon(
                           onPressed: _pickStorageFolder,
-                          icon: const Icon(Icons.folder_open, size: 18, color: Colors.black),
-                          label: const Text(
+                          icon: Icon(Icons.folder_open, size: 18, color: Neon.onAccent),
+                          label: Text(
                             'ESCOLHER LUGAR PARA SALVAR',
-                            style: TextStyle(color: Colors.black, fontWeight: FontWeight.w800, fontSize: 12),
+                            style: TextStyle(color: Neon.onAccent, fontWeight: FontWeight.w800, fontSize: 12),
                           ),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: Neon.lime,
@@ -1178,7 +1189,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           onPressed: _resetStorageFolder,
                           style: OutlinedButton.styleFrom(
                             foregroundColor: Neon.textDim,
-                            side: const BorderSide(color: Colors.white24),
+                            side: BorderSide(color: Neon.white24),
                             padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                           ),
@@ -1195,12 +1206,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       color: Neon.surface,
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: const Column(
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           '• Organização inteligente de arquivos:',
-                          style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold),
+                          style: TextStyle(color: Neon.white, fontSize: 11.5, fontWeight: FontWeight.bold),
                         ),
                         SizedBox(height: 4),
                         Text(
@@ -1223,7 +1234,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Row(
+                Row(
                   children: [
                     Icon(Icons.cloud_sync, color: Color(0xFFA855F7), size: 26),
                     SizedBox(width: 12),
@@ -1250,10 +1261,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     Expanded(
                       child: ElevatedButton.icon(
                         onPressed: _exportBackup,
-                        icon: const Icon(Icons.backup_rounded, size: 17, color: Colors.white),
-                        label: const Text(
+                        icon: Icon(Icons.backup_rounded, size: 17, color: Neon.white),
+                        label: Text(
                           'CRIAR BACKUP (LOCAL/NUVEM)',
-                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11.5),
+                          style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold, fontSize: 11.5),
                         ),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF7C3AED),
@@ -1318,7 +1329,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           // Última Oferta Lida
           Row(
             children: [
-              const Text(
+              Text(
                 'ÚLTIMA CORRIDA LIDA',
                 style: TextStyle(
                   color: Neon.textDim,
@@ -1331,7 +1342,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               if (_history.isNotEmpty)
                 Text(
                   _history.first.source,
-                  style: const TextStyle(color: Neon.cyan, fontSize: 12, fontWeight: FontWeight.bold),
+                  style: TextStyle(color: Neon.cyan, fontSize: 12, fontWeight: FontWeight.bold),
                 ),
             ],
           ),
@@ -1342,14 +1353,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               color: Neon.surfaceHi,
               child: Column(
                 children: [
-                  const Icon(Icons.radar, color: Neon.textDim, size: 36),
+                  Icon(Icons.radar, color: Neon.textDim, size: 36),
                   const SizedBox(height: 8),
-                  const Text(
+                  Text(
                     'Nenhuma oferta lida ainda.',
-                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                    style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 4),
-                  const Text(
+                  Text(
                     'Ative o serviço de Acessibilidade e abra o app de corridas (Uber, 99 ou inDrive) para ver a tarja.',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Neon.textDim, fontSize: 12),
@@ -1361,7 +1372,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     label: const Text('Simular leitura de corrida'),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Neon.cyan,
-                      side: const BorderSide(color: Neon.cyan),
+                      side: BorderSide(color: Neon.cyan),
                     ),
                   ),
                 ],
@@ -1412,7 +1423,7 @@ class _Header extends StatelessWidget {
             border: Border.all(color: Neon.cyan, width: 2),
             boxShadow: Neon.glow(Neon.cyan),
           ),
-          child: const Icon(Icons.navigation, color: Neon.cyan),
+          child: Icon(Icons.navigation, color: Neon.cyan),
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -1424,7 +1435,7 @@ class _Header extends StatelessWidget {
                 spacing: 8,
                 runSpacing: 4,
                 children: [
-                  const Text(
+                  Text(
                     'AMIGÃO',
                     style: TextStyle(
                       fontSize: 22,
@@ -1444,7 +1455,7 @@ class _Header extends StatelessWidget {
                       ),
                       child: Text(
                         versionText!,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w800,
                           color: Neon.cyan,
@@ -1454,7 +1465,7 @@ class _Header extends StatelessWidget {
                     ),
                 ],
               ),
-              const Text('Semáforo inteligente para motoristas', style: TextStyle(color: Neon.textDim, fontSize: 12)),
+              Text('Semáforo inteligente para motoristas', style: TextStyle(color: Neon.textDim, fontSize: 12)),
             ],
           ),
         ),
@@ -1470,7 +1481,7 @@ class _Header extends StatelessWidget {
                 border: Border.all(color: Neon.cyan.withValues(alpha: 0.5), width: 1.5),
                 boxShadow: Neon.glow(Neon.cyan),
               ),
-              child: const Icon(Icons.help_outline_rounded, color: Neon.cyan, size: 20),
+              child: Icon(Icons.help_outline_rounded, color: Neon.cyan, size: 20),
             ),
           ),
       ],
@@ -1507,7 +1518,7 @@ class _StatusCard extends StatelessWidget {
                   on
                       ? 'Lendo ofertas em segundo plano sobre os apps.'
                       : 'Ative o Amigão em Acessibilidade para ler as corridas.',
-                  style: const TextStyle(color: Neon.textDim, fontSize: 12),
+                  style: TextStyle(color: Neon.textDim, fontSize: 12),
                 ),
               ],
             ),
@@ -1551,7 +1562,7 @@ class _Stat extends StatelessWidget {
           Text(
             label,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Neon.textDim, fontSize: 11),
+            style: TextStyle(color: Neon.textDim, fontSize: 11),
           ),
         ],
       ),
@@ -1716,25 +1727,25 @@ class OfferTile extends StatelessWidget {
                               const SizedBox(width: 8),
                               Text(
                                 '(${offer.source})',
-                                style: const TextStyle(color: Neon.textDim, fontSize: 12, fontWeight: FontWeight.bold),
+                                style: TextStyle(color: Neon.textDim, fontSize: 12, fontWeight: FontWeight.bold),
                               ),
                               if (timeStr.isNotEmpty) ...[
                                 const SizedBox(width: 6),
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                   decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.08),
+                                    color: Neon.white.withValues(alpha: 0.08),
                                     borderRadius: BorderRadius.circular(5),
-                                    border: Border.all(color: Colors.white12),
+                                    border: Border.all(color: Neon.white12),
                                   ),
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      const Icon(Icons.access_time_filled, size: 11, color: Neon.textDim),
+                                      Icon(Icons.access_time_filled, size: 11, color: Neon.textDim),
                                       const SizedBox(width: 3),
                                       Text(
                                         timeStr,
-                                        style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold),
+                                        style: TextStyle(color: Neon.white70, fontSize: 11, fontWeight: FontWeight.bold),
                                       ),
                                     ],
                                   ),
@@ -1823,7 +1834,7 @@ class OfferTile extends StatelessWidget {
           Text(
             '${offer.totalKm.toStringAsFixed(1)} km · ${offer.totalMin} min'
             '${offer.pickupKm > 0 ? ' (Busca: ${offer.pickupKm.toStringAsFixed(1)}km, Viagem: ${offer.tripKm.toStringAsFixed(1)}km)' : ''}',
-            style: const TextStyle(color: Neon.textDim, fontSize: 12),
+            style: TextStyle(color: Neon.textDim, fontSize: 12),
           ),
           if (offer.operatingCost != null && offer.operatingCost! > 0) ...[
             const SizedBox(height: 2),
@@ -1842,14 +1853,14 @@ class OfferTile extends StatelessWidget {
             const SizedBox(height: 4),
             Row(
               children: [
-                const Icon(Icons.edit_note_rounded, size: 14, color: Neon.magenta),
+                Icon(Icons.edit_note_rounded, size: 14, color: Neon.magenta),
                 const SizedBox(width: 4),
-                const Text('Manual', style: TextStyle(color: Neon.magenta, fontSize: 10.5, fontWeight: FontWeight.w800)),
+                Text('Manual', style: TextStyle(color: Neon.magenta, fontSize: 10.5, fontWeight: FontWeight.w800)),
                 if (offer.note != null && offer.note!.isNotEmpty) ...[
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text('· ${offer.note!}',
-                        style: const TextStyle(color: Neon.textDim, fontSize: 11), overflow: TextOverflow.ellipsis),
+                        style: TextStyle(color: Neon.textDim, fontSize: 11), overflow: TextOverflow.ellipsis),
                   ),
                 ],
               ],
@@ -1859,10 +1870,10 @@ class OfferTile extends StatelessWidget {
             const SizedBox(height: 4),
             if ((offer.pickupAddress ?? '').isNotEmpty)
               Text('○ ${offer.pickupAddress}',
-                  style: const TextStyle(color: Neon.textDim, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  style: TextStyle(color: Neon.textDim, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
             if ((offer.dropoffAddress ?? '').isNotEmpty)
               Text('● ${offer.dropoffAddress}',
-                  style: const TextStyle(color: Neon.textDim, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  style: TextStyle(color: Neon.textDim, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
             const SizedBox(height: 6),
             // Mesmos botões da notificação: MAPA EMB. e MAPA DEST. (abre o mapa/Street View do endereço)
             Row(
@@ -1885,7 +1896,7 @@ class OfferTile extends StatelessWidget {
                 borderRadius: BorderRadius.circular(6),
                 border: Border.all(color: Neon.amber.withValues(alpha: 0.5)),
               ),
-              child: const Row(
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(Icons.event_rounded, size: 12, color: Neon.amber),
@@ -1900,7 +1911,7 @@ class OfferTile extends StatelessWidget {
             Text(
               'Valor combinado R\$ ${offer.price.toStringAsFixed(2).replaceAll('.', ',')} '
               '(oferta inicial R\$ ${offer.offerPrice!.toStringAsFixed(2).replaceAll('.', ',')})',
-              style: const TextStyle(color: Neon.lime, fontSize: 11, fontWeight: FontWeight.w700),
+              style: TextStyle(color: Neon.lime, fontSize: 11, fontWeight: FontWeight.w700),
             ),
           ],
           if (offer.acceptedAt != null || offer.arrivedAt != null || offer.tripStartedAt != null || offer.tripEndedAt != null || offer.canceledAt != null) ...[
@@ -1912,7 +1923,7 @@ class OfferTile extends StatelessWidget {
             if (offer.tripStartedAt != null)
               _lifecycleRow(Icons.play_circle_fill_rounded, 'Início', offer.tripStartedAt!, offer.tripStartedVia, Neon.cyan),
             if (offer.tripEndedAt != null)
-              _lifecycleRow(Icons.flag_rounded, 'Fim', offer.tripEndedAt!, null, Colors.white70),
+              _lifecycleRow(Icons.flag_rounded, 'Fim', offer.tripEndedAt!, null, Neon.white70),
             if (offer.canceledAt != null)
               _lifecycleRow(
                 Icons.cancel_rounded,
@@ -1933,13 +1944,13 @@ class OfferTile extends StatelessWidget {
               decoration: BoxDecoration(
                 color: (offer.durationArrow == 'UP'
                         ? const Color(0xFF22C55E)
-                        : (offer.durationArrow == 'DOWN' ? const Color(0xFFEF4444) : Colors.white24))
+                        : (offer.durationArrow == 'DOWN' ? const Color(0xFFEF4444) : Neon.white24))
                     .withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(6),
                 border: Border.all(
                   color: offer.durationArrow == 'UP'
                       ? const Color(0xFF22C55E)
-                      : (offer.durationArrow == 'DOWN' ? const Color(0xFFEF4444) : Colors.white30),
+                      : (offer.durationArrow == 'DOWN' ? const Color(0xFFEF4444) : Neon.white30),
                   width: 1,
                 ),
               ),
@@ -1955,7 +1966,7 @@ class OfferTile extends StatelessWidget {
                     size: 15,
                     color: offer.durationArrow == 'UP'
                         ? const Color(0xFF4ADE80)
-                        : (offer.durationArrow == 'DOWN' ? const Color(0xFFF87171) : Colors.white70),
+                        : (offer.durationArrow == 'DOWN' ? const Color(0xFFF87171) : Neon.white70),
                   ),
                   const SizedBox(width: 5),
                   Text(
@@ -1964,7 +1975,7 @@ class OfferTile extends StatelessWidget {
                     style: TextStyle(
                       color: offer.durationArrow == 'UP'
                           ? const Color(0xFF4ADE80)
-                          : (offer.durationArrow == 'DOWN' ? const Color(0xFFF87171) : Colors.white70),
+                          : (offer.durationArrow == 'DOWN' ? const Color(0xFFF87171) : Neon.white70),
                       fontSize: 11.5,
                       fontWeight: FontWeight.w800,
                     ),
@@ -1984,12 +1995,12 @@ class OfferTile extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.navigation_rounded, size: 14, color: Neon.cyan),
+                  Icon(Icons.navigation_rounded, size: 14, color: Neon.cyan),
                   const SizedBox(width: 5),
                   Flexible(
                     child: Text(
                       'Corrida em andamento (iniciada em ${_formatDateTime(offer.tripStartedAt!)})',
-                      style: const TextStyle(color: Neon.cyan, fontSize: 11, fontWeight: FontWeight.bold),
+                      style: TextStyle(color: Neon.cyan, fontSize: 11, fontWeight: FontWeight.bold),
                       softWrap: true,
                     ),
                   ),
@@ -2052,7 +2063,7 @@ class OfferTile extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text('$label: ', style: const TextStyle(color: Neon.textDim, fontSize: 11)),
+          Text('$label: ', style: TextStyle(color: Neon.textDim, fontSize: 11)),
           Text(value, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 11.5)),
         ],
       ),
@@ -2079,16 +2090,16 @@ class _OcrScanCard extends StatelessWidget {
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: Neon.lime.withValues(alpha: 0.4)),
             ),
-            child: const Icon(Icons.add_photo_alternate, color: Neon.lime, size: 22),
+            child: Icon(Icons.add_photo_alternate, color: Neon.lime, size: 22),
           ),
           const SizedBox(width: 12),
-          const Expanded(
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   'Analisar Print da Galeria',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Colors.white),
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Neon.white),
                 ),
                 SizedBox(height: 2),
                 Text(
@@ -2103,7 +2114,7 @@ class _OcrScanCard extends StatelessWidget {
             onPressed: onAnalyze,
             style: ElevatedButton.styleFrom(
               backgroundColor: Neon.lime,
-              foregroundColor: Colors.black,
+              foregroundColor: Neon.onAccent,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
             ),

@@ -214,7 +214,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 : Neon.surfaceHi,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-              color: isSelected ? activeColor : Colors.white12,
+              color: isSelected ? activeColor : Neon.white12,
               width: isSelected ? 1.5 : 1.0,
             ),
           ),
@@ -229,7 +229,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               Text(
                 label,
                 style: TextStyle(
-                  color: isSelected ? Colors.white : Neon.textDim,
+                  color: isSelected ? Neon.white : Neon.textDim,
                   fontSize: 12,
                   fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
                 ),
@@ -240,7 +240,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 decoration: BoxDecoration(
                   color: isSelected
                       ? activeColor
-                      : Colors.white.withValues(alpha: 0.08),
+                      : Neon.white.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
@@ -248,8 +248,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   style: TextStyle(
                     color: isSelected
                         ? (activeColor.computeLuminance() > 0.4
-                            ? Colors.black
-                            : Colors.white)
+                            ? Neon.onAccent
+                            : Neon.white)
                         : Neon.textDim,
                     fontSize: 10.5,
                     fontWeight: FontWeight.w900,
@@ -299,7 +299,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 : Neon.surfaceHi,
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
-              color: isSelected ? activeColor : Colors.white12,
+              color: isSelected ? activeColor : Neon.white12,
               width: isSelected ? 1.5 : 1.0,
             ),
           ),
@@ -314,7 +314,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               Text(
                 label,
                 style: TextStyle(
-                  color: isSelected ? Colors.white : Neon.textDim,
+                  color: isSelected ? Neon.white : Neon.textDim,
                   fontSize: 12,
                   fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
                 ),
@@ -325,7 +325,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 decoration: BoxDecoration(
                   color: isSelected
                       ? activeColor
-                      : Colors.white.withValues(alpha: 0.08),
+                      : Neon.white.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
@@ -333,8 +333,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   style: TextStyle(
                     color: isSelected
                         ? (activeColor.computeLuminance() > 0.4
-                            ? Colors.black
-                            : Colors.white)
+                            ? Neon.onAccent
+                            : Neon.white)
                         : Neon.textDim,
                     fontSize: 10.5,
                     fontWeight: FontWeight.w900,
@@ -368,7 +368,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               children: [
                 Icon(
                   newStatus ? Icons.check_circle_rounded : Icons.info_outline,
-                  color: Colors.white,
+                  color: Neon.white,
                   size: 20,
                 ),
                 const SizedBox(width: 10),
@@ -409,7 +409,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   height: 4,
                   margin: const EdgeInsets.only(bottom: 12),
                   decoration: BoxDecoration(
-                    color: Colors.white24,
+                    color: Neon.white24,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
@@ -433,24 +433,24 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       item.accepted
                           ? 'Remover status de aceita'
                           : 'Registrar que esta corrida foi realizada',
-                      style: const TextStyle(color: Neon.textDim, fontSize: 12),
+                      style: TextStyle(color: Neon.textDim, fontSize: 12),
                     ),
                     onTap: () => Navigator.pop(ctx, 'toggle'),
                   ),
                 ListTile(
-                  leading: const Icon(Icons.edit_rounded,
+                  leading: Icon(Icons.edit_rounded,
                       color: Neon.cyan, size: 24),
                   title: Text(item.isBonus ? 'Editar Bônus' : 'Editar Corrida',
                       style: const TextStyle(
                           fontWeight: FontWeight.bold, fontSize: 14)),
-                  subtitle: const Text(
+                  subtitle: Text(
                       'Valor, trechos, endereços, horários e observação',
                       style: TextStyle(color: Neon.textDim, fontSize: 12)),
                   onTap: () => Navigator.pop(ctx, 'edit'),
                 ),
                 if ((item.pickupAddress ?? '').isNotEmpty)
                   ListTile(
-                    leading: const Icon(Icons.send_to_mobile_rounded,
+                    leading: Icon(Icons.send_to_mobile_rounded,
                         color: Neon.lime, size: 24),
                     title: const Text('Embarque → GPS do celular',
                         style: TextStyle(
@@ -459,12 +459,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style:
-                            const TextStyle(color: Neon.textDim, fontSize: 12)),
+                            TextStyle(color: Neon.textDim, fontSize: 12)),
                     onTap: () => Navigator.pop(ctx, 'gps_pickup'),
                   ),
                 if ((item.dropoffAddress ?? '').isNotEmpty)
                   ListTile(
-                    leading: const Icon(Icons.send_to_mobile_rounded,
+                    leading: Icon(Icons.send_to_mobile_rounded,
                         color: Neon.magenta, size: 24),
                     title: const Text('Destino → GPS do celular',
                         style: TextStyle(
@@ -473,18 +473,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style:
-                            const TextStyle(color: Neon.textDim, fontSize: 12)),
+                            TextStyle(color: Neon.textDim, fontSize: 12)),
                     onTap: () => Navigator.pop(ctx, 'gps_dropoff'),
                   ),
                 if ((item.pickupAddress ?? '').isNotEmpty ||
                     (item.dropoffAddress ?? '').isNotEmpty)
                   ListTile(
-                    leading: const Icon(Icons.streetview_rounded,
+                    leading: Icon(Icons.streetview_rounded,
                         color: Neon.amber, size: 24),
                     title: const Text('Street View no outro aparelho',
                         style: TextStyle(
                             fontWeight: FontWeight.bold, fontSize: 14)),
-                    subtitle: const Text(
+                    subtitle: Text(
                         'Abre o local de embarque no mapa do aparelho ligado',
                         style: TextStyle(color: Neon.textDim, fontSize: 12)),
                     onTap: () => Navigator.pop(ctx, 'map_peer'),
@@ -505,24 +505,24 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       style: const TextStyle(
                           fontWeight: FontWeight.bold, fontSize: 14),
                     ),
-                    subtitle: const Text('Corrida aceita que foi cancelada',
+                    subtitle: Text('Corrida aceita que foi cancelada',
                         style: TextStyle(color: Neon.textDim, fontSize: 12)),
                     onTap: () => Navigator.pop(ctx, 'cancel'),
                   ),
-                if (!item.isBonus) const Divider(color: Colors.white12),
+                if (!item.isBonus) Divider(color: Neon.white12),
                 ListTile(
-                  leading: const Icon(Icons.delete_outline,
+                  leading: Icon(Icons.delete_outline,
                       color: Neon.red, size: 24),
                   title: Text(
                     item.isBonus
                         ? 'Excluir Bônus do Histórico'
                         : 'Excluir Corrida do Histórico',
-                    style: const TextStyle(
+                    style: TextStyle(
                         color: Neon.red,
                         fontWeight: FontWeight.bold,
                         fontSize: 14),
                   ),
-                  subtitle: const Text(
+                  subtitle: Text(
                     'Remover esta corrida permanentemente do histórico',
                     style: TextStyle(color: Neon.textDim, fontSize: 12),
                   ),
@@ -591,38 +591,38 @@ class _HistoryScreenState extends State<HistoryScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Padding(
+              Padding(
                 padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
                 child: Text('Novo card no histórico',
                     style: TextStyle(
-                        color: Colors.white,
+                        color: Neon.white,
                         fontSize: 15,
                         fontWeight: FontWeight.w900)),
               ),
               ListTile(
-                leading: const Icon(Icons.local_taxi_rounded, color: Neon.cyan),
+                leading: Icon(Icons.local_taxi_rounded, color: Neon.cyan),
                 title: const Text('Corrida',
                     style: TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: const Text(
+                subtitle: Text(
                     'Valor, trechos, nota, endereços, aceite, início e fim',
                     style: TextStyle(color: Neon.textDim, fontSize: 12)),
                 onTap: () => Navigator.pop(ctx, ManualEntryType.ride),
               ),
               ListTile(
                 leading:
-                    const Icon(Icons.card_giftcard_rounded, color: Neon.amber),
+                    Icon(Icons.card_giftcard_rounded, color: Neon.amber),
                 title: const Text('Bônus da plataforma',
                     style: TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: const Text('Promoções, metas e incentivos',
+                subtitle: Text('Promoções, metas e incentivos',
                     style: TextStyle(color: Neon.textDim, fontSize: 12)),
                 onTap: () => Navigator.pop(ctx, ManualEntryType.bonus),
               ),
               ListTile(
-                leading: const Icon(Icons.document_scanner_rounded,
+                leading: Icon(Icons.document_scanner_rounded,
                     color: Neon.cyan),
                 title: const Text('Importar de print',
                     style: TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: const Text(
+                subtitle: Text(
                     'Print dos detalhes da corrida (Uber, 99, inDrive): o app lê e preenche',
                     style: TextStyle(color: Neon.textDim, fontSize: 12)),
                 onTap: () {
@@ -665,13 +665,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
         });
         ScaffoldMessenger.of(context).clearSnackBars();
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             duration: Duration(seconds: 2),
             backgroundColor: Color(0xFF991B1B),
             content: Row(
               children: [
                 Icon(Icons.delete_sweep_outlined,
-                    color: Colors.white, size: 20),
+                    color: Neon.white, size: 20),
                 SizedBox(width: 10),
                 Text('✓ Corrida excluída do histórico!',
                     style: TextStyle(fontWeight: FontWeight.bold)),
@@ -693,7 +693,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
           child: Row(
             children: [
-              const Text(
+              Text(
                 'HISTÓRICO',
                 style: TextStyle(
                   color: Neon.cyan,
@@ -704,7 +704,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               ),
               const Spacer(),
               if (_isSyncing)
-                const Padding(
+                Padding(
                   padding: EdgeInsets.symmetric(horizontal: 10),
                   child: SizedBox(
                     width: 18,
@@ -717,21 +717,21 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 IconButton(
                   onPressed: _addManualEntry,
                   tooltip: 'Adicionar card (corrida ou bônus)',
-                  icon: const Icon(Icons.add_circle_outline_rounded,
+                  icon: Icon(Icons.add_circle_outline_rounded,
                       color: Neon.lime, size: 24),
                 ),
               if (!_isSyncing)
                 IconButton(
                   onPressed: _syncHistory,
                   tooltip: 'Sincronizar com outro aparelho',
-                  icon: const Icon(Icons.sync_rounded,
+                  icon: Icon(Icons.sync_rounded,
                       color: Neon.cyan, size: 22),
                 ),
               if (_items.isNotEmpty)
                 IconButton(
                   onPressed: _clear,
                   tooltip: 'Limpar histórico',
-                  icon: const Icon(Icons.delete_outline,
+                  icon: Icon(Icons.delete_outline,
                       color: Neon.textDim, size: 22),
                 ),
             ],
@@ -755,7 +755,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   id: 'Uber',
                   label: 'Uber',
                   count: _countUber,
-                  activeColor: Colors.white,
+                  activeColor: Neon.white,
                   icon: Icons.directions_car,
                 ),
                 _buildPlatformChip(
@@ -887,9 +887,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
               decoration: BoxDecoration(
                 color: Neon.surface,
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.white10),
+                border: Border.all(color: Neon.white10),
               ),
-              child: const Row(
+              child: Row(
                 children: [
                   Icon(Icons.touch_app_outlined, size: 14, color: Neon.cyan),
                   SizedBox(width: 6),
@@ -910,7 +910,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Text('Sem ofertas registradas.',
+                      Text('Sem ofertas registradas.',
                           style: TextStyle(color: Neon.textDim)),
                       const SizedBox(height: 10),
                       TextButton.icon(
@@ -926,10 +926,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const Icon(Icons.filter_list_off_rounded,
+                          Icon(Icons.filter_list_off_rounded,
                               color: Neon.textDim, size: 40),
                           const SizedBox(height: 8),
-                          const Text(
+                          Text(
                             'Nenhuma corrida encontrada para os filtros selecionados.',
                             style: TextStyle(color: Neon.textDim, fontSize: 13),
                           ),
@@ -999,7 +999,7 @@ class BonusTile extends StatelessWidget {
               decoration: BoxDecoration(
                   color: Neon.amber.withValues(alpha: 0.18),
                   shape: BoxShape.circle),
-              child: const Icon(Icons.card_giftcard_rounded,
+              child: Icon(Icons.card_giftcard_rounded,
                   color: Neon.amber, size: 22),
             ),
             const SizedBox(width: 12),
@@ -1008,7 +1008,7 @@ class BonusTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('BÔNUS · ${bonus.source}',
-                      style: const TextStyle(
+                      style: TextStyle(
                           color: Neon.amber,
                           fontSize: 11,
                           fontWeight: FontWeight.w900,
@@ -1018,14 +1018,14 @@ class BonusTile extends StatelessWidget {
                       bonus.note?.isNotEmpty == true
                           ? bonus.note!
                           : 'Bônus da plataforma',
-                      style: const TextStyle(
-                          color: Colors.white,
+                      style: TextStyle(
+                          color: Neon.white,
                           fontSize: 14,
                           fontWeight: FontWeight.w700)),
                   const SizedBox(height: 2),
                   Text(_fmtDate(bonus.time),
                       style:
-                          const TextStyle(color: Neon.textDim, fontSize: 11.5)),
+                          TextStyle(color: Neon.textDim, fontSize: 11.5)),
                 ],
               ),
             ),
@@ -1033,13 +1033,13 @@ class BonusTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.baseline,
               textBaseline: TextBaseline.alphabetic,
               children: [
-                const Text('R\$',
+                Text('R\$',
                     style: TextStyle(
                         color: Neon.amber,
                         fontSize: 14,
                         fontWeight: FontWeight.w800)),
                 Text(value,
-                    style: const TextStyle(
+                    style: TextStyle(
                         color: Neon.amber,
                         fontSize: 26,
                         fontWeight: FontWeight.w900)),

@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../theme.dart';
+
 enum ChartKind { line, bar }
 
 class ChartPoint {
@@ -138,7 +140,7 @@ class ChartView extends StatelessWidget {
           if (spec.title.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
-              child: Text(spec.title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13)),
+              child: Text(spec.title, style: TextStyle(color: Neon.white, fontWeight: FontWeight.w800, fontSize: 13)),
             ),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -150,7 +152,7 @@ class ChartView extends StatelessWidget {
                 Row(mainAxisSize: MainAxisSize.min, children: [
                   Container(width: 10, height: 10, color: _palette[i % _palette.length]),
                   const SizedBox(width: 4),
-                  Text(spec.series[i].name, style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                  Text(spec.series[i].name, style: TextStyle(color: Neon.white70, fontSize: 11)),
                 ]),
             ]),
         ],
@@ -168,9 +170,9 @@ class _ChartPainter extends CustomPainter {
     return '${(t ~/ 60 % 24).toString().padLeft(2, '0')}:${(t % 60).toString().padLeft(2, '0')}';
   }
 
-  void _text(Canvas c, String s, Offset at, {double size = 10, Color color = Colors.white60, bool center = false, bool right = false}) {
+  void _text(Canvas c, String s, Offset at, {double size = 10, Color? color, bool center = false, bool right = false}) {
     final tp = TextPainter(
-      text: TextSpan(text: s, style: TextStyle(color: color, fontSize: size)),
+      text: TextSpan(text: s, style: TextStyle(color: color ?? Neon.white60, fontSize: size)),
       textDirection: TextDirection.ltr,
     )..layout();
     var o = at;
@@ -192,8 +194,8 @@ class _ChartPainter extends CustomPainter {
     final yLabelEvery = math.max(1, (ySteps / 12).ceil());
     double py(double v) => top + h - (v - yMin) / (yMax - yMin) * h;
 
-    final grid = Paint()..color = Colors.white12..strokeWidth = 1;
-    final axis = Paint()..color = Colors.white38..strokeWidth = 1.2;
+    final grid = Paint()..color = Neon.white12..strokeWidth = 1;
+    final axis = Paint()..color = Neon.white38..strokeWidth = 1.2;
     for (var i = 0; i <= ySteps; i++) {
       final v = yMin + i * step;
       final y = py(v);
@@ -202,8 +204,8 @@ class _ChartPainter extends CustomPainter {
     }
     canvas.drawLine(Offset(left, top), Offset(left, top + h), axis);
     canvas.drawLine(Offset(left, top + h), Offset(left + w, top + h), axis);
-    _text(canvas, spec.yLabel, const Offset(2, 0), size: 10, color: Colors.white70);
-    _text(canvas, spec.xLabel, Offset(left + w / 2, size.height - 12), size: 10, color: Colors.white70, center: true);
+    _text(canvas, spec.yLabel, const Offset(2, 0), size: 10, color: Neon.white70);
+    _text(canvas, spec.xLabel, Offset(left + w / 2, size.height - 12), size: 10, color: Neon.white70, center: true);
 
     if (spec.kind == ChartKind.bar) {
       final n = math.max(1, spec.categories.length);
@@ -218,7 +220,7 @@ class _ChartPainter extends CustomPainter {
           final x0 = left + slot * ci + slot * 0.15 + bw * si;
           final rect = Rect.fromLTRB(x0, py(p.first.y), x0 + bw, py(math.max(yMin, 0)));
           canvas.drawRect(rect, Paint()..color = _palette[si % _palette.length]);
-          _text(canvas, p.first.y.toStringAsFixed(p.first.y % 1 == 0 ? 0 : 2), Offset(x0 + bw / 2, rect.top - 13), center: true, color: Colors.white);
+          _text(canvas, p.first.y.toStringAsFixed(p.first.y % 1 == 0 ? 0 : 2), Offset(x0 + bw / 2, rect.top - 13), center: true, color: Neon.white);
         }
       }
       return;
@@ -250,11 +252,11 @@ class _ChartPainter extends CustomPainter {
       for (final p in pts) {
         final o = Offset(px(p.x), py(p.y));
         canvas.drawCircle(o, 3.5, Paint()..color = color);
-        _text(canvas, p.y.toStringAsFixed(0), Offset(o.dx, o.dy - 15), center: true, color: Colors.white, size: 9.5);
+        _text(canvas, p.y.toStringAsFixed(0), Offset(o.dx, o.dy - 15), center: true, color: Neon.white, size: 9.5);
       }
     }
   }
 
   @override
-  bool shouldRepaint(covariant _ChartPainter old) => old.spec != spec;
+  bool shouldRepaint(covariant _ChartPainter old) => true; // cores mudam com o tema
 }

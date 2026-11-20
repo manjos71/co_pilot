@@ -173,7 +173,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
         isDense: true,
         filled: true,
         fillColor: Neon.surfaceHi,
-        labelStyle: const TextStyle(color: Neon.textDim, fontSize: 13),
+        labelStyle: TextStyle(color: Neon.textDim, fontSize: 13),
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
       );
 
@@ -181,7 +181,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
     return TextFormField(
       controller: c,
       keyboardType: TextInputType.numberWithOptions(decimal: !integer),
-      style: const TextStyle(color: Colors.white),
+      style: TextStyle(color: Neon.white),
       decoration: _dec(label, suffix: suffix),
       validator: (v) {
         if ((v == null || v.trim().isEmpty)) return required ? 'Obrigatório' : null;
@@ -204,18 +204,18 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
         decoration: BoxDecoration(color: Neon.surfaceHi, borderRadius: BorderRadius.circular(10)),
         child: Row(
           children: [
-            const Icon(Icons.event_rounded, size: 18, color: Neon.cyan),
+            Icon(Icons.event_rounded, size: 18, color: Neon.cyan),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
                 '$label: ${value != null ? _fmt(value) : '—'}',
-                style: TextStyle(color: value != null ? Colors.white : Neon.textDim, fontSize: 13.5),
+                style: TextStyle(color: value != null ? Neon.white : Neon.textDim, fontSize: 13.5),
               ),
             ),
             if (clearable && value != null)
               GestureDetector(
                 onTap: () => setState(() => onChanged(null)),
-                child: const Icon(Icons.close_rounded, size: 18, color: Neon.textDim),
+                child: Icon(Icons.close_rounded, size: 18, color: Neon.textDim),
               ),
           ],
         ),
@@ -225,7 +225,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
 
   Widget _section(String title) => Padding(
         padding: const EdgeInsets.only(top: 16, bottom: 8),
-        child: Text(title, style: const TextStyle(color: Neon.cyan, fontSize: 12, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
+        child: Text(title, style: TextStyle(color: Neon.cyan, fontSize: 12, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
       );
 
   @override
@@ -264,7 +264,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
               const SizedBox(height: 10),
               TextFormField(
                 controller: _note,
-                style: const TextStyle(color: Colors.white),
+                style: TextStyle(color: Neon.white),
                 decoration: _dec('Descrição', hint: 'Ex: Promoção 20 viagens, Meta semanal'),
                 validator: (v) => (v == null || v.trim().isEmpty) ? 'Descreva o bônus' : null,
               ),
@@ -284,9 +284,9 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
               const SizedBox(height: 10),
               _numField(_rating, 'Nota do passageiro (opcional)', suffix: '★'),
               _section('ENDEREÇOS'),
-              TextFormField(controller: _pickupAddress, style: const TextStyle(color: Colors.white), decoration: _dec('Embarque')),
+              TextFormField(controller: _pickupAddress, style: TextStyle(color: Neon.white), decoration: _dec('Embarque')),
               const SizedBox(height: 10),
-              TextFormField(controller: _dropoffAddress, style: const TextStyle(color: Colors.white), decoration: _dec('Destino')),
+              TextFormField(controller: _dropoffAddress, style: TextStyle(color: Neon.white), decoration: _dec('Destino')),
               _section('CICLO DA CORRIDA'),
               _dateTile('Início', _startedAt, (d) => _startedAt = d),
               const SizedBox(height: 10),
@@ -296,11 +296,11 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
                 contentPadding: EdgeInsets.zero,
                 value: _reservation,
                 onChanged: (v) => setState(() => _reservation = v),
-                title: const Text('Corrida de reserva', style: TextStyle(color: Colors.white, fontSize: 14)),
+                title: Text('Corrida de reserva', style: TextStyle(color: Neon.white, fontSize: 14)),
               ),
               TextFormField(
                 controller: _note,
-                style: const TextStyle(color: Colors.white),
+                style: TextStyle(color: Neon.white),
                 decoration: _dec('Observação (opcional)'),
                 maxLines: 2,
               ),

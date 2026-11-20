@@ -177,12 +177,26 @@ class OfferAccessibilityService : AccessibilityService() {
                     intent.getStringExtra("stops")?.let { st ->
                         ok = store.setStops(time, st.split('|').map { it.trim() }.filter { it.isNotEmpty() }) && ok
                     }
+                    // --ez unaccept true: desfaz um aceite falso (limpa as etapas)
+                    if (intent.getBooleanExtra("unaccept", false)) {
+                        val accepted = store.history().firstOrNull { (it["time"] as? Long) == time }?.get("accepted") == true
+                        if (accepted) store.toggleAccepted(time)
+                    }
                     // --ez uncancel true: desfaz um cancelamento falso
                     if (intent.getBooleanExtra("uncancel", false)) {
                         val canceled = store.history().firstOrNull { (it["time"] as? Long) == time }?.get("canceledAt") != null
                         if (canceled) ok = !store.toggleCanceled(time) && ok
                     }
                     DiagLog.log("HISTORICO", "correção do card $time ${m.keys}${if (intent.getBooleanExtra("uncancel", false)) " +uncancel" else ""}: ${if (ok) "ok" else "não encontrado"}")
+                }
+                return
+            }
+            if (action == "ai.gcodeflow.HISTORY_DELETE") {
+                // Diagnóstico: exclui cards duplicados (vira exclusão sincronizada com o outro aparelho)
+                // adb shell am broadcast -a ai.gcodeflow.HISTORY_DELETE -p ai.gcodeflow.copilot --es times "N1,N2"
+                val times = intent.getStringExtra("times")?.split(',')?.mapNotNull { it.trim().toLongOrNull() }.orEmpty()
+                if (times.isNotEmpty()) ioExecutor.execute {
+                    for (t in times) DiagLog.log("HISTORICO", "exclusão do card $t: ${if (store.deleteHistoryItem(t)) "ok" else "não encontrado"}")
                 }
                 return
             }
@@ -342,6 +356,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 addAction("ai.gcodeflow.RIDE_TEST")
                 addAction("ai.gcodeflow.HISTORY_FIX")
                 addAction("ai.gcodeflow.HISTORY_ADD")
+                addAction("ai.gcodeflow.HISTORY_DELETE")
                 addAction("ai.gcodeflow.PROMPT_ADD")
                 addAction("ai.gcodeflow.SYNC_TEST")
                 addAction("ai.gcodeflow.CANCEL_NOTIFICATION")
@@ -1857,9 +1872,10 @@ class OfferAccessibilityService : AccessibilityService() {
             lastPostFinishSnapshot.remove(platformKey)
             // Uber: "Encerrar UberX"/"Finalizar viagem" é o botão de finalizar da própria plataforma e vale como
             // fim — a avaliação pode ser feita depois, até com o app offline (pedidos pausados), sem a tela ser
-            // vista (16/11 15:47, R$ 6,03). Só para corrida já INICIADA. inDrive "Viagem concluída": não.
-            if (source.equals("Uber", ignoreCase = true)) {
-                DiagLog.log("FIM", "$source: toque em \"$endTap\" (botão de finalizar da Uber)")
+            // vista (16/11 15:47, R$ 6,03). Só para corrida já INICIADA. inDrive "Viagem concluída" também: depois
+            // dele o inDrive pode ir direto a novos pedidos sem pedir avaliação (19/11 12:35, R$ 114).
+            if (source.equals("Uber", ignoreCase = true) || source.equals("inDrive", ignoreCase = true)) {
+                DiagLog.log("FIM", "$source: toque em \"$endTap\" (botão de finalizar da plataforma)")
                 handleTripEndedScreen(source, byTap = true)
             } else {
                 DiagLog.log("FIM", "$source: toque em \"$endTap\": aguardando o pedido de avaliação")
@@ -2525,8 +2541,18 @@ class OfferAccessibilityService : AccessibilityService() {
                 val screenAddrs = texts.map { it.trim() }.filter { t ->
                     !t.startsWith("sinet.") && t.length >= 8 && t.contains("(") && OfferParser.isLikelyAddress(t)
                 }.map { OfferParser.cleanAddress(it) }
+                // A tela de corrida aceita reaparece (voltar ao app, chat, mapa) até o embarque: se já há uma corrida
+                // aceita ativa com o mesmo embarque/destino (ou, sem endereço, o mesmo valor), é ELA — não um novo aceite
+                val active = store.findActiveAccepted("inDrive", screenAddrs.firstOrNull(),
+                    screenAddrs.drop(1).lastOrNull(), screenPrice, now)
+                if (active != null) {
+                    if (screenAddrs.size > 2) store.setStops(active, screenAddrs.subList(1, screenAddrs.size - 1))
+                    DiagLog.log("inDrive-ACEITE", "tela de corrida aceita reapareceu: mesma corrida (${Store.formatDateTime(active)}), sem novo card")
+                    return@execute
+                }
                 var item = if (screenAddrs.isNotEmpty()) {
-                    store.markAcceptedByPickup("inDrive", screenAddrs.first(), now, "tela", 15 * 60_000L)
+                    store.markAcceptedByPickup("inDrive", screenAddrs.first(), now, "tela", 15 * 60_000L,
+                        screenAddrs.drop(1).lastOrNull())
                 } else {
                     store.markAccepted("inDrive", null, now, "tela", 10 * 60_000L, prices)
                 }

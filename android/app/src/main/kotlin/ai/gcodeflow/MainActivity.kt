@@ -428,6 +428,14 @@ class MainActivity : FlutterActivity() {
                 "getSavedPrompts" -> result.success(store.getSavedPrompts())
 
                 // Últimos valores dos campos variáveis dos prompts ({litro}, {km/l}…)
+                "getAppTheme" -> result.success(
+                    getSharedPreferences("copilot", MODE_PRIVATE).getString("app_theme", "neon") ?: "neon"
+                )
+                "setAppTheme" -> {
+                    getSharedPreferences("copilot", MODE_PRIVATE).edit()
+                        .putString("app_theme", call.argument<String>("name") ?: "neon").apply()
+                    result.success(true)
+                }
                 "getPromptVars" -> result.success(
                     getSharedPreferences("copilot", MODE_PRIVATE).getString("prompt_vars", "{}") ?: "{}"
                 )

@@ -722,6 +722,20 @@ class Native {
   static Future<void> clearHistory() => _channel.invokeMethod('clearHistory');
 
   /// Últimos valores usados nos campos variáveis dos prompts: {"litro":"6,19","km/l":"11"}.
+  static Future<String?> getAppTheme() async {
+    try {
+      return await _channel.invokeMethod<String>('getAppTheme');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> setAppTheme(String name) async {
+    try {
+      await _channel.invokeMethod('setAppTheme', {'name': name});
+    } catch (_) {}
+  }
+
   static Future<Map<String, String>> getPromptVars() async {
     try {
       final raw = await _channel.invokeMethod<String>('getPromptVars') ?? '{}';
