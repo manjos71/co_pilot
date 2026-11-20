@@ -204,6 +204,14 @@ class Neon {
     }
   }
 
+  /// Cor do TEXTO do selo do semáforo: nos temas claros escurece a cor para contrastar com o fundo claro.
+  static Color semaforoText(String status) {
+    final c = forSemaforo(status);
+    if (!_p.light) return c;
+    final h = HSLColor.fromColor(c);
+    return h.withLightness((h.lightness * 0.55).clamp(0.0, 0.3)).toColor();
+  }
+
   static String labelForSemaforo(String status) {
     switch (status.toUpperCase()) {
       case 'PURPLE':

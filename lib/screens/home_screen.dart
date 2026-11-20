@@ -410,6 +410,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.traffic_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Selo do Semáforo Legível (v1.3.93)',
+                  description:
+                      'Nos temas Claro e Cappuccino, o selo do fim do card (Bom, Atenção, Ruim, Local Indesejado, Embarque Longo) usa texto escuro para contrastar.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.check_circle_rounded,
                   iconColor: Neon.okGreen,
                   title: 'Selo "Corrida Aceita" Legível (v1.3.92)',
@@ -1810,7 +1818,7 @@ class OfferTile extends StatelessWidget {
                   ),
                   child: Text(
                     statusLabel,
-                    style: TextStyle(color: statusColor, fontWeight: FontWeight.w900, fontSize: 12),
+                    style: TextStyle(color: Neon.semaforoText(offer.overallStatus), fontWeight: FontWeight.w900, fontSize: 12),
                   ),
                 ),
               ],
