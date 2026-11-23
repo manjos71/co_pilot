@@ -821,7 +821,8 @@ object OfferParser {
      * do card (ponto B), que pode não ter número (estação, shopping).
      */
     fun destinationLine(source: String, lines: List<String>): String? {
-        val clean = lines.map { it.trim().replace(Regex("""^(?:[•●·◦○]|[Oo](?=\s+[A-ZÀ-Ú]))\s*"""), "").trim() }.filter { it.isNotEmpty() }
+        // Marcador antes do destino (bolinha da 99, quadrado da Uber) que o OCR lê como "•", ".", "e", "o", "O", "-"
+        val clean = lines.map { it.trim().replace(Regex("""^(?:[•●·◦○▪■◼◾.\-–*]|[eoO](?=\s+[A-ZÀ-Ú]))\s*"""), "").trim() }.filter { it.isNotEmpty() }
         if (source.equals("inDrive", ignoreCase = true)) {
             return clean.filter { !it.startsWith("sinet.") && it.length >= 8 && it.contains("(") && isLikelyAddress(it) }
                 .lastOrNull()?.let { cleanAddress(it) }

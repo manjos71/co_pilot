@@ -182,3 +182,28 @@ class FloatingButtonDestinationTest {
             OfferParser.destinationLine("inDrive", listOf("Cancelar viagem", "Avenida Morvan Dias de Figueiredo 10211 (Vila Guilherme)", "Rua Eva, 103 (Vila Medeiros, São Paulo - Estado de São Paulo)", "Navegar")))
     }
 }
+
+/** Print do motorista (27/10): a linha que o botão deve pegar em cada plataforma. */
+class FloatingButtonScreenshotTest {
+    private val dest99 = "Comercial Esperança, Avenida Brigadeiro Faria Lima, 3250 - Jardim Adriana"
+
+    @Test
+    fun noventaENove() {
+        for (marker in listOf("• ", ". ", "e ", "o ", "O ", "")) {
+            val lines = listOf("46 m", "R. Imbituba", "$marker$dest99", "Ir", "1 min mais lento", "317 m mais longo",
+                "R. Caiva", "R. Capela do Alto", "1 min mais lento", "416 m mais longo", "R. Águas de Lindóia", "0", "km/h",
+                "3 min • 1 km", "Chegue antes de 19:26")
+            assertEquals("marcador '$marker'", dest99, OfferParser.destinationLine("99", lines))
+        }
+    }
+
+    @Test
+    fun uber() {
+        val lines = listOf("70 m", "Avenida Antônio Carlos", "▪", "Rua Manoel Herculino Cunha, 210", "Guarulhos - SP, 07131-270",
+            "Rotisseria", "Praça Lígia", "Gran Bom Esfiha Ltda", "Pizzaria Bella Conquista 2", "Navegar", "3 min", "1,2 km", "Encontro com Carlos rafael")
+        assertEquals("Rua Manoel Herculino Cunha, 210, Guarulhos - SP, 07131-270", OfferParser.destinationLine("Uber", lines))
+        // Sem o quadrado na árvore de acessibilidade: mesma linha
+        assertEquals("Rua Manoel Herculino Cunha, 210, Guarulhos - SP, 07131-270",
+            OfferParser.destinationLine("Uber", lines.filter { it != "▪" }))
+    }
+}

@@ -410,6 +410,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.place_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Botão GPS: Linha do Destino (v1.4.2)',
+                  description:
+                      'O botão pega a última linha do quadro de navegação, abaixo da manobra: na 99 a linha com a bolinha (ex.: "Comercial Esperança, Avenida Brigadeiro Faria Lima, 3250 - Jardim Adriana"); na Uber a linha do quadradinho com a cidade e o CEP (ex.: "Rua Manoel Herculino Cunha, 210, Guarulhos - SP, 07131-270"). A bolinha lida pelo OCR como ".", "e" ou "o" não atrapalha mais.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.ads_click_rounded,
                   iconColor: Neon.lime,
                   title: 'Botão Flutuante GPS no Tablet (v1.4.1)',
