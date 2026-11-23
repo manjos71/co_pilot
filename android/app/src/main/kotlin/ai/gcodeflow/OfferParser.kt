@@ -669,6 +669,27 @@ object OfferParser {
      */
     fun isPinRequest(text: String): Boolean = pinRequestRe.containsMatchIn(text.trim())
 
+    private val moneyOnlyRe = Regex("""^R\$\s?(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})$""")
+
+    /**
+     * Ganhos de HOJE na tela inicial da Uber ("Página inicial | R$ 87,39 | HOJE"). Quando sobe, a corrida com
+     * aquele valor foi paga = realizada (22/11 14:21: R$ 79,32 → R$ 87,39 = R$ 8,07). Null fora dessa tela.
+     */
+    fun uberDayEarnings(texts: List<String>): Double? {
+        val head = texts.take(4).map { it.trim() }
+        val i = head.indexOfFirst { it.equals("Página inicial", ignoreCase = true) || it.equals("Pagina inicial", ignoreCase = true) }
+        if (i < 0) return null
+        val m = moneyOnlyRe.find(texts.getOrNull(i + 1)?.trim() ?: return null) ?: return null
+        return "${m.groupValues[1].replace(".", "")}.${m.groupValues[2]}".toDoubleOrNull()
+    }
+
+    /** Nome do passageiro no pedido de PIN ("Digite o PIN de Kel" → "Kel"); null se não houver. */
+    fun pinPassengerName(text: String?): String? {
+        val t = text?.trim() ?: return null
+        return Regex("""\bpin\s+d[eoa]\s+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'\-]{1,30})""", RegexOption.IGNORE_CASE).find(t)
+            ?.groupValues?.get(1)?.takeIf { it.lowercase() !in setOf("passageiro", "passageira", "usuario", "usuário", "cliente", "seguranca", "segurança", "verificacao", "verificação") }
+    }
+
     private val ratingRequestRe = Regex(
         """avalia(?:r|e)\s+(?:o\s+|a\s+|seu\s+|sua\s+)?(?:passageir|usu[aá]ri|cliente)|^avalie\b|^avaliar\s+[oa]\b|""" +
             // Uber: "Como foi sua viagem com X?"; 99/inDrive: "Como foi a corrida/viagem"
@@ -776,8 +797,10 @@ object OfferParser {
     /** Mesmo lugar? Compara o logradouro (antes da 1ª vírgula/traço) sem acentos nem pontuação. */
     fun sameAddress(a: String?, b: String?): Boolean {
         if (a.isNullOrBlank() || b.isNullOrBlank()) return false
+        // Confusões do OCR viram a mesma letra dos dois lados: "lbirapuera" = "Ibirapuera" (22/11, inDrive R$ 53 sem
+        // casar com a oferta lida → card sem km), "Barb0sa" = "Barbosa"
         fun norm(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD)
-            .replace(Regex("""[^a-z0-9]"""), "")
+            .replace(Regex("""[^a-z0-9]"""), "").replace('l', 'i').replace('0', 'o')
         val na = norm(a); val nb = norm(b)
         if (na == nb) return true
         // Logradouro pode vir no 1º trecho ou depois do nome do local ("Comercial Esperança, Avenida …"); o card

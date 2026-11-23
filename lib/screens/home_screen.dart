@@ -410,6 +410,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.link_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Corridas Encadeadas (v1.3.98)',
+                  description:
+                      'A próxima corrida aceita durante a atual não "rouba" mais o início nem o fim da corrida em andamento. '
+                      '99: "Agradecemos" depois de concluir encerra a corrida; PIN de outro passageiro fecha a anterior e, sem oferta lida (Solicitações seguidas), cria o card para você preencher o valor; aviso genérico de cancelamento não cancela corrida já iniciada. '
+                      'Uber: os ganhos de hoje na tela inicial confirmam a corrida paga pelo valor; o fim sem início vai para a corrida que chegou ao embarque. '
+                      'inDrive: oferta com "l" no lugar de "I" (OCR) casa com o aceite e o card fica com o km. Diário guarda o dia inteiro.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.smart_button_rounded,
                   iconColor: Neon.cyan,
                   title: 'Botões Marrons com Fonte Clara (v1.3.97)',

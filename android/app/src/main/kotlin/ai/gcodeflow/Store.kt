@@ -428,14 +428,84 @@ class Store(context: Context) {
             // 2º: sem nenhuma iniciada (início não detectado), só a corrida comum aceita MAIS RECENTE — se ela já
             // terminou ou foi cancelada, nada (antes descia para aceites antigos: R$ 100, 16/11 10:00:20); e só
             // com aceite de até 2h.
+            // Entre as aceitas ativas (até a primeira já encerrada/cancelada), a que CHEGOU ao embarque vem antes
+            // da recém-aceita: corrida encadeada da Uber (22/11 14:16, o fim da R$ 66,31 — chegada 13:20, início
+            // não visto — caiu na R$ 8,07 aceita 8 min antes).
+            var newest: JSONObject? = null
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
                 if (!candidate(o) || o.optBoolean("reservation", false)) continue
-                if (done(o, "tripEndedAt") || done(o, "canceledAt")) return null
+                if (done(o, "tripEndedAt") || done(o, "canceledAt")) break
                 val acceptedAt = if (done(o, "acceptedAt")) o.optLong("acceptedAt") else o.optLong("time", 0L)
-                return if (atMs - acceptedAt <= 2 * 3600_000L) o else null
+                if (atMs - acceptedAt > 2 * 3600_000L) break
+                if (newest == null) newest = o
+                if (done(o, "arrivedAt")) return o
             }
-            return null
+            return newest
+        }
+
+        /**
+         * Corrida PAGA pelo aumento dos ganhos do dia ([delta]): a aceita (até 3 h), não cancelada, com o mesmo valor.
+         * Prefere a ainda sem fim. Pura, para teste.
+         */
+        fun pickByEarningsDelta(arr: JSONArray, source: String, delta: Double, atMs: Long): JSONObject? {
+            fun done(o: JSONObject, k: String) = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
+            var endedMatch: JSONObject? = null
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                if (!o.optString("source", "").equals(source, ignoreCase = true) || !o.optBoolean("accepted", false)) continue
+                if (atMs - o.optLong("time", 0L) > 3 * 3600_000L) break
+                if (done(o, "canceledAt") || kotlin.math.abs(o.optDouble("price", 0.0) - delta) > 0.02) continue
+                if (!done(o, "tripEndedAt")) return o
+                if (endedMatch == null) endedMatch = o
+            }
+            return endedMatch
+        }
+
+        /** Mesmo passageiro? "Dougl" e "Douglas" (PIN lido em partes) contam como o mesmo. */
+        fun samePassenger(a: String?, b: String?): Boolean {
+            if (a.isNullOrBlank() || b.isNullOrBlank()) return false
+            val x = a.trim().lowercase(); val y = b.trim().lowercase()
+            return x.startsWith(y) || y.startsWith(x)
+        }
+
+        /**
+         * Qual corrida um INÍCIO marca. Pura, para teste. Retorna (alvo, corridaAbertaAFechar):
+         * - Já existe corrida INICIADA e aberta (sem fim/cancelamento, início há até 3 h): um sinal FRACO (tela de
+         *   corrida em andamento) é dessa corrida → nada a iniciar (22/11, 99 11:48/12:12/16:18/17:28: a tela da
+         *   corrida atual marcava início na encadeada recém-aceita e a avaliação encerrava a corrida errada). Um
+         *   sinal FORTE de OUTRO passageiro (PIN com outro nome, toque em "Iniciar" da Uber) prova que a aberta
+         *   terminou: ela é devolvida para fechar.
+         * - Alvo: a aceita mais recente ainda não iniciada (até a primeira iniciada/encerrada/cancelada).
+         */
+        fun pickTripToStart(arr: JSONArray, source: String, atMs: Long, strong: Boolean, passenger: String?): Pair<JSONObject?, JSONObject?> {
+            fun done(o: JSONObject, k: String) = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
+            var open: JSONObject? = null
+            var target: JSONObject? = null
+            var blocked = false
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                if (!o.optString("source", "").equals(source, ignoreCase = true) || !o.optBoolean("accepted", false)) continue
+                if (o.optBoolean("reservation", false)) continue
+                if (atMs - o.optLong("time", 0L) > 3 * 3600_000L) break
+                val closed = done(o, "tripEndedAt") || done(o, "canceledAt")
+                if (done(o, "tripStartedAt") && !closed) {
+                    if (open == null && atMs - o.optLong("tripStartedAt") <= 3 * 3600_000L) open = o
+                    blocked = true
+                    continue
+                }
+                if (closed) { blocked = true; continue }
+                if (!blocked && target == null) target = o
+            }
+            if (open != null) {
+                if (!strong) return null to null
+                // Mesmo passageiro (PIN repetido): é a corrida aberta, nada a fazer
+                if (passenger != null && samePassenger(open.optString("passengerName", ""), passenger)) return null to null
+                // Início visto há menos de 2 min: é a mesma corrida (toque repetido / confirmação), não a seguinte
+                if (atMs - open.optLong("tripStartedAt") < 2 * 60_000L) return null to null
+                return target to open
+            }
+            return target to null
         }
 
 
@@ -678,6 +748,98 @@ class Store(context: Context) {
      * aceita mais antiga ainda não iniciada (reservas podem ser aceitas dias antes — até 14 dias).
      * Nunca marca uma oferta recusada como aceita. Retorna o "time" da corrida iniciada, ou null.
      */
+    /**
+     * Ganhos do dia da plataforma lidos na tela inicial. Subiu → a corrida com o valor do aumento foi realizada:
+     * encerra-a se ainda estava aberta (início inferido se não visto). Retorna (delta, time da corrida) quando subiu.
+     */
+    @Synchronized
+    fun onDayEarnings(source: String, value: Double, atMs: Long = System.currentTimeMillis()): Pair<Double, Long?>? {
+        val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date(atMs))
+        val key = "earn_" + source.lowercase()
+        val prevDay = prefs.getString(key + "_day", null)
+        val prev = prefs.getFloat(key + "_value", -1f).toDouble()
+        prefs.edit().putString(key + "_day", day).putFloat(key + "_value", value.toFloat()).apply()
+        if (prevDay != day || prev < 0.0 || value - prev < 0.01) return null
+        val delta = Math.round((value - prev) * 100.0) / 100.0
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        val o = pickByEarningsDelta(arr, source, delta, atMs) ?: return delta to null
+        if (o.has("tripEndedAt") && !o.isNull("tripEndedAt") && o.optLong("tripEndedAt", 0L) > 0L) {
+            o.put("paidConfirmedAt", atMs)
+            saveHistory(arr)
+            return delta to o.optLong("time")
+        }
+        if (o.isNull("tripStartedAt") || o.optLong("tripStartedAt", 0L) == 0L) {
+            val arrived = if (o.isNull("arrivedAt")) 0L else o.optLong("arrivedAt", 0L)
+            val st = if (arrived > 0L) arrived else o.optLong("acceptedAt", o.optLong("time"))
+            o.put("tripStartedAt", st).put("tripStartedAtText", formatDateTime(st)).put("tripStartedVia", "inferido")
+        }
+        closeInferred(o, atMs, "ganhos do dia +R$ ${"%.2f".format(delta)}")
+        o.put("paidConfirmedAt", atMs)
+        saveHistory(arr)
+        return delta to o.optLong("time")
+    }
+
+    /** Resultado do início: corrida iniciada, corrida anterior encerrada por inferência e corrida criada sem oferta. */
+    data class StartResult(val started: Long?, val closedPrevious: Long?, val created: Boolean)
+
+    /**
+     * INÍCIO com regra de corrida encadeada (ver [pickTripToStart]). [strong]: PIN / toque em "Iniciar"; [passenger]:
+     * nome do PIN. PIN sem corrida aceita a iniciar = corrida encadeada sem oferta lida ("Solicitações seguidas" da 99,
+     * 22/11 Danie e Áurea): cria o card para a corrida contar, com valor a preencher.
+     */
+    @Synchronized
+    fun markTripStartedChained(source: String, atMs: Long, via: String, strong: Boolean, passenger: String?): StartResult {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        val (target, open) = pickTripToStart(arr, source, atMs, strong, passenger)
+        var closed: Long? = null
+        if (open != null) {
+            closeInferred(open, atMs, "início da corrida seguinte")
+            closed = open.optLong("time")
+        }
+        if (target == null) {
+            if (closed != null) saveHistory(arr)
+            // Sem passageiro (tela/toque): regra antiga, que também cobre reservas — só sem corrida aberta
+            if (!strong || passenger == null) {
+                val started = if (open == null) markTripStarted(source, atMs, via) else null
+                return StartResult(started, closed, false)
+            }
+            // PIN repetido do mesmo passageiro (já iniciado): nada a criar
+            if (isRecentStartedSame(arr, source, passenger, atMs)) return StartResult(null, closed, false)
+            val card = JSONObject()
+                .put("time", atMs).put("source", source).put("type", "ride").put("auto", true).put("entryType", "offer")
+                .put("price", 0.0).put("accepted", true).put("acceptedAt", atMs).put("acceptedAtText", formatDateTime(atMs))
+                .put("acceptedVia", "PIN sem oferta").put("tripStartedAt", atMs).put("tripStartedAtText", formatDateTime(atMs))
+                .put("tripStartedVia", via).put("passengerName", passenger)
+                .put("note", "Corrida encadeada sem oferta lida (PIN de $passenger) — preencha o valor")
+            val out = JSONArray().put(card)
+            for (i in 0 until arr.length()) out.put(arr.get(i))
+            saveHistory(out)
+            return StartResult(atMs, closed, true)
+        }
+        target.put("tripStartedAt", atMs).put("tripStartedAtText", formatDateTime(atMs)).put("tripStartedVia", via)
+        if (passenger != null) target.put("passengerName", passenger)
+        saveHistory(arr)
+        return StartResult(target.optLong("time"), closed, false)
+    }
+
+    private fun isRecentStartedSame(arr: JSONArray, source: String, passenger: String?, atMs: Long): Boolean {
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (!o.optString("source", "").equals(source, ignoreCase = true)) continue
+            val st = if (o.isNull("tripStartedAt")) 0L else o.optLong("tripStartedAt", 0L)
+            if (st > 0L && atMs - st < 3 * 3600_000L && samePassenger(o.optString("passengerName", ""), passenger)) return true
+        }
+        return false
+    }
+
+    /** Fecha uma corrida aberta por inferência (a seguinte começou): conta como realizada, marcada como inferida. */
+    private fun closeInferred(o: JSONObject, atMs: Long, why: String) {
+        val acceptedAt = if (!o.isNull("acceptedAt")) o.optLong("acceptedAt", 0L) else 0L
+        val from = if (acceptedAt > 0L) acceptedAt else o.optLong("time", atMs)
+        o.put("tripEndedAt", atMs).put("tripEndedAtText", formatDateTime(atMs)).put("tripEndedVia", "inferido: $why")
+        o.put("actualDurationMin", ((atMs - from) / 60000L).toInt().coerceAtLeast(1))
+    }
+
     @Synchronized
     fun markTripStarted(source: String, atMs: Long = System.currentTimeMillis(), via: String = "tela"): Long? {
         val arr = JSONArray(prefs.getString("history", "[]"))
@@ -743,7 +905,7 @@ class Store(context: Context) {
      * reservas até 14 dias) ainda não finalizada nem cancelada. Retorna o "time" da corrida cancelada (ou null). [by]: "motorista" | "passageiro" | "desconhecido".
      */
     @Synchronized
-    fun markCanceled(source: String, atMs: Long = System.currentTimeMillis(), by: String = "desconhecido"): Long? {
+    fun markCanceled(source: String, atMs: Long = System.currentTimeMillis(), by: String = "desconhecido", beforePickup: Boolean = false): Long? {
         val arr = JSONArray(prefs.getString("history", "[]"))
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
@@ -754,6 +916,9 @@ class Store(context: Context) {
             if (age > limit) continue
             val done = { k: String -> o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L }
             if (done("tripEndedAt") || done("canceledAt")) return null
+            // Aviso genérico ("ok, corrida cancelada", sem dizer quem) não cancela corrida JÁ INICIADA: 22/11 15:40
+            // a 99 mostrou o aviso a 45 m do destino da corrida da Branca, que foi concluída
+            if ((by == "desconhecido" || beforePickup) && done("tripStartedAt")) return null
             o.put("canceledAt", atMs).put("canceledAtText", formatDateTime(atMs)).put("canceledBy", by)
             saveHistory(arr)
             android.util.Log.i("CoPilot", "❌ CANCELAMENTO registrado: $source R$ ${o.optDouble("price", 0.0)} em ${formatDateTime(atMs)} (por $by)")

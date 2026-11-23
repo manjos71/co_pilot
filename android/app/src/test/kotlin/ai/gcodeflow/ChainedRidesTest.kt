@@ -1,0 +1,113 @@
+package ai.gcodeflow
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Corridas encadeadas (22/11): a próxima é aceita durante a atual. */
+class ChainedRidesTest {
+    private val base = 1_795_350_000_000L
+    private fun min(m: Int) = base + m * 60_000L
+    private fun ride(time: Long, price: Double, source: String = "99", accepted: Long? = time, arrived: Long? = null,
+                     started: Long? = null, ended: Long? = null, canceled: Long? = null, passenger: String? = null) =
+        JSONObject().put("time", time).put("source", source).put("price", price)
+            .put("accepted", accepted != null).put("acceptedAt", accepted ?: JSONObject.NULL)
+            .put("arrivedAt", arrived ?: JSONObject.NULL)
+            .put("tripStartedAt", started ?: JSONObject.NULL).put("tripEndedAt", ended ?: JSONObject.NULL)
+            .put("canceledAt", canceled ?: JSONObject.NULL).apply { if (passenger != null) put("passengerName", passenger) }
+
+    @Test
+    fun telaDeCorridaEmAndamentoNaoIniciaAEncadeada() {
+        // 99 16:15 PIN de Kel (R$ 8,4); 16:16 aceita R$ 13,8; 16:18 tela de corrida em andamento = a do Kel
+        val arr = JSONArray()
+            .put(ride(min(17), 13.8))
+            .put(ride(min(9), 8.4, started = min(15), passenger = "Kel"))
+        val (target, open) = Store.pickTripToStart(arr, "99", min(18), strong = false, passenger = null)
+        assertNull(target); assertNull(open)
+        // O fim (avaliação 16:18:47) cai na corrida do Kel, a iniciada
+        assertEquals(8.4, Store.pickTripToEnd(arr, "99", min(19))!!.getDouble("price"), 0.0)
+    }
+
+    @Test
+    fun pinDeOutroPassageiroIniciaAEncadeadaEFechaAAnterior() {
+        // Fim do Kel não visto: 16:25 PIN de Rogério → começa a R$ 13,8 e a do Kel terminou
+        val arr = JSONArray()
+            .put(ride(min(17), 13.8))
+            .put(ride(min(9), 8.4, started = min(15), passenger = "Kel"))
+        val (target, open) = Store.pickTripToStart(arr, "99", min(25), strong = true, passenger = "Rogério")
+        assertEquals(13.8, target!!.getDouble("price"), 0.0)
+        assertEquals(8.4, open!!.getDouble("price"), 0.0)
+    }
+
+    @Test
+    fun pinRepetidoDoMesmoPassageiroNaoFazNada() {
+        val arr = JSONArray().put(ride(min(0), 11.94, started = min(3), passenger = "Dougl"))
+        val (target, open) = Store.pickTripToStart(arr, "99", min(10), strong = true, passenger = "Douglas")
+        assertNull(target); assertNull(open)
+    }
+
+    @Test
+    fun pinSemCorridaAceitaNaoTemAlvo() {
+        // "Solicitações seguidas" da 99: Danie 15:47 sem oferta lida → sem alvo (o Store cria o card)
+        val arr = JSONArray().put(ride(min(0), 18.2, started = min(2), ended = min(19), passenger = "Branca"))
+        val (target, open) = Store.pickTripToStart(arr, "99", min(26), strong = true, passenger = "Danie")
+        assertNull(target); assertNull(open)
+    }
+
+    @Test
+    fun toqueEmIniciarLogoAposOInicioEhAMesmaCorrida() {
+        val arr = JSONArray().put(ride(min(0), 20.0, source = "Uber", started = min(5)))
+        val (target, open) = Store.pickTripToStart(arr, "Uber", min(6), strong = true, passenger = null)
+        assertNull(target); assertNull(open)
+    }
+
+    @Test
+    fun inicioNormalSemCorridaAbertaContinuaIgual() {
+        val arr = JSONArray().put(ride(min(0), 13.01, source = "Uber")).put(ride(min(-1), 34.09, source = "Uber"))
+        val (target, open) = Store.pickTripToStart(arr, "Uber", min(6), strong = true, passenger = null)
+        assertEquals(13.01, target!!.getDouble("price"), 0.0); assertNull(open)
+    }
+
+    @Test
+    fun fimSemInicioPrefereACorridaQueChegouAoEmbarque() {
+        // Uber 14:16: R$ 66,31 chegou 13:20 (início não visto); R$ 8,07 aceita 14:08 → a avaliação é da R$ 66,31
+        val arr = JSONArray()
+            .put(ride(min(68), 8.07, source = "Uber"))
+            .put(ride(min(9), 66.31, source = "Uber", arrived = min(20)))
+            .put(ride(min(0), 13.01, source = "Uber", started = min(6), ended = min(12)))
+        assertEquals(66.31, Store.pickTripToEnd(arr, "Uber", min(76))!!.getDouble("price"), 0.0)
+    }
+
+    @Test
+    fun fimSemInicioNemChegadaContinuaNaMaisRecente() {
+        val arr = JSONArray().put(ride(min(10), 9.0)).put(ride(min(0), 7.0))
+        assertEquals(9.0, Store.pickTripToEnd(arr, "99", min(30))!!.getDouble("price"), 0.0)
+    }
+
+    @Test
+    fun ganhosDoDiaConfirmamACorridaPeloValor() {
+        val arr = JSONArray()
+            .put(ride(min(68), 8.07, source = "Uber"))
+            .put(ride(min(9), 66.31, source = "Uber", arrived = min(20)))
+        assertEquals(8.07, Store.pickByEarningsDelta(arr, "Uber", 8.07, min(81))!!.getDouble("price"), 0.0)
+        assertNull(Store.pickByEarningsDelta(arr, "Uber", 4.0, min(81)))
+    }
+
+    @Test
+    fun leituras() {
+        assertEquals("Kel", OfferParser.pinPassengerName("Digite o PIN de Kel"))
+        assertEquals("Áurea", OfferParser.pinPassengerName("Digite o PIN de Áurea"))
+        assertNull(OfferParser.pinPassengerName("Peça o PIN do passageiro"))
+        assertEquals(87.39, OfferParser.uberDayEarnings(listOf("Página inicial", "R$ 87,39", "HOJE"))!!, 0.001)
+        assertEquals(1234.5, OfferParser.uberDayEarnings(listOf("Página inicial", "R$ 1.234,50"))!!, 0.001)
+        assertNull(OfferParser.uberDayEarnings(listOf("UberX", "R$ 13,01")))
+        assertTrue(OfferParser.sameAddress("Parque do lbirapuera (Vila Mariana)", "Parque do Ibirapuera (Vila Mariana)"))
+        assertFalse(OfferParser.sameAddress("Rua Eva, 103", "Rua Itapura, 1458"))
+        assertTrue(Store.samePassenger("Dougl", "Douglas"))
+        assertFalse(Store.samePassenger("Kel", "Rogério"))
+    }
+}

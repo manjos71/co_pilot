@@ -171,7 +171,9 @@ class OfferAccessibilityService : AccessibilityService() {
                     for (k in listOf("note", "pickupAddress", "dropoffAddress")) {
                         intent.getStringExtra(k)?.let { m[k] = it }
                     }
-                    intent.getStringExtra("price")?.replace(',', '.')?.toDoubleOrNull()?.let { m["price"] = it }
+                    for (k in listOf("price", "pickupKm", "tripKm", "pickupMin", "tripMin")) {
+                        intent.getStringExtra(k)?.replace(',', '.')?.toDoubleOrNull()?.let { m[k] = it }
+                    }
                     var ok = if (m.isNotEmpty()) store.updateHistoryItem(time, m) else true
                     // --es stops "Parada 1|Parada 2" ("" = sem paradas)
                     intent.getStringExtra("stops")?.let { st ->
@@ -813,6 +815,18 @@ class OfferAccessibilityService : AccessibilityService() {
                 }
             }
             if (source.equals("Uber", ignoreCase = true)) {
+                OfferParser.uberDayEarnings(texts)?.let { v ->
+                    if (v != lastUberEarnings) {
+                        lastUberEarnings = v
+                        ioExecutor.execute {
+                            try {
+                                store.onDayEarnings("Uber", v)?.let { (delta, t) ->
+                                    DiagLog.log("GANHOS", "Uber: ganhos de hoje R$ ${"%.2f".format(v)} (+R$ ${"%.2f".format(delta)}) → ${if (t != null) "corrida ${Store.formatDateTime(t)} confirmada REALIZADA (paga)" else "nenhuma corrida aceita com esse valor (gorjeta/ajuste?)"}")
+                                }
+                            } catch (_: Exception) {}
+                        }
+                    }
+                }
                 if (joinedLower.contains("você está online") || joinedLower.contains("voce esta online") ||
                     joinedLower.contains("procurando viagens")) IdleWatcher.setOnline("Uber", true)
                 else if (joinedLower.contains("você está offline") || joinedLower.contains("voce esta offline")) IdleWatcher.setOnline("Uber", false)
@@ -1687,6 +1701,8 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     }
                                                     if (isTripEndedScreen(ocrTexts, "99")) {
                                                         mainHandler.post { handleTripEndedScreen("99") }
+                                                    } else if (ocrTexts.any { it.trim().equals("Agradecemos", ignoreCase = true) || it.trim().lowercase().startsWith("ótima corrida") }) {
+                                                        mainHandler.post { handle99ThanksScreen() }
                                                     } else if (isTripInProgressScreen(ocrTexts, "99")) {
                                                         mainHandler.post { handleTripInProgressScreen("99") }
                                                     } else if (isTripActiveScreen(ocrTexts)) {
@@ -1856,7 +1872,10 @@ class OfferAccessibilityService : AccessibilityService() {
             val startedAt = System.currentTimeMillis()
             lastTripStartHandledAt[platformKey] = startedAt
             lastTripScreenAt[platformKey] = startedAt
-            val startedItem = store.markTripStarted(source, startedAt, "clique")
+            // Toque em "Iniciar" é sinal forte: se havia corrida iniciada aberta há mais de 2 min, ela terminou
+            val r = store.markTripStartedChained(source, startedAt, "clique", strong = true, passenger = null)
+            val startedItem = r.started
+            if (r.closedPrevious != null) DiagLog.log("FIM", "$source: corrida anterior (${Store.formatDateTime(r.closedPrevious)}) encerrada — a seguinte começou (toque em iniciar)")
             DiagLog.log("ETAPA", "$source: toque em iniciar → ${if (startedItem != null) "início registrado" else "nenhuma corrida aceita sem início"}")
             // Reserva: a notificação sai no INÍCIO da corrida (o aceite foi registrado sem notificar)
             if (startedItem != null && store.isReservation(startedItem)) {
@@ -2131,7 +2150,8 @@ class OfferAccessibilityService : AccessibilityService() {
         if (::notificationController.isInitialized) notificationController.cancel(source)
         ioExecutor.execute {
             try {
-                val canceledTime = store.markCanceled(source, now, by)
+                // "…antes de chegar ao local de embarque" não é de corrida já iniciada (22/11 16:00, 99)
+                val canceledTime = store.markCanceled(source, now, by, beforePickup = lowerText.contains("antes de chegar"))
                 DiagLog.log("CANCELAMENTO", "$source: ${if (canceledTime != null) "corrida cancelada ($by)" else "sem corrida aceita para cancelar"}: \"${lowerText.trim().take(100)}\"")
                 // Tablet + celular: a corrida sai da fila do celular (o histórico mantém os endereços)
                 if (canceledTime != null && store.settings().autoGpsBridge) RideRelay.cancelRide(this, canceledTime, source)
@@ -2323,6 +2343,8 @@ class OfferAccessibilityService : AccessibilityService() {
     private val lastNavHeaderAddress = ConcurrentHashMap<String, String>()
     private val lastFinishTapAt = ConcurrentHashMap<String, Long>()
     private val lastTapEndAt = ConcurrentHashMap<String, Long>()
+    private val lastRatingEndAt = ConcurrentHashMap<String, Long>()
+    @Volatile private var lastUberEarnings = -1.0
     private val lastPostFinishSnapshot = ConcurrentHashMap<String, String>()
 
     /**
@@ -2634,12 +2656,14 @@ class OfferAccessibilityService : AccessibilityService() {
         val platformKey = source.lowercase().trim()
         val now = System.currentTimeMillis()
         if (now - (lastTripStartHandledAt[platformKey] ?: 0L) < 10_000L) return
-        DiagLog.log("ETAPA", "$source: pedido de PIN do passageiro (${texts.firstOrNull { OfferParser.isPinRequest(it) }?.take(60)}) → início da viagem")
+        val pinText = texts.firstOrNull { OfferParser.isPinRequest(it) }
+        val passenger = OfferParser.pinPassengerName(pinText)
+        DiagLog.log("ETAPA", "$source: pedido de PIN do passageiro (${pinText?.take(60)}) → início da viagem")
         handleArrivedScreen(source)
-        handleTripInProgressScreen(source)
+        handleTripInProgressScreen(source, strong = true, passenger = passenger)
     }
 
-    private fun handleTripInProgressScreen(source: String) {
+    private fun handleTripInProgressScreen(source: String, strong: Boolean = false, passenger: String? = null) {
         val platformKey = source.lowercase().trim()
         val now = System.currentTimeMillis()
         lastTripScreenAt[platformKey] = now
@@ -2653,8 +2677,14 @@ class OfferAccessibilityService : AccessibilityService() {
         lastTripStartHandledAt[platformKey] = now
         ioExecutor.execute {
             try {
-                val startedItem = store.markTripStarted(source, now, "tela")
-                if (startedItem != null) DiagLog.log("ETAPA", "$source: tela de viagem em andamento → início registrado")
+                val r = store.markTripStartedChained(source, now, if (strong) "PIN" else "tela", strong, passenger)
+                val startedItem = r.started
+                if (r.closedPrevious != null) DiagLog.log("FIM", "$source: corrida anterior (${Store.formatDateTime(r.closedPrevious)}) encerrada — a seguinte começou${if (passenger != null) " (PIN de $passenger)" else ""}")
+                when {
+                    r.created -> DiagLog.log("ETAPA", "$source: PIN de $passenger sem corrida aceita → card criado (corrida encadeada sem oferta lida)")
+                    startedItem != null -> DiagLog.log("ETAPA", "$source: ${if (strong) "PIN" else "tela de viagem em andamento"} → início registrado")
+                    !strong -> DiagLog.log("ETAPA", "$source: tela de viagem em andamento → é a corrida já iniciada (nada a marcar)")
+                }
                 if (startedItem != null && store.isReservation(startedItem)) {
                     notifyAcceptedRide(platformKey, source, startedItem)
                 }
@@ -2662,6 +2692,19 @@ class OfferAccessibilityService : AccessibilityService() {
                 android.util.Log.w("CoPilot", "Erro ao registrar início de corrida $source: ${e.message}")
             }
         }
+    }
+
+    /**
+     * 99: "Agradecemos" / "Ótima corrida!" logo depois de concluir — aparece em TODA corrida encerrada (22/11: 12 vezes,
+     * sempre no fim; Camilla, Lucimara, Danie e Rogério ficaram sem fim porque o pedido de avaliação não foi lido).
+     * Vale como o "Encerrar": só fecha corrida já iniciada, e não repete um fim registrado há menos de 3 min.
+     */
+    private fun handle99ThanksScreen() {
+        val now = System.currentTimeMillis()
+        val lastEnd = maxOf(lastRatingEndAt["99"] ?: 0L, lastTapEndAt["99"] ?: 0L)
+        if (now - lastEnd < 3 * 60_000L) return
+        DiagLog.log("FIM", "99: tela \"Agradecemos\" após concluir a corrida")
+        handleTripEndedScreen("99", byTap = true)
     }
 
     private fun handleTripEndedScreen(source: String, byTap: Boolean = false) {
@@ -2675,11 +2718,18 @@ class OfferAccessibilityService : AccessibilityService() {
             DiagLog.log("FIM", "$source: pedido de avaliação logo após \"Encerrar\" — mesma corrida, nada a fazer")
             return
         }
+        // Pedido de avaliação repetido logo após outro que já encerrou uma corrida: é a MESMA tela (22/11 99 12:13 e
+        // 12:14 — o 2º encerrava a corrida encadeada recém-aceita)
+        if (!byTap && now - (lastRatingEndAt[platformKey] ?: 0L) < 3 * 60_000L) {
+            DiagLog.log("FIM", "$source: pedido de avaliação repetido — mesma corrida, nada a fazer")
+            return
+        }
         if (byTap) lastTapEndAt[platformKey] = now
         lastTripEndedHandledAt[platformKey] = now
         ioExecutor.execute {
             try {
                 val ok = store.markTripEnded(source, now, onlyStarted = byTap)
+                if (ok && !byTap) lastRatingEndAt[platformKey] = now
                 DiagLog.log("FIM", "$source: ${if (byTap) "toque em Encerrar" else "pedido de avaliação do passageiro"} → ${if (ok) "corrida REALIZADA" else "nenhuma corrida ${if (byTap) "iniciada" else "aceita em andamento"} para encerrar"}")
             } catch (e: Exception) {
                 android.util.Log.w("CoPilot", "Erro ao registrar fim de corrida $source: ${e.message}")
