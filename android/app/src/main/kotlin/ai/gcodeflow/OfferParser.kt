@@ -683,6 +683,23 @@ object OfferParser {
         return "${m.groupValues[1].replace(".", "")}.${m.groupValues[2]}".toDoubleOrNull()
     }
 
+    private val rewardRe = Regex("""inclui\s*r[s$]\s?(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})\s*em\s*recomp""", RegexOption.IGNORE_CASE)
+    private val earnDayRe = Regex("""ganhos\s+do\s+dia\s*\((\d{1,2})\s+de\s+([a-zç]{3})""", RegexOption.IGNORE_CASE)
+    private val months = listOf("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
+
+    /**
+     * 99 "Central de ganhos": "Ganhos do dia (22 de nov) … Inclui R$44,07 em recompensas". Retorna (dia, mês 1-12 ou
+     * null = hoje, valor) — vira o card de recompensas do dia (22/11 o assistente deu a 99 abaixo do pago).
+     */
+    fun dayRewards(joined: String): Triple<Int?, Int?, Double>? {
+        val m = rewardRe.find(joined) ?: return null
+        val v = "${m.groupValues[1].replace(".", "")}.${m.groupValues[2]}".toDoubleOrNull() ?: return null
+        val d = earnDayRe.find(joined)
+        val day = d?.groupValues?.get(1)?.toIntOrNull()
+        val month = d?.groupValues?.get(2)?.lowercase()?.let { mo -> months.indexOf(mo).takeIf { it >= 0 }?.plus(1) }
+        return Triple(day, month, v)
+    }
+
     /** Nome do passageiro no pedido de PIN ("Digite o PIN de Kel" → "Kel"); null se não houver. */
     fun pinPassengerName(text: String?): String? {
         val t = text?.trim() ?: return null

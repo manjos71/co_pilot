@@ -846,7 +846,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
   /// Sem IA: salvar o resumo do dia e/ou o gráfico de R$/h, lendo as escalas pedidas ("de 30 em 30 min", "R$ 5").
   Future<({String? text, List<ChartSpec> charts, List<String> notes})> _localActions(String q) async {
     final l = q.toLowerCase();
-    final report = DayReport.build(_history);
+    // Relatório do dia citado na pergunta ("ontem", "22/11", "dia 20"…); sem data, hoje
+    final report = DayReport.build(_history, day: DayReport.dateFromQuestion(q, DateTime.now()));
     final charts = <ChartSpec>[];
     final notes = <String>[];
     String? text;
@@ -854,7 +855,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
       final minStep = int.tryParse(RegExp(r'(\d{1,3})\s*(?:em\s*\d{1,3}\s*)?min').firstMatch(l)?.group(1) ?? '') ?? 30;
       final ySt = double.tryParse((RegExp(r'r\$\s*(\d+(?:[.,]\d+)?)').firstMatch(l)?.group(1) ?? '').replaceAll(',', '.')) ?? 5;
       if (report.perHourSeries.isEmpty) {
-        notes.add('Sem corridas realizadas hoje para o gráfico.');
+        notes.add('Sem corridas realizadas no dia para o gráfico.');
       } else {
         charts.add(report.perHourChart(stepMin: minStep, stepY: ySt));
       }

@@ -511,7 +511,27 @@ class Store(context: Context) {
 
         @Volatile
         var sharedCachedSettings: Settings? = null
-        private const val MAX_HISTORY = 200
+        private const val MAX_HISTORY = 200 // (legado) ver [retainHistory]
+        private const val MAX_READ_ONLY = 300 // ofertas só lidas (não aceitas): as mais recentes
+        private const val MAX_KEPT = 4000 // corridas aceitas, recompensas e cards manuais: meses de relatório
+
+        /**
+         * Corte do histórico (lista da mais recente para a mais antiga). Antes eram 200 itens de qualquer tipo — com
+         * ~100 ofertas lidas por dia, a quinta-feira 19/11 já tinha sumido no domingo, e o relatório de datas passadas
+         * ficava vazio. Agora as ofertas só lidas ficam nas 300 mais recentes; aceitas, recompensas e manuais ficam.
+         */
+        fun retainHistory(items: List<JSONObject>): JSONArray {
+            val out = JSONArray()
+            var readOnly = 0
+            var kept = 0
+            for (o in items) {
+                val keep = o.optBoolean("accepted", false) || o.optString("entryType", "offer") != "offer" ||
+                    o.optBoolean("manual", false) || (o.has("tripStartedAt") && !o.isNull("tripStartedAt"))
+                if (keep) { if (kept++ < MAX_KEPT) out.put(o) }
+                else if (readOnly++ < MAX_READ_ONLY) out.put(o)
+            }
+            return out
+        }
         private val LIFECYCLE_KEYS = listOf(
             "reservation", "acceptedAt", "acceptedAtText", "acceptedVia",
             "arrivedAt", "arrivedAtText", "arrivedVia", "offerPrice",
@@ -618,10 +638,10 @@ class Store(context: Context) {
         val item = buildHistoryItem(offer, e, now, accepted = false)
         if (reservation) item.put("reservation", true)
 
-        // Mais recente primeiro, limitado a 200 itens.
-        val out = JSONArray().put(item)
-        for (i in 0 until minOf(arr.length(), MAX_HISTORY - 1)) out.put(arr.get(i))
-        saveHistory(out)
+        // Mais recente primeiro; corte em [retainHistory]
+        val list = ArrayList<JSONObject>(arr.length() + 1).apply { add(item) }
+        for (i in 0 until arr.length()) list.add(arr.getJSONObject(i))
+        saveHistory(retainHistory(list))
         return "registrada"
     }
 
@@ -777,6 +797,43 @@ class Store(context: Context) {
         o.put("paidConfirmedAt", atMs)
         saveHistory(arr)
         return delta to o.optLong("time")
+    }
+
+    /**
+     * Card de RECOMPENSAS do dia da plataforma (lido na central de ganhos): cria ou atualiza o valor. [dayMs]: meio-dia
+     * do dia a que se refere. Retorna true se mudou algo.
+     */
+    @Synchronized
+    fun upsertDayRewards(source: String, dayMs: Long, value: Double): Boolean {
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = dayMs; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }
+        val start = cal.timeInMillis
+        val end = start + 24 * 3600_000L
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val t = o.optLong("time")
+            if (t < start || t >= end || o.optString("entryType") != "bonus" || !o.optBoolean("autoRewards", false)) continue
+            if (!o.optString("source").equals(source, ignoreCase = true)) continue
+            if (kotlin.math.abs(o.optDouble("price", 0.0) - value) < 0.005) return false
+            o.put("price", value)
+            saveHistory(arr)
+            return true
+        }
+        val time = minOf(end - 60_000L, maxOf(start + 23 * 3600_000L, System.currentTimeMillis()).coerceAtMost(end - 60_000L))
+        val t = addManualEntry(mapOf("type" to "bonus", "source" to source, "price" to value, "time" to time,
+            "note" to "Recompensas do dia (central de ganhos da $source)"))
+        updateFlag(t, "autoRewards", true)
+        return true
+    }
+
+    @Synchronized
+    private fun updateFlag(time: Long, key: String, v: Any) {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (o.optLong("time") != time) continue
+            o.put(key, v); saveHistory(arr); return
+        }
     }
 
     /** Resultado do início: corrida iniciada, corrida anterior encerrada por inferência e corrida criada sem oferta. */
@@ -1385,10 +1442,10 @@ class Store(context: Context) {
                 out.put(item)
                 inserted = true
             }
-            if (out.length() < MAX_HISTORY) out.put(o)
+            out.put(o)
         }
-        if (!inserted && out.length() < MAX_HISTORY) out.put(item)
-        saveHistory(out)
+        if (!inserted) out.put(item)
+        saveHistory(retainHistory((0 until out.length()).map { out.getJSONObject(it) }))
         android.util.Log.i("CoPilot", "📝 Card manual ($type) criado no histórico: $source R$ $price em ${formatDateTime(time)}")
         return time
     }
@@ -1577,10 +1634,7 @@ class Store(context: Context) {
             }
 
             val sortedList = map.values.sortedByDescending { it.optLong("time", 0L) }
-            val mergedArr = JSONArray()
-            for (item in sortedList.take(MAX_HISTORY)) {
-                mergedArr.put(item)
-            }
+            val mergedArr = retainHistory(sortedList)
             saveHistory(mergedArr, stamp = false)
             Pair(newCount, mergedArr.length())
         } catch (e: Exception) {

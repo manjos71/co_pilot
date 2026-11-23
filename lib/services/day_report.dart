@@ -5,10 +5,13 @@ import '../widgets/chart_view.dart';
 /// que não começaram, canceladas, ofertas só lidas, jornada (início e fim) e a série de R$/h ao longo dela.
 /// É a base do contexto da IA, do resumo salvo em texto e do gráfico R$/h.
 class DayReport {
-  DayReport._(this.day, this.records, this.now);
+  DayReport._(this.day, this.records, this.now, [this.bonuses = const []]);
 
   final DateTime day;
   final List<OfferRecord> records; // do dia, sem bônus
+  /// Recompensas/bônus da plataforma no dia (cards de bônus). Antes ficavam de fora e o assistente dava a 99 abaixo
+  /// do que ela pagou (22/11: R\$ 44,07 de recompensas).
+  final List<OfferRecord> bonuses;
   final DateTime now;
 
   static const platforms = ['Uber', '99', 'inDrive'];
@@ -20,7 +23,52 @@ class DayReport {
     final end = start + 24 * 3600 * 1000;
     final recs = history.where((o) => o.time >= start && o.time < end && !o.isBonus).toList()
       ..sort((a, b) => a.time.compareTo(b.time));
-    return DayReport._(DateTime(d.year, d.month, d.day), recs, n);
+    final bonus = history.where((o) => o.time >= start && o.time < end && o.isBonus).toList();
+    return DayReport._(DateTime(d.year, d.month, d.day), recs, n, bonus);
+  }
+
+  /// Data pedida na pergunta ("ontem", "anteontem", "22/11", "22/11/2026", "dia 22", "22 de novembro", "domingo").
+  /// Null = nenhuma data (vale hoje). Nunca devolve data futura.
+  static DateTime? dateFromQuestion(String q, DateTime now) {
+    final l = q.toLowerCase();
+    final today = DateTime(now.year, now.month, now.day);
+    if (RegExp(r'\banteontem\b').hasMatch(l)) return today.subtract(const Duration(days: 2));
+    if (RegExp(r'\bontem\b').hasMatch(l)) return today.subtract(const Duration(days: 1));
+    DateTime fit(int d, int m, int? y) {
+      var dt = DateTime(y ?? now.year, m, d);
+      if (y == null && dt.isAfter(today)) dt = DateTime(now.year - 1, m, d);
+      return dt;
+    }
+    final num = RegExp(r'\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b').firstMatch(l);
+    if (num != null) {
+      final d = int.parse(num.group(1)!), m = int.parse(num.group(2)!);
+      var y = num.group(3) == null ? null : int.parse(num.group(3)!);
+      if (y != null && y < 100) y += 2000;
+      if (d >= 1 && d <= 31 && m >= 1 && m <= 12) return fit(d, m, y);
+    }
+    const months = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+    final named = RegExp(r'\b(\d{1,2})\s+de\s+(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-zç]*').firstMatch(l);
+    if (named != null) return fit(int.parse(named.group(1)!), months.indexOf(named.group(2)!) + 1, null);
+    final dia = RegExp(r'\bdia\s+(\d{1,2})\b').firstMatch(l);
+    if (dia != null) {
+      final d = int.parse(dia.group(1)!);
+      if (d >= 1 && d <= 31) {
+        var dt = DateTime(now.year, now.month, d);
+        if (dt.isAfter(today)) dt = DateTime(now.year, now.month - 1, d);
+        return dt;
+      }
+    }
+    const week = ['segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'domingo'];
+    for (var i = 0; i < week.length; i++) {
+      final w = week[i];
+      final alt = w.replaceAll('ç', 'c').replaceAll('á', 'a');
+      if (RegExp('\\b($w|$alt)\\b').hasMatch(l)) {
+        var back = (now.weekday - (i + 1)) % 7;
+        if (back == 0 && !l.contains('hoje')) back = 7; // "domingo" dito no domingo = o anterior
+        return today.subtract(Duration(days: back));
+      }
+    }
+    return null;
   }
 
   List<OfferRecord> get completed => records.where((o) => o.isCompleted).toList()
@@ -33,6 +81,11 @@ class DayReport {
   List<OfferRecord> get readOnly => records.where((o) => !o.accepted && !o.manual).toList();
 
   double get revenue => completed.fold(0.0, (a, o) => a + o.price);
+
+  /// Recompensas/bônus do dia e ganho total (corridas realizadas + recompensas).
+  double get bonusTotal => bonuses.fold(0.0, (a, o) => a + o.price);
+  double get totalEarnings => revenue + bonusTotal;
+  double bonusOf(String p) => bonuses.where((o) => o.source.toLowerCase() == p.toLowerCase()).fold(0.0, (a, o) => a + o.price);
 
   /// Custo operacional das corridas realizadas (km da corrida × custo/km das Configurações).
   double get operatingCost => completed.fold(0.0, (a, o) => a + (o.operatingCost ?? 0));
@@ -111,17 +164,24 @@ class DayReport {
         '(${journeyHours.toStringAsFixed(2)} h); horas em corrida ${rideHours.toStringAsFixed(2)} h.');
     b.writeln('Faturamento (realizadas): ${brl(revenue)} | R\$/h da jornada: '
         '${journeyHours > 0 ? brl(revenue / journeyHours) : '-'} | R\$/h em corrida: ${rideHours > 0 ? brl(revenue / rideHours) : '-'}');
+    if (bonuses.isNotEmpty) {
+      b.writeln('Recompensas/bônus das plataformas: ${brl(bonusTotal)} '
+          '(${platforms.where((p) => bonusOf(p) > 0).map((p) => '$p ${brl(bonusOf(p))}').join(', ')}) | '
+          'GANHO TOTAL do dia (corridas + recompensas): ${brl(totalEarnings)} — é o valor que a plataforma mostra em "Ganhos do dia". '
+          'Ao falar de ganhos totais, some as recompensas.');
+    }
     if (hasCost) {
       b.writeln('Custo operacional (realizadas): ${brl(operatingCost)} | Lucro líquido: ${brl(revenue - operatingCost)} '
           '(já calculado com o custo/km das Configurações; o motorista não precisa informar combustível)');
     }
-    b.writeln('\n[POR PLATAFORMA] plataforma;lidas;aceitas;realizadas;canceladas;aceitas_sem_inicio;faturamento;km_realizadas;%realizadas_das_aceitas;custo_operacional');
+    b.writeln('\n[POR PLATAFORMA] plataforma;lidas;aceitas;realizadas;canceladas;aceitas_sem_inicio;faturamento_corridas;recompensas;ganho_total;km_realizadas;%realizadas_das_aceitas;custo_operacional');
     for (final p in platforms) {
       bool m(OfferRecord o) => o.source.toLowerCase() == p.toLowerCase();
       final r = completed.where(m).toList();
       final acc = accepted.where(m).length;
       b.writeln('$p;${records.where(m).length};$acc;${r.length};${canceled.where(m).length};${acceptedNotStarted.where(m).length};'
-          '${r.fold(0.0, (a, o) => a + o.price).toStringAsFixed(2)};${r.fold(0.0, (a, o) => a + o.totalKm).toStringAsFixed(1)};${_pct(r.length, acc)};'
+          '${r.fold(0.0, (a, o) => a + o.price).toStringAsFixed(2)};${bonusOf(p).toStringAsFixed(2)};'
+          '${(r.fold(0.0, (a, o) => a + o.price) + bonusOf(p)).toStringAsFixed(2)};${r.fold(0.0, (a, o) => a + o.totalKm).toStringAsFixed(1)};${_pct(r.length, acc)};'
           '${r.fold(0.0, (a, o) => a + (o.operatingCost ?? 0)).toStringAsFixed(2)}');
     }
     b.writeln('\n[CORRIDAS ACEITAS] plataforma;valor;aceite;inicio;fim;km;min_previstos;situacao;embarque;destino;custo_operacional');
@@ -138,13 +198,13 @@ class DayReport {
         '${platforms.map((p) => '$p ${readOnly.where((o) => o.source.toLowerCase() == p.toLowerCase()).length}').join(', ')}; '
         'valor médio ${readOnly.isEmpty ? '-' : brl(readOnly.fold(0.0, (a, o) => a + o.price) / readOnly.length)}');
     if (history != null) {
-      b.writeln('\n[ÚLTIMOS 7 DIAS] data;realizadas;faturamento;Uber;99;inDrive');
-      for (var i = 6; i >= 0; i--) {
+      b.writeln('\n[ÚLTIMOS 31 DIAS até ${day.day.toString().padLeft(2, '0')}/${day.month.toString().padLeft(2, '0')}] data;realizadas;faturamento_corridas;recompensas;ganho_total;Uber;99;inDrive');
+      for (var i = 30; i >= 0; i--) {
         final dd = day.subtract(Duration(days: i));
         final r = DayReport.build(history, day: dd, now: now);
         final c = r.completed;
         String sum(String p) => c.where((o) => o.source.toLowerCase() == p.toLowerCase()).fold(0.0, (a, o) => a + o.price).toStringAsFixed(2);
-        b.writeln('${dd.day.toString().padLeft(2, '0')}/${dd.month.toString().padLeft(2, '0')};${c.length};${r.revenue.toStringAsFixed(2)};${sum('Uber')};${sum('99')};${sum('inDrive')}');
+        b.writeln('${dd.day.toString().padLeft(2, '0')}/${dd.month.toString().padLeft(2, '0')};${c.length};${r.revenue.toStringAsFixed(2)};${r.bonusTotal.toStringAsFixed(2)};${r.totalEarnings.toStringAsFixed(2)};${sum('Uber')};${sum('99')};${sum('inDrive')}');
       }
     }
     return b.toString();
@@ -160,14 +220,16 @@ class DayReport {
           '(${journeyHours.toStringAsFixed(1)} h)')
       ..writeln('Corridas realizadas: ${completed.length} de ${accepted.length} aceitas (${_pct(completed.length, accepted.length)})')
       ..writeln('Faturamento: ${brl(revenue)}')
+      ..writeln(bonuses.isEmpty ? '' : 'Recompensas: ${brl(bonusTotal)}  |  Ganho total: ${brl(totalEarnings)}')
       ..writeln('R\$/h da jornada: ${journeyHours > 0 ? brl(revenue / journeyHours) : '-'}')
       ..writeln(hasCost ? 'Custo operacional: ${brl(operatingCost)}  |  Lucro líquido: ${brl(revenue - operatingCost)}' : 'Custo operacional: não configurado')
       ..writeln('Km das corridas: ${completed.fold(0.0, (a, o) => a + o.totalKm).toStringAsFixed(1)} km')
       ..writeln('');
     for (final p in platforms) {
       final r = completed.where((o) => o.source.toLowerCase() == p.toLowerCase()).toList();
-      if (r.isEmpty) continue;
-      b.writeln('$p: ${r.length} corrida(s) — ${brl(r.fold(0.0, (a, o) => a + o.price))}');
+      if (r.isEmpty && bonusOf(p) == 0) continue;
+      b.writeln('$p: ${r.length} corrida(s) — ${brl(r.fold(0.0, (a, o) => a + o.price))}'
+          '${bonusOf(p) > 0 ? ' + recompensas ${brl(bonusOf(p))}' : ''}');
     }
     b.writeln('\nCorridas realizadas:');
     for (final o in completed) {

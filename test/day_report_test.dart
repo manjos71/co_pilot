@@ -34,6 +34,35 @@ void main() {
     expect(r.toAiContext(), contains('ACEITA SEM INÍCIO'));
   });
 
+  test('recompensas entram no ganho total do dia (22/11: 99 R\$ 184,67 + R\$ 44,07 = R\$ 228,74)', () {
+    final h = [
+      ride('99', 184.67, at(11, 25), acc: at(11, 25), start: at(11, 30), end: at(17, 47)),
+      OfferRecord.fromMap({'time': at(20, 41), 'source': '99', 'price': 44.07, 'entryType': 'bonus', 'perKm': 0.0, 'perHour': 0.0,
+        'totalKm': 0.0, 'totalMin': 0, 'pickupKm': 0.0, 'pickupMin': 0, 'tripKm': 0.0, 'tripMin': 0, 'accepted': false}),
+    ];
+    final r = DayReport.build(h, day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 23));
+    expect(r.revenue, closeTo(184.67, 0.001));
+    expect(r.bonusTotal, closeTo(44.07, 0.001));
+    expect(r.totalEarnings, closeTo(228.74, 0.001));
+    expect(r.toAiContext(), contains('R\$ 228,74'));
+    expect(r.toPlainText(), contains('Ganho total: R\$ 228,74'));
+  });
+
+  test('data pedida na pergunta', () {
+    final now = DateTime(2026, 11, 23, 10); // segunda-feira
+    DateTime? f(String q) => DayReport.dateFromQuestion(q, now);
+    expect(f('relatório de hoje'), isNull);
+    expect(f('quanto ganhei ontem?'), DateTime(2026, 11, 22));
+    expect(f('e anteontem'), DateTime(2026, 11, 21));
+    expect(f('relatório do dia 22/11'), DateTime(2026, 11, 22));
+    expect(f('ganhos em 15/10/2026'), DateTime(2026, 10, 15));
+    expect(f('resumo do dia 20'), DateTime(2026, 11, 20));
+    expect(f('resumo do dia 30'), DateTime(2026, 10, 30)); // ainda não chegou neste mês
+    expect(f('corridas de 22 de novembro'), DateTime(2026, 11, 22));
+    expect(f('como foi domingo?'), DateTime(2026, 11, 22));
+    expect(f('e a sexta'), DateTime(2026, 11, 20));
+  });
+
   test('gráfico descrito pela IA em JSON', () {
     final spec = ChartSpec.fromJson(
         '{"titulo":"R\$/h","tipo":"linha","x":{"rotulo":"Horário","inicio":"05:40","fim":"15:10","passoMin":30},'

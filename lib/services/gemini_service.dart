@@ -207,6 +207,22 @@ class GeminiAssistantService {
     );
   }
 
+  /// Relatório do dia PEDIDO na pergunta ("ontem", "22/11", "dia 20"…); sem data, o de hoje. Com outra data, o de hoje
+  /// vai junto em resumo para a IA poder comparar.
+  static String _reportFor(String prompt, List<OfferRecord> history) {
+    final now = DateTime.now();
+    final asked = DayReport.dateFromQuestion(prompt, now);
+    final today = DayReport.build(history, now: now);
+    if (asked == null || (asked.year == now.year && asked.month == now.month && asked.day == now.day)) {
+      return today.toAiContext(history: history);
+    }
+    final r = DayReport.build(history, day: asked, now: now);
+    final d = '${asked.day.toString().padLeft(2, '0')}/${asked.month.toString().padLeft(2, '0')}/${asked.year}';
+    return '[A PERGUNTA É SOBRE O DIA $d — use estes dados; "hoje" no texto abaixo se refere a $d]\n'
+        '${r.toAiContext(history: history)}\n[HOJE, para comparação] realizadas ${today.completed.length}; '
+        'faturamento ${DayReport.brl(today.revenue)}; ganho total ${DayReport.brl(today.totalEarnings)}';
+  }
+
   Future<String> ask({
     required String prompt,
     required List<OfferRecord> history,
@@ -222,7 +238,7 @@ class GeminiAssistantService {
     // Dados brutos do dia (corridas, situação, horários, por plataforma, série R$/h) e dos últimos 7 dias:
     // a IA calcula o que a pergunta pedir — sem respostas pré-montadas.
     final contextSummary = StringBuffer()
-      ..writeln(DayReport.build(history).toAiContext(history: history))
+      ..writeln(_reportFor(prompt, history))
       ..writeln('[CUSTOS DO VEÍCULO] ${VehicleCostConfig.fromJson(settings.costConfigJson).describe()}')
       ..writeln('[CONFIGURAÇÃO] Semáforo bom: >= R\$ ${settings.global.horaBom.toStringAsFixed(0)}/h e R\$ ${settings.global.kmBom.toStringAsFixed(2)}/km; '
           'plataformas ativas: Uber=${settings.uberEnabled}, 99=${settings.app99Enabled}, inDrive=${settings.inDriveEnabled}');

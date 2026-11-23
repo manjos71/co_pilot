@@ -410,6 +410,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.history_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Histórico Guarda Meses (v1.4.0)',
+                  description:
+                      'Antes o histórico guardava só os 200 cards mais recentes, contando as ofertas apenas lidas — cerca de 2 dias. Agora corridas aceitas, recompensas e cards manuais ficam por meses (até 4.000); só as ofertas apenas lidas ficam nas 300 mais recentes. O relatório de datas passadas passa a ter dados.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
+                  icon: Icons.event_note_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Recompensas e Relatório de Qualquer Data (v1.3.99)',
+                  description:
+                      'O assistente soma as recompensas das plataformas ao ganho do dia (antes ficavam de fora). Ao abrir a Central de ganhos da 99, "Inclui R\$ X em recompensas" vira o card de recompensas do dia sozinho. '
+                      'Peça o relatório da data que quiser: "relatório de 22/11", "dia 20", "ontem", "domingo" — vale para a resposta, o gráfico e o arquivo salvo.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.link_rounded,
                   iconColor: Neon.lime,
                   title: 'Corridas Encadeadas (v1.3.98)',

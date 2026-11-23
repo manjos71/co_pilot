@@ -111,3 +111,34 @@ class ChainedRidesTest {
         assertFalse(Store.samePassenger("Kel", "Rogério"))
     }
 }
+
+class DayRewardsTest {
+    @Test
+    fun centralDeGanhosDa99() {
+        val r = OfferParser.dayRewards("< central de ganhos | ganhos do dia (22 de nov) | r\$228,74 | inclui r\$44,07 em recompensas | corridas")!!
+        assertEquals(22, r.first); assertEquals(11, r.second); assertEquals(44.07, r.third, 0.001)
+        assertEquals(44.07, OfferParser.dayRewards("inclui rs44,07 em recompernsas")!!.third, 0.001)
+        assertNull(OfferParser.dayRewards("ganhos do dia r\$ 100,00"))
+    }
+}
+
+class RetainHistoryTest {
+    @Test
+    fun corridasAceitasFicamOfertasLidasSaoCortadas() {
+        val items = (0 until 1000).map { i ->
+            JSONObject().put("time", 2_000_000L - i).put("accepted", i % 10 == 0).put("entryType", if (i == 999) "bonus" else "offer")
+        }
+        val out = Store.retainHistory(items)
+        var accepted = 0; var readOnly = 0; var bonus = 0
+        for (i in 0 until out.length()) {
+            val o = out.getJSONObject(i)
+            when {
+                o.optString("entryType") == "bonus" -> bonus++
+                o.optBoolean("accepted") -> accepted++
+                else -> readOnly++
+            }
+        }
+        assertEquals(100, accepted); assertEquals(1, bonus); assertEquals(300, readOnly)
+        assertEquals(2_000_000L, out.getJSONObject(0).getLong("time")) // ordem mantida
+    }
+}

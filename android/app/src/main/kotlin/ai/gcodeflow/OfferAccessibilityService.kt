@@ -193,6 +193,18 @@ class OfferAccessibilityService : AccessibilityService() {
                 }
                 return
             }
+            if (action == "ai.gcodeflow.HISTORY_IMPORT") {
+                // Diagnóstico: mescla cards de um backup (files/import.json) — recupera dias cortados pelo limite antigo
+                ioExecutor.execute {
+                    try {
+                        val f = java.io.File(filesDir, "import.json")
+                        val (n, total) = store.mergeHistoryJson(f.readText())
+                        DiagLog.log("HISTORICO", "importação: $n card(s) recuperado(s), total $total")
+                        f.delete()
+                    } catch (e: Exception) { DiagLog.log("HISTORICO", "importação falhou: ${e.message}") }
+                }
+                return
+            }
             if (action == "ai.gcodeflow.HISTORY_DELETE") {
                 // Diagnóstico: exclui cards duplicados (vira exclusão sincronizada com o outro aparelho)
                 // adb shell am broadcast -a ai.gcodeflow.HISTORY_DELETE -p ai.gcodeflow.copilot --es times "N1,N2"
@@ -227,7 +239,7 @@ class OfferAccessibilityService : AccessibilityService() {
             if (action == "ai.gcodeflow.HISTORY_ADD") {
                 // Diagnóstico: cria um card de corrida que o app não registrou (mesmo formato dos automáticos)
                 val m = HashMap<String, Any?>()
-                m["type"] = "ride"; m["auto"] = true
+                m["type"] = intent.getStringExtra("type") ?: "ride"; m["auto"] = true // --es type bonus: recompensa
                 m["source"] = intent.getStringExtra("source") ?: "inDrive"
                 m["price"] = (intent.getStringExtra("price") ?: "0").replace(',', '.').toDoubleOrNull() ?: 0.0
                 for (k in listOf("time", "acceptedAt", "arrivedAt", "tripStartedAt", "tripEndedAt")) {
@@ -359,6 +371,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 addAction("ai.gcodeflow.HISTORY_FIX")
                 addAction("ai.gcodeflow.HISTORY_ADD")
                 addAction("ai.gcodeflow.HISTORY_DELETE")
+                addAction("ai.gcodeflow.HISTORY_IMPORT")
                 addAction("ai.gcodeflow.PROMPT_ADD")
                 addAction("ai.gcodeflow.SYNC_TEST")
                 addAction("ai.gcodeflow.CANCEL_NOTIFICATION")
@@ -1690,6 +1703,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                                         android.util.Log.d("CoPilot", "📋 99 após toque: ${ocrTexts.take(40)}")
                                                     }
                                                     val ocrLower = ocrTexts.joinToString(" | ").lowercase()
+                                                    OfferParser.dayRewards(ocrLower)?.let { (d, mo, v) -> record99Rewards(d, mo, v) }
                                                     if (isCanceledNotice(ocrLower)) {
                                                         mainHandler.post { handleCanceled("99", ocrLower) }
                                                     }
@@ -2699,6 +2713,26 @@ class OfferAccessibilityService : AccessibilityService() {
      * sempre no fim; Camilla, Lucimara, Danie e Rogério ficaram sem fim porque o pedido de avaliação não foi lido).
      * Vale como o "Encerrar": só fecha corrida já iniciada, e não repete um fim registrado há menos de 3 min.
      */
+    private var last99Rewards = ""
+    /** Recompensas do dia da 99 (central de ganhos) → card de recompensas do dia. */
+    private fun record99Rewards(day: Int?, month: Int?, value: Double) {
+        val key = "$day/$month/$value"
+        if (key == last99Rewards) return
+        last99Rewards = key
+        val cal = java.util.Calendar.getInstance()
+        if (day != null && month != null) {
+            cal.set(java.util.Calendar.MONTH, month - 1); cal.set(java.util.Calendar.DAY_OF_MONTH, day)
+            if (cal.timeInMillis > System.currentTimeMillis() + 24 * 3600_000L) cal.add(java.util.Calendar.YEAR, -1)
+        }
+        cal.set(java.util.Calendar.HOUR_OF_DAY, 12)
+        ioExecutor.execute {
+            try {
+                if (store.upsertDayRewards("99", cal.timeInMillis, value))
+                    DiagLog.log("GANHOS", "99: recompensas do dia ${day ?: "hoje"}/${month ?: ""} R$ ${"%.2f".format(value)} → card de recompensas")
+            } catch (_: Exception) {}
+        }
+    }
+
     private fun handle99ThanksScreen() {
         val now = System.currentTimeMillis()
         val lastEnd = maxOf(lastRatingEndAt["99"] ?: 0L, lastTapEndAt["99"] ?: 0L)
