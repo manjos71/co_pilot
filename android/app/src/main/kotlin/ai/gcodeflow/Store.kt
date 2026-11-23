@@ -1056,7 +1056,7 @@ class Store(context: Context) {
      */
     @Synchronized
     fun confirmNavAddress(source: String, address: String, atMs: Long = System.currentTimeMillis()): Pair<Long, String>? {
-        if (!OfferParser.isStrongAddress(address)) return null
+        if (!OfferParser.isStrongAddress(address) || !OfferParser.hasBuildingNumber(address)) return null
         val arr = JSONArray(prefs.getString("history", "[]"))
         fun set(o: JSONObject, k: String) = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
         var started: JSONObject? = null

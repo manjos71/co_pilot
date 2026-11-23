@@ -83,20 +83,46 @@ object RideRelay {
             .put("addresses", JSONArray().apply {
                 addrs.forEach { (label, text) -> put(JSONObject().put("label", label).put("text", text)) }
             })
-        Thread {
-            val r = LinkManager.request(app, req)
+        sender.execute {
+            val r = requestWithRetry(app, req)
             DiagLog.log("CORRIDA-LINK", "$source R$ ${item["price"]}: ${addrs.size} endereço(s) → ${r.message}")
             toast(app, if (r.success) "📲 Endereços enviados ao ${r.device ?: "celular"} ($source)" else "Endereços NÃO enviados: ${r.message}")
-        }.start()
+        }
+    }
+
+    /**
+     * Envios ao celular em FILA (um por vez) e com 1 nova tentativa: a ligação atende um pedido por vez — em 22/11,
+     * 19 de 70 envios falharam quando saíram vários em sequência (ex.: 12:38, 6 de uma vez).
+     */
+    private val sender = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    private fun requestWithRetry(app: Context, req: JSONObject): LinkManager.Result {
+        val r = LinkManager.request(app, req)
+        if (r.success) return r
+        try { Thread.sleep(3_000L) } catch (_: InterruptedException) {}
+        return LinkManager.request(app, req)
+    }
+
+    /** Botão flutuante do tablet: um endereço lido na janela da plataforma vai ao popup do GPS do celular. */
+    fun sendAddress(context: Context, source: String, label: String, text: String, onDone: (Boolean, String) -> Unit = { _, _ -> }) {
+        val app = context.applicationContext
+        val req = JSONObject()
+            .put("cmd", "ride").put("id", System.currentTimeMillis()).put("source", source).put("price", 0.0)
+            .put("addresses", JSONArray().put(JSONObject().put("label", label).put("text", text)))
+        sender.execute {
+            val r = requestWithRetry(app, req)
+            DiagLog.log("BOTAO-GPS", "$source $label \"$text\" → ${r.message}")
+            onDone(r.success, r.message)
+        }
     }
 
     /** Corrida cancelada: o celular apaga os endereços dela. */
     fun cancelRide(context: Context, id: Long, source: String?) {
         val app = context.applicationContext
-        Thread {
-            val r = LinkManager.request(app, JSONObject().put("cmd", "ride_cancel").put("id", id))
+        sender.execute {
+            val r = requestWithRetry(app, JSONObject().put("cmd", "ride_cancel").put("id", id))
             DiagLog.log("CORRIDA-LINK", "cancelada ${source ?: ""} ($id) → ${r.message}")
-        }.start()
+        }
     }
 
     private fun toast(context: Context, msg: String) {

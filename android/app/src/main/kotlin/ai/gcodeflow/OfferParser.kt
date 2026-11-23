@@ -805,6 +805,39 @@ object OfferParser {
      * ou CEP, e não é data/hora nem mensagem do app. 18/11: "qua., 18 de nov. 06:22" e "Rede ocupada, 1" viraram
      * embarque e foram ao popup do GPS.
      */
+    /**
+     * Regra de ouro (Send_Adress): a linha do DESTINO tem número do logradouro; a linha de MANOBRA (próxima rua da
+     * rota) nunca tem. 22/11: "R. Rio do Camp0", "AV. Sta, Bácbaria", "Praça Mauricio" (manobras) viraram destino.
+     */
+    fun hasBuildingNumber(text: String?): Boolean {
+        val t = text?.let { cepRe.replace(it, " ") } ?: return false
+        return buildingNumberRe.containsMatchIn(t)
+    }
+
+    /**
+     * Botão flutuante do tablet (método do Send_Adress): DESTINO na janela tocada, linhas de cima para baixo.
+     * Uber/99: a linha abaixo da rota (manobra) — a primeira com cara de endereço E número do logradouro (o
+     * marcador ▪ da Uber tem prioridade); a linha "Cidade - UF, CEP" seguinte completa. inDrive: o último endereço
+     * do card (ponto B), que pode não ter número (estação, shopping).
+     */
+    fun destinationLine(source: String, lines: List<String>): String? {
+        val clean = lines.map { it.trim().replace(Regex("""^(?:[•●·◦○]|[Oo](?=\s+[A-ZÀ-Ú]))\s*"""), "").trim() }.filter { it.isNotEmpty() }
+        if (source.equals("inDrive", ignoreCase = true)) {
+            return clean.filter { !it.startsWith("sinet.") && it.length >= 8 && it.contains("(") && isLikelyAddress(it) }
+                .lastOrNull()?.let { cleanAddress(it) }
+        }
+        extractNavHeaderAddress(clean, maxLines = 16)?.takeIf { hasBuildingNumber(it) }?.let { return it }
+        for ((i, t) in clean.take(24).withIndex()) {
+            if (navInstructionRe.containsMatchIn(t) || dateLikeRe.containsMatchIn(t) || notPlaceRe.containsMatchIn(t)) continue
+            if (!isLikelyAddress(t) || !hasBuildingNumber(t)) continue
+            var out = t
+            val next = clean.getOrNull(i + 1)
+            if (next != null && cityCepRe.matches(next)) out = "$out, $next"
+            return cleanAddress(out).trim(' ', ',')
+        }
+        return null
+    }
+
     fun isStrongAddress(text: String?): Boolean {
         val t = text?.trim() ?: return false
         if (t.length < 8 || dateLikeRe.containsMatchIn(t) || notPlaceRe.containsMatchIn(t)) return false

@@ -142,3 +142,43 @@ class RetainHistoryTest {
         assertEquals(2_000_000L, out.getJSONObject(0).getLong("time")) // ordem mantida
     }
 }
+
+class GoldenRuleTest {
+    @Test
+    fun manobraNaoTemNumeroDestinoTem() {
+        for (bad in listOf("R. Rio do Camp0", "AV. Sta, Bácbaria", "Praça Mauricio", "R. lIha Comp", "2 R. Albina Artoni Testai", "AV. Júlio , Prestes"))
+            assertFalse(bad, OfferParser.hasBuildingNumber(bad))
+        for (ok in listOf("Rua Francisco Bayardo, 260, Perdizes", "Teatro Sérgio Cardoso, Rua Rui Barbosa, 153 - Bela Vista",
+                "Av. Pedro de Souza Lopes, 7903 - Jardim São Luís, Guarulhos - SP, 07075-170", "Praça Alberto Lion, 304, Mooca"))
+            assertTrue(ok, OfferParser.hasBuildingNumber(ok))
+    }
+}
+
+class FloatingButtonDestinationTest {
+    @Test
+    fun uberLinhaAbaixoDaRota() {
+        // Topo da navegação da Uber: manobra (sem número) e, abaixo, o destino fixo com número
+        assertEquals("Rua Manoel Herculino Cunha, 210, Guarulhos - SP, 07131-270",
+            OfferParser.destinationLine("Uber", listOf("70 m", "Avenida Antônio Carlos", "Rua Manoel Herculino Cunha, 210", "Guarulhos - SP, 07131-270", "Navegar")))
+    }
+
+    @Test
+    fun noventaENoveOcrComMarcadorLidoComoO() {
+        // OCR da 99 (22/11): manobra "R. Rui Barbosa" e o destino com o marcador lido como "O"/"•"
+        assertEquals("Teatro Sérgio Cardoso, Rua Rui Barbosa, 153 - Bela Vista",
+            OfferParser.destinationLine("99", listOf("103 m", "R. Rui Barbosa", "• Teatro Sérgio Cardoso, Rua Rui Barbosa, 153 - Bela Vista", "Top Pizza Bela", "km/h")))
+        assertEquals("Praça Alberto Lion, 304, Mooca, São Paulo - SP, 03108-015",
+            OfferParser.destinationLine("99", listOf("O Praça Alberto Lion, 304, Mooca, São Paulo - SP, 03108-015")))
+    }
+
+    @Test
+    fun manobraSozinhaNaoEhDestino() {
+        assertNull(OfferParser.destinationLine("99", listOf("200 m", "AV. Sta, Bárbara", "km/h", "Finalizar corrida")))
+    }
+
+    @Test
+    fun inDrivePontoB() {
+        assertEquals("Rua Eva, 103 (Vila Medeiros, São Paulo - Estado de São Paulo)",
+            OfferParser.destinationLine("inDrive", listOf("Cancelar viagem", "Avenida Morvan Dias de Figueiredo 10211 (Vila Guilherme)", "Rua Eva, 103 (Vila Medeiros, São Paulo - Estado de São Paulo)", "Navegar")))
+    }
+}

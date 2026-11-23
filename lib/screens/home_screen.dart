@@ -410,6 +410,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.ads_click_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Botão Flutuante GPS no Tablet (v1.4.1)',
+                  description:
+                      'Método do Send_Adress: no tablet com celular pareado aparece o botão redondo "📍 GPS". Arraste-o para cima da janela da Uber, 99 ou inDrive e toque: ele lê naquela janela a linha do destino abaixo da rota e manda o endereço ao popup do GPS do celular. '
+                      'Correção automática pelo topo da navegação agora exige número do logradouro (a linha de manobra não troca mais o destino), e os envios ao celular saem em fila com nova tentativa.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.history_rounded,
                   iconColor: Neon.lime,
                   title: 'Histórico Guarda Meses (v1.4.0)',

@@ -359,6 +359,7 @@ class OfferAccessibilityService : AccessibilityService() {
         overlay = OverlayController(this)
         notificationController = OfferNotificationController(this)
         instance = this
+        syncAddressButton()
 
         try {
             val filter = IntentFilter().apply {
@@ -428,6 +429,8 @@ class OfferAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        // Botão flutuante do tablet aparece/some conforme Configurações (celular pareado)
+        if (System.currentTimeMillis() - lastButtonSyncAt > 15_000L) syncAddressButton()
         val pkg = event.packageName?.toString() ?: ""
         if (isOurApp(pkg)) return
 
@@ -2713,6 +2716,107 @@ class OfferAccessibilityService : AccessibilityService() {
      * sempre no fim; Camilla, Lucimara, Danie e Rogério ficaram sem fim porque o pedido de avaliação não foi lido).
      * Vale como o "Encerrar": só fecha corrida já iniciada, e não repete um fim registrado há menos de 3 min.
      */
+    @Volatile private var lastButtonSyncAt = 0L
+    private fun syncAddressButton() {
+        lastButtonSyncAt = System.currentTimeMillis()
+        mainHandler.post { try { AddressButton.sync(this, store) { x, y -> captureDestinationAt(x, y) } } catch (_: Exception) {} }
+    }
+
+    private fun toastMain(msg: String) = mainHandler.post {
+        try { android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show() } catch (_: Exception) {}
+    }
+
+    /**
+     * Botão flutuante do tablet: lê a janela da plataforma sob o botão e envia o DESTINO ao celular. Texto da
+     * acessibilidade primeiro; se a janela não expõe texto (99), OCR só dela.
+     */
+    private fun captureDestinationAt(x: Int, y: Int) {
+        var win: android.view.accessibility.AccessibilityWindowInfo? = null
+        var bounds = Rect()
+        var source: String? = null
+        try {
+            val cands = ArrayList<Triple<android.view.accessibility.AccessibilityWindowInfo, Rect, String>>()
+            for (w in windows) {
+                if (w.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                val pkg = w.root?.packageName?.toString() ?: continue
+                if (isOurApp(pkg)) continue
+                val src = resolveSource(pkg) ?: continue
+                val r = Rect(); w.getBoundsInScreen(r)
+                if (r.width() < dp(120) || r.height() < dp(120)) continue
+                cands.add(Triple(w, r, src))
+            }
+            // A janela sob o botão; senão, a de centro mais próximo na horizontal (tela dividida)
+            val pick = cands.firstOrNull { it.second.contains(x, y) } ?: cands.minByOrNull { kotlin.math.abs(it.second.centerX() - x) }
+            if (pick != null) { win = pick.first; bounds = pick.second; source = pick.third }
+        } catch (_: Exception) {}
+        val src = source
+        if (win == null || src == null) {
+            toastMain("📍 Arraste o botão para cima da janela da Uber, 99 ou inDrive")
+            DiagLog.log("BOTAO-GPS", "toque em ($x,$y): nenhuma janela de plataforma")
+            return
+        }
+        val texts = ArrayList<String>()
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 40 || texts.size > 400) return
+            n.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { texts.add(it) }
+            n.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() && it != texts.lastOrNull() }?.let { texts.add(it) }
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+        }
+        try { walk(win.root, 0) } catch (_: Exception) {}
+        val fromTree = OfferParser.destinationLine(src, texts)
+        if (fromTree != null) { sendButtonDestination(src, fromTree, "texto"); return }
+        AddressButton.setBusy(true)
+        ocrWindowLines(bounds) { lines ->
+            AddressButton.setBusy(false)
+            val addr = OfferParser.destinationLine(src, lines)
+            if (addr != null) sendButtonDestination(src, addr, "OCR")
+            else {
+                toastMain("📍 $src: destino não encontrado na tela (linha com número abaixo da rota)")
+                DiagLog.log("BOTAO-GPS", "$src: destino não encontrado | ${lines.take(20).joinToString(" | ").take(400)}")
+            }
+        }
+    }
+
+    private fun sendButtonDestination(source: String, address: String, via: String) {
+        DiagLog.log("BOTAO-GPS", "$source: destino lido ($via) → \"$address\"")
+        ioExecutor.execute { try { store.confirmNavAddress(source, address) } catch (_: Exception) {} }
+        RideRelay.sendAddress(this, source, "DESTINO", address) { ok, msg ->
+            toastMain(if (ok) "📲 Destino enviado ao celular: $address" else "Destino NÃO enviado: $msg")
+        }
+    }
+
+    /** OCR de uma região da tela; linhas de cima para baixo (callback na main thread). */
+    private fun ocrWindowLines(bounds: Rect, cb: (List<String>) -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || bounds.isEmpty) { cb(emptyList()); return }
+        try {
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(res: ScreenshotResult) {
+                    val hw = res.hardwareBuffer
+                    val bmp = Bitmap.wrapHardwareBuffer(hw, res.colorSpace)
+                    if (bmp == null) { hw.close(); cb(emptyList()); return }
+                    ocr99Executor.execute {
+                        try {
+                            val left = bounds.left.coerceIn(0, bmp.width - 1); val top = bounds.top.coerceIn(0, bmp.height - 1)
+                            val w = bounds.width().coerceAtMost(bmp.width - left); val h = bounds.height().coerceAtMost(bmp.height - top)
+                            val crop = Bitmap.createBitmap(bmp, left, top, w, h).copy(Bitmap.Config.ARGB_8888, true)
+                            hw.close()
+                            maskOwnOverlays(crop, bounds)
+                            textRecognizer.process(InputImage.fromBitmap(crop, 0))
+                                .addOnSuccessListener(ocr99Executor) { vt ->
+                                    val lines = vt.textBlocks.flatMap { it.lines }
+                                        .sortedBy { it.boundingBox?.top ?: 0 }
+                                        .map { it.text.trim() }.filter { it.isNotEmpty() && !isOwnOverlayText(it) }
+                                    mainHandler.post { cb(lines) }
+                                }
+                                .addOnFailureListener { mainHandler.post { cb(emptyList()) } }
+                        } catch (_: Exception) { mainHandler.post { cb(emptyList()) } }
+                    }
+                }
+                override fun onFailure(errorCode: Int) { cb(emptyList()) }
+            })
+        } catch (_: Exception) { cb(emptyList()) }
+    }
+
     private var last99Rewards = ""
     /** Recompensas do dia da 99 (central de ganhos) → card de recompensas do dia. */
     private fun record99Rewards(day: Int?, month: Int?, value: Double) {
