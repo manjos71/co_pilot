@@ -96,15 +96,27 @@ object DecisionEngine {
         return offer.rawTexts.any { it.contains("negocia", ignoreCase = true) }
     }
 
-    fun evaluate(offer: Offer, settings: Settings): Evaluation {
+    /**
+     * Taxa de serviço que a plataforma desconta da tarifa (%): só o inDrive — a da oferta ("Pagamento do serviço 1%"),
+     * a do card ([feePctOverride]) ou a padrão das Configurações. Uber e 99 já mostram o valor do motorista.
+     */
+    fun serviceFeePct(offer: Offer, settings: Settings, feePctOverride: Double? = null): Double {
+        if (!offer.source.equals("inDrive", ignoreCase = true)) return 0.0
+        return (feePctOverride ?: Store.offerFeePct(offer.source, offer.rawTexts) ?: settings.inDriveFeePct).coerceIn(0.0, 50.0)
+    }
+
+    fun evaluate(offer: Offer, settings: Settings, feePctOverride: Double? = null): Evaluation {
         val cfg = settings.getThresholdsFor(offer.source)
 
         val totalKm = (offer.pickupKm + offer.tripKm).coerceAtLeast(0.1)
         val totalMin = (offer.pickupMin + offer.tripMin).coerceAtLeast(1)
 
-        val perKm = offer.price / totalKm
+        // inDrive: o semáforo avalia o que fica com o motorista (tarifa − taxa de serviço)
+        val keep = 1.0 - serviceFeePct(offer, settings, feePctOverride) / 100.0
+        val netPrice = offer.price * keep
+        val perKm = netPrice / totalKm
         // Minutos da viagem desconhecidos (card compacto da 99): R$/hora não é calculado (0 = desconhecido)
-        val perHour = if (offer.tripMinUnknown) 0.0 else offer.price / (totalMin / 60.0)
+        val perHour = if (offer.tripMinUnknown) 0.0 else netPrice / (totalMin / 60.0)
 
         // 1. Verificação do Banco de Dados de Endereços Indesejados e Mapas Delimitados
         var matchedBlacklist: String? = null
@@ -211,10 +223,12 @@ object DecisionEngine {
         val totalHours = totalMin / 60.0
         // Corrida NEGOCIÁVEL (inDrive, ou 99 "Negocia"): calcula a oferta mínima e o valor ideal de contraproposta
         val negotiable = isNegotiable(offer)
-        val inDriveMinOffer = if (negotiable && !offer.tripMinUnknown) (cfg.horaRuim * totalHours) else null
-        val inDriveIdealOffer = if (negotiable && !offer.tripMinUnknown) (cfg.horaBom * totalHours) else null
-        val inDriveMinPerKm = if (negotiable && inDriveMinOffer != null) (inDriveMinOffer / totalKm) else null
-        val inDriveIdealPerKm = if (negotiable && inDriveIdealOffer != null) (inDriveIdealOffer / totalKm) else null
+        // Contraproposta já com a taxa: ofertando o mínimo, sobra ao motorista o R$/h mínimo; ofertando o ideal, o ideal
+        // (a tarja arredonda para cima, em reais inteiros). R$/km das caixas = o que fica com o motorista.
+        val inDriveMinOffer = if (negotiable && !offer.tripMinUnknown && keep > 0) (cfg.horaRuim * totalHours / keep) else null
+        val inDriveIdealOffer = if (negotiable && !offer.tripMinUnknown && keep > 0) (cfg.horaBom * totalHours / keep) else null
+        val inDriveMinPerKm = if (negotiable && inDriveMinOffer != null) (kotlin.math.ceil(inDriveMinOffer) * keep / totalKm) else null
+        val inDriveIdealPerKm = if (negotiable && inDriveIdealOffer != null) (kotlin.math.ceil(inDriveIdealOffer) * keep / totalKm) else null
 
         return Evaluation(
             perKm = perKm,

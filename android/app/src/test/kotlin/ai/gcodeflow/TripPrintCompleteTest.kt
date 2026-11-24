@@ -103,3 +103,33 @@ class InDriveFeeTest {
         assertNull(Store.offerFeePct("Uber", listOf("Pagamento do serviço 1%")))
     }
 }
+
+/** Tarja do inDrive com a taxa: mínimo R$ 60/h e ideal R$ 70/h garantidos DEPOIS da taxa, em reais inteiros. */
+class InDriveFeeOverlayTest {
+    private val s = Settings(global = SemaforoThresholds(horaRuim = 60.0, horaBom = 70.0), inDriveFeePct = 12.81)
+    private fun offer(price: Double, raw: List<String> = emptyList()) =
+        Offer(source = "inDrive", price = price, pickupKm = 2.0, pickupMin = 6, tripKm = 8.0, tripMin = 24, rating = 4.9, rawTexts = raw)
+
+    @Test fun `oferta minima e ideal garantem 60 e 70 por hora depois da taxa`() {
+        val e = DecisionEngine.evaluate(offer(30.0), s) // 30 min = 0,5 h → precisa sobrar R$ 30 e R$ 35
+        val min = kotlin.math.ceil(e.inDriveMinOffer!!).toInt()
+        val ideal = kotlin.math.ceil(e.inDriveIdealOffer!!).toInt()
+        assertEquals(35, min)   // 35 × 0,8719 = 30,52 ≥ 30
+        assertEquals(41, ideal) // 41 × 0,8719 = 35,75 ≥ 35
+        assert(min * (1 - 0.1281) >= 30.0 && (min - 1) * (1 - 0.1281) < 30.0)
+        assert(ideal * (1 - 0.1281) >= 35.0 && (ideal - 1) * (1 - 0.1281) < 35.0)
+        // R$/h da tarja = o que fica com o motorista
+        assertEquals(30.0 * (1 - 0.1281) / 0.5, e.perHour, 0.01)
+    }
+
+    @Test fun `oferta com taxa propria de 1 por cento`() {
+        val e = DecisionEngine.evaluate(offer(30.0, listOf("Pagamento do serviço 1%")), s)
+        assertEquals(31, kotlin.math.ceil(e.inDriveMinOffer!!).toInt()) // 30 / 0,99 = 30,30 → 31
+        assertEquals(30.0 * 0.99 / 0.5, e.perHour, 0.01)
+    }
+
+    @Test fun `Uber nao tem taxa`() {
+        val e = DecisionEngine.evaluate(Offer("Uber", 30.0, 2.0, 6, 8.0, 24, 4.9), s)
+        assertEquals(60.0, e.perHour, 0.01)
+    }
+}

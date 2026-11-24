@@ -1199,7 +1199,7 @@ class Store(context: Context) {
                     tripMin = o.optInt("tripMin", 0),
                     rating = if (o.isNull("rating")) null else o.optDouble("rating"),
                 )
-                val e = DecisionEngine.evaluate(offer, settings())
+                val e = DecisionEngine.evaluate(offer, settings(), if (o.has("feePct") && !o.isNull("feePct")) o.optDouble("feePct") else null)
                 o.put("totalKm", e.totalKm).put("totalMin", e.totalMin)
                     .put("perKm", e.perKm).put("perHour", if (offer.pickupMin + offer.tripMin == 0) 0.0 else e.perHour)
                     .put("kmStatus", e.kmStatus.name).put("hourStatus", e.hourStatus.name)

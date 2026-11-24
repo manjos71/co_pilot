@@ -410,6 +410,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.price_check_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Tarja do inDrive com a Taxa (v1.4.8)',
+                  description:
+                      'A tarja do inDrive avalia R\$/km e R\$/hora pelo que fica com você (tarifa − taxa de serviço). '
+                      'A Oferta mín. e o Valor ideal já embutem a taxa e saem em reais inteiros (arredondados para cima): ofertando o mínimo, sobra o seu R\$/h mínimo; ofertando o ideal, o ideal. '
+                      'Ex.: semáforo 60/70 por hora numa corrida de 30 min → Oferta mín. R\$ 35 (sobram R\$ 30,52) e Valor ideal R\$ 41 (sobram R\$ 35,75).',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.percent_rounded,
                   iconColor: Neon.lime,
                   title: 'Taxa de Serviço do inDrive (v1.4.7)',
