@@ -58,14 +58,22 @@ object TripDetailsParser {
     private val timeRe = Regex("""(?<![\d/,.])([01]?\d|2[0-3])[:h]([0-5]\d)(?![\d/])""")
     private val priceRe = Regex("""R\s*\$\s*(\d{1,4}(?:[.,]\d{2})?)""")
     private val durationRe = Regex("""(?:(\d{1,2})\s*h(?:ora)?s?\s*(?:e\s*)?)?(\d{1,3})\s*min(?:utos?)?(?:\s*(?:e\s*)?(\d{1,2})(?![\d.,]|\s*km)(?:\s*(?:s\b|seg))?)?""", RegexOption.IGNORE_CASE)
+    /** 99: "8m26s" / "12m" (sem a palavra min). */
+    private val durationMsRe = Regex("""\b(\d{1,3})\s*m\s*(\d{1,2})\s*s\b|\b(\d{1,3})m\b""", RegexOption.IGNORE_CASE)
     private val durationHoursOnlyRe = Regex("""\b(\d{1,2})\s*h\b(?!\s*\d)""", RegexOption.IGNORE_CASE)
     private val distanceRe = Regex("""(?<![/\d])(\d{1,3}(?:[.,]\d{1,2})?)\s*km\b""", RegexOption.IGNORE_CASE)
     private val metersRe = Regex("""(?<![/\d.,])(\d{2,4})\s*m\b""")
-    private val addressEndRe = Regex("""(?:-\s*[A-Z]{2}|,\s*Brasil|\bSP)\s*[.,]?$""")
+    private val addressEndRe = Regex("""(?:-\s*[A-Z]{2}|(?:,\s*|^)Brasil|\bSP)\s*[.,]?$""")
+
+    /** Rótulos do mapa: tudo em maiúsculas/números ("JARDIM BRASIL", "SP-070", "116"). */
+    private val mapLabelRe = Regex("""^[\p{Lu}\d\s.\-]+$""")
+    private val creditRe = Regex("""google|dados cartogr|termos""", RegexOption.IGNORE_CASE)
+    private val streetRe = Regex("""\b(?:rua|r|av|avenida|al|alameda|estr|estrada|rod|rodovia|pra[cç]a|p[cç]|travessa|tv|largo|viela|via|viaduto|rodoanel)\b""", RegexOption.IGNORE_CASE)
+    private val stateRe = Regex("""-\s*[A-Z]{2}\b|\b\d{5}-?\d{3}\b""")
 
     /** Textos que nunca são endereço. */
     private val labelRe = Regex(
-        """^(detalhes da viagem|dura[cç][aã]o|dist[aâ]ncia|pre[cç]o antecipado.*|ganhos pagos.*|valor da corrida.*|pagamento.*|""" +
+        """^(detalhes da viagem|detalhes da corrida|seus ganhos.*|pontos ganhos.*|tipo de corrida.*|m[eé]todo de.*|pagamento|reembolsos.*|tarifa base.*|pre[cç]o din[aâ]mico.*|pre[cç]o\b.*|online|dura[cç][aã]o|dist[aâ]ncia|pre[cç]o antecipado.*|ganhos pagos.*|valor da corrida.*|pagamento.*|""" +
             """corrida urbana|viagem\s*[·•.-]?\s*conclu[ií]d[ao]|conclu[ií]d[ao]|voc[eê] avaliou.*|segundos|minutos|""" +
             """pop.*|uber\s*x.*|uberx.*|comfort.*|black.*|flash.*|moto.*|99\s*pop.*|\?|ajuda|recibo|.*voc[eê] ganhou.*|.*taxa.*)$""",
         RegexOption.IGNORE_CASE,
@@ -146,6 +154,11 @@ object TripDetailsParser {
             val sec = m.groupValues[3].toIntOrNull() ?: 0
             h * 60 + min + if (sec >= 30) 1 else 0
         }?.takeIf { labelDurIdx >= 0 || source == "inDrive" } // sem rótulo, "N min" pode ser outra coisa
+            ?: if (labelDurIdx >= 0) durationMsRe.find(afterDur)?.let { m ->
+                val min = (m.groupValues[1].ifEmpty { m.groupValues[3] }).toInt()
+                val sec = m.groupValues[2].toIntOrNull() ?: 0
+                min + if (sec >= 30) 1 else 0
+            } else null
             ?: if (labelDurIdx >= 0) durationHoursOnlyRe.find(afterDur)?.let { it.groupValues[1].toInt() * 60 } else null
         val labelDistIdx = lines.indexOfFirst { Regex("""^dist[aâ]ncia""", RegexOption.IGNORE_CASE).containsMatchIn(it.text.trim()) }
         val afterDist = if (labelDistIdx >= 0) lines.drop(labelDistIdx).take(6).joinToString(" | ") { it.text } else ""
@@ -153,6 +166,8 @@ object TripDetailsParser {
             ?: metersRe.find(afterDist)?.let { it.groupValues[1].toDouble() / 1000.0 }
 
         // Endereços
+        // inDrive: a linha que tinha horário ao lado (06:49 / 07:06) começa um endereço novo
+        val timedLines = HashSet<Line>()
         val addrLines = run {
             val from = if (source == "inDrive" && statusIdx >= 0) statusIdx + 1 else 0
             val to = when {
@@ -165,22 +180,29 @@ object TripDetailsParser {
                 // tira horário do lado (inDrive) e ícones lidos como letra solta no início ("© Rua", "O Rua")
                 t = timeRe.replace(t, "").trim()
                 t = t.replace(Regex("""^(?:[^\p{L}\d]+|[Oo0©®]\s+(?=\p{Lu}|\d))"""), "").trim()
-                if (t.length < 3 || t.count { it.isLetter() } < 2) return@mapNotNull null
+                // inDrive quebra o endereço e deixa o número sozinho numa linha ("Lobo Botelho" / "13")
+                val houseNumber = source == "inDrive" && Regex("""^\d{1,5}[A-Za-z]?$""").matches(t)
+                if (!houseNumber && (t.length < 3 || t.count { it.isLetter() } < 2)) return@mapNotNull null
                 if (labelRe.matches(t) || priceRe.containsMatchIn(t) || dateWordRe.containsMatchIn(t) || dateNumRe.containsMatchIn(t)) return@mapNotNull null
                 if (durationRe.containsMatchIn(t) && t.length < 25) return@mapNotNull null
-                l.copy(text = t)
+                if (source != "inDrive" && (mapLabelRe.matches(t) || creditRe.containsMatchIn(t))) return@mapNotNull null
+                l.copy(text = t).also { if (timeRe.containsMatchIn(l.text)) timedLines.add(it) }
             }
         }
         val groups = ArrayList<StringBuilder>()
         var prev: Line? = null
         for (l in addrLines) {
             val p = prev
-            val newGroup = p == null || l.top - p.bottom > 0.9 * p.h || addressEndRe.containsMatchIn(p.text)
+            val newGroup = p == null || l.top - p.bottom > 0.9 * p.h || addressEndRe.containsMatchIn(p.text) ||
+                (source == "inDrive" && l in timedLines)
             if (newGroup) groups.add(StringBuilder(l.text)) else groups.last().append(' ').append(l.text)
             prev = l
         }
-        val addresses = groups.map { it.toString().replace(Regex("""\s{2,}"""), " ").replace(Regex("""-\s+(\d)"""), "-$1").trim(' ', ',') }
+        val addresses = groups.asSequence().map { it.toString().replace(Regex("""\s{2,}"""), " ").replace(Regex("""-\s+(\d)"""), "-$1").trim(' ', ',') }
             .filter { it.length >= 4 }
+            // Uber/99: nome do passageiro e lugares do mapa ("Rogerio", "Guarulhos", "Hospital…") não são endereço
+            .filter { source == "inDrive" || streetRe.containsMatchIn(it) || stateRe.containsMatchIn(it) }
+            .toList()
 
         val start = startMs
         val end = endMs ?: if (start != null && durationMin != null) start + durationMin * 60_000L else null

@@ -475,6 +475,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       style: TextStyle(color: Neon.textDim, fontSize: 12)),
                   onTap: () => Navigator.pop(ctx, 'edit'),
                 ),
+                if (!item.isBonus)
+                  ListTile(
+                    leading: Icon(Icons.document_scanner_rounded,
+                        color: Neon.lime, size: 24),
+                    title: const Text('Completar pelo Print',
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 14)),
+                    subtitle: Text(
+                        'Escolha 1 ou 2 prints dos detalhes da corrida (Uber, 99, inDrive): preenche valor, km, tempo, endereços e horários que faltam',
+                        style: TextStyle(color: Neon.textDim, fontSize: 12)),
+                    onTap: () => Navigator.pop(ctx, 'print'),
+                  ),
                 if ((item.pickupAddress ?? '').isNotEmpty)
                   ListTile(
                     leading: Icon(Icons.send_to_mobile_rounded,
@@ -585,6 +597,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
         ),
       );
       if (saved == true) await _load();
+    } else if (action == 'print') {
+      final saved = await completeTripFromPrints(context, item);
+      if (saved) {
+        await _load();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('✓ Card completado pelo print'),
+            backgroundColor: Color(0xFF15803D)));
+      }
     } else if (action == 'gps_pickup') {
       await linkSend('navigate', item.pickupAddress!);
     } else if (action == 'gps_dropoff') {

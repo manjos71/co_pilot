@@ -20,6 +20,7 @@ class MainActivity : FlutterActivity() {
     private var pendingSpeechResult: MethodChannel.Result? = null
     private var pendingAttachmentResult: MethodChannel.Result? = null
     private var pendingTripResult: MethodChannel.Result? = null
+    private var pendingTripPrintsResult: MethodChannel.Result? = null
     private lateinit var store: Store
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,6 +43,17 @@ class MainActivity : FlutterActivity() {
                 return
             }
             processScreenshotUri(uri)
+        } else if (requestCode == REQUEST_CODE_PICK_TRIP_PRINTS) {
+            val cb = pendingTripPrintsResult
+            pendingTripPrintsResult = null
+            val uris = ArrayList<Uri>()
+            data?.clipData?.let { c -> for (i in 0 until c.itemCount) uris.add(c.getItemAt(i).uri) }
+            if (uris.isEmpty()) data?.data?.let { uris.add(it) }
+            if (resultCode != Activity.RESULT_OK || uris.isEmpty()) {
+                cb?.success(mapOf("success" to false, "canceled" to true, "message" to "Nenhum print selecionado."))
+                return
+            }
+            readTripPrints(uris.take(3), cb)
         } else if (requestCode == REQUEST_CODE_PICK_TRIP) {
             val cb = pendingTripResult
             pendingTripResult = null
@@ -229,6 +241,26 @@ class MainActivity : FlutterActivity() {
                         }
                         runOnUiThread { result.success(path) }
                     }.start()
+                }
+
+                "pickTripPrints" -> {
+                    // Completar card: 1 ou 2 prints da tela de DETALHES (escolhidos juntos), abrindo em DCIM/Screenshots
+                    pendingTripPrintsResult = result
+                    try {
+                        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            type = "image/*"
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                                putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                                    android.provider.DocumentsContract.buildDocumentUri(
+                                        "com.android.externalstorage.documents", "primary:DCIM/Screenshots"))
+                            }
+                        }, REQUEST_CODE_PICK_TRIP_PRINTS)
+                    } catch (e: Exception) {
+                        pendingTripPrintsResult = null
+                        result.success(mapOf("success" to false, "message" to "Não foi possível abrir os prints: ${e.message}"))
+                    }
                 }
 
                 "importTripImage" -> {
@@ -588,6 +620,40 @@ class MainActivity : FlutterActivity() {
     }
 
     /** OCR do print de detalhes da corrida e leitura dos campos ([TripDetailsParser]). */
+    /** OCR de cada print e junção (o 1º manda, os outros preenchem o que faltou: Uber/99 usam 2 telas). */
+    private fun readTripPrints(uris: List<Uri>, cb: MethodChannel.Result?) {
+        val parsed = ArrayList<TripDetailsParser.TripImport>()
+        fun next(i: Int) {
+            if (i >= uris.size) {
+                if (parsed.isEmpty()) {
+                    cb?.success(mapOf("success" to false, "message" to "Não consegui ler os prints."))
+                    return
+                }
+                val m = parsed.reduce { a, b -> TripDetailsParser.merge(a, b) }
+                DiagLog.log("IMPORT", "completar card por ${parsed.size} print(s): ${m.toMap()}")
+                cb?.success(mapOf("success" to true, "count" to parsed.size) + m.toMap())
+                return
+            }
+            try {
+                val image = InputImage.fromFilePath(this, uris[i])
+                TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image)
+                    .addOnSuccessListener { vt ->
+                        val lines = vt.textBlocks.flatMap { it.lines }.mapNotNull { ln ->
+                            val b = ln.boundingBox ?: return@mapNotNull null
+                            TripDetailsParser.Line(ln.text, b.left, b.top, b.right, b.bottom)
+                        }
+                        DiagLog.log("IMPORT", "print ${i + 1}: ${lines.take(40).map { it.text }}")
+                        parsed.add(TripDetailsParser.parse(lines, image.height))
+                        next(i + 1)
+                    }
+                    .addOnFailureListener { next(i + 1) }
+            } catch (e: Exception) {
+                next(i + 1)
+            }
+        }
+        next(0)
+    }
+
     private fun readTripImage(uri: Uri, cb: MethodChannel.Result?) {
         try {
             val image = InputImage.fromFilePath(this, uri)
@@ -874,5 +940,6 @@ class MainActivity : FlutterActivity() {
         const val REQUEST_CODE_SPEECH_INPUT = 1004
         const val REQUEST_CODE_PICK_ATTACHMENT = 1005
         const val REQUEST_CODE_PICK_TRIP = 1006
+        const val REQUEST_CODE_PICK_TRIP_PRINTS = 1007
     }
 }

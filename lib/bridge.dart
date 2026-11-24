@@ -639,6 +639,13 @@ class Native {
     } catch (_) {}
   }
 
+  /// Completar card: escolhe 1 ou 2 prints da tela de DETALHES (abre em DCIM/Screenshots) e devolve os campos
+  /// lidos já juntados (o 1º print manda, o 2º preenche o que faltou).
+  static Future<Map<String, dynamic>?> pickTripPrints() async {
+    final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('pickTripPrints');
+    return r?.map((k, v) => MapEntry(k.toString(), v));
+  }
+
   /// Caminho reverso: escolhe o print dos detalhes de uma corrida e devolve os campos lidos (ou null).
   static Future<Map<String, dynamic>?> importTripImage() async {
     final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('importTripImage');

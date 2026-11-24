@@ -410,6 +410,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.document_scanner_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Completar Card pelo Print (v1.4.6)',
+                  description:
+                      'Toque longo num card do Histórico → "Completar pelo Print": escolha 1 ou 2 prints da tela de detalhes da corrida (Uber, 99 ou inDrive; abre na pasta DCIM/Screenshots, mas dá para navegar para outra). '
+                      'O app lê valor, distância, duração, endereços e horários e preenche só o que falta no card — você confere antes de salvar. '
+                      'A leitura de print agora entende a duração da 99 ("8m26s") e não confunde nome do passageiro ou bairros do mapa com endereço.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.healing_rounded,
                   iconColor: Neon.lime,
                   title: 'Histórico Volta a Abrir (v1.4.5)',
