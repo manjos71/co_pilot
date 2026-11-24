@@ -1,8 +1,15 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("key.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
 }
 
 android {
@@ -35,11 +42,23 @@ android {
         unitTests.isReturnDefaultValues = true
     }
 
+    signingConfigs {
+        create("upload") {
+            if (keystoreProps.containsKey("storeFile")) {
+                keyAlias = keystoreProps["keyAlias"] as String
+                keyPassword = keystoreProps["keyPassword"] as String
+                storeFile = file(keystoreProps["storeFile"] as String)
+                storePassword = keystoreProps["storePassword"] as String
+            }
+        }
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Play Store: assinado com a chave de envio (android/key.properties); sem o arquivo, cai na debug
+            signingConfig = if (keystoreProps.containsKey("storeFile")) signingConfigs.getByName("upload") else signingConfigs.getByName("debug")
             // ATENÇÃO: não marcar release como debuggable — o plugin do Flutter passa a gerar o Dart em modo debug
             // e o APK sai sem o libapp.so (app abortava: "Precompiled runtime requires a precompiled snapshot").
             // Instalação nos aparelhos: `flutter build apk --profile` (Dart AOT, abre rápido, e continua debuggable
