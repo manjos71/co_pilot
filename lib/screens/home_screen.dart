@@ -410,6 +410,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.tag_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Versão na Tela Histórico (v1.5.1)',
+                  description: 'O número da versão instalada aparece ao lado do título HISTÓRICO, para conferir rápido nos dois aparelhos.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.bar_chart_rounded,
                   iconColor: Neon.lime,
                   title: '"Quanto Fiz Hoje" por Plataforma (v1.5.0)',

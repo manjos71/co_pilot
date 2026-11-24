@@ -22,12 +22,16 @@ class _HistoryScreenState extends State<HistoryScreen> {
   final Set<String> _selectedPlatforms = {}; // vazio = todos os apps
   final Set<String> _selectedStatuses = {}; // vazio = todos os status
   bool _isSyncing = false;
+  String _version = ''; // ex.: v1.5.1 (121) — ao lado do título
   Timer? _timer;
 
   @override
   void initState() {
     super.initState();
     _load();
+    Native.getAppVersion().then((v) {
+      if (mounted) setState(() => _version = (v['versionDisplay'] ?? '').toString());
+    });
     // Com a aba aberta, o histórico se atualiza sozinho: a oferta lida agora aparece sem sair e voltar da tela
     _timer = Timer.periodic(const Duration(seconds: 4), (_) {
       if (widget.active && !_isSyncing) _load();
@@ -750,6 +754,19 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   letterSpacing: 2,
                 ),
               ),
+              if (_version.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Neon.cyan.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: Neon.cyan.withValues(alpha: 0.5)),
+                  ),
+                  child: Text(_version,
+                      style: TextStyle(color: Neon.cyan, fontSize: 11, fontWeight: FontWeight.w800)),
+                ),
+              ],
               const Spacer(),
               if (_isSyncing)
                 Padding(
