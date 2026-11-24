@@ -859,7 +859,10 @@ class _AssistantScreenState extends State<AssistantScreen> {
       } else {
         charts.add(report.perHourChart(stepMin: minStep, stepY: ySt));
       }
-      text = 'Gráfico de R\$/h da jornada (x de $minStep em $minStep min, y de R\$ ${ySt.toStringAsFixed(0)}).';
+      final ps = report.pauses;
+      text = 'Gráfico de R\$/h da jornada (x de $minStep em $minStep min, y de R\$ ${ySt.toStringAsFixed(0)}).'
+          '${ps.isEmpty ? '' : '\nPausas (sombreadas): ${ps.map((p) => '${DayReport.hhmm(p.start)}–${DayReport.hhmm(p.end)} (${p.label})').join(', ')}. '
+              'O R\$/h conta só o tempo trabalhado.'}';
     }
     if (l.contains('salv') || l.contains('export') || l.contains('arquivo') || l.contains('download')) {
       final d = report.day;

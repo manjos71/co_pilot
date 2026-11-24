@@ -14,6 +14,14 @@ class ChartPoint {
   final String? label;
 }
 
+/// Faixa sombreada no eixo x (minutos desde 00:00): ex. pausa do motorista.
+class ChartBand {
+  const ChartBand(this.startMin, this.endMin, this.label);
+  final double startMin;
+  final double endMin;
+  final String label;
+}
+
 class ChartSeries {
   ChartSeries(this.name, this.points);
   final String name;
@@ -23,7 +31,7 @@ class ChartSeries {
 /// Especificação de gráfico. Vem do app (ex.: R$/h da jornada) ou da IA, num bloco ```grafico {json}```:
 /// {"titulo":"…","tipo":"linha"|"barras","x":{"rotulo":"Horário","inicio":"05:30","fim":"15:30","passoMin":30},
 ///  "y":{"rotulo":"R$/h","passo":5,"min":0},"categorias":["Uber","99"],
-///  "series":[{"nome":"…","pontos":[["06:15",42.3],["07:10",48]]}]}
+///  "series":[{"nome":"…","pontos":[["06:15",42.3],["07:10",48]]}],"pausas":[["10:06","12:30"]]}
 class ChartSpec {
   ChartSpec({
     required this.title,
@@ -37,6 +45,7 @@ class ChartSpec {
     this.yStep = 5,
     this.yMin,
     this.categories = const [],
+    this.bands = const [],
   });
 
   final String title;
@@ -50,6 +59,8 @@ class ChartSpec {
   final double? yMin;
   final List<String> categories;
   final List<ChartSeries> series;
+  /// Pausas (ou outros intervalos) sombreadas no gráfico de linha.
+  final List<ChartBand> bands;
 
   static double? _minutes(dynamic v) {
     if (v is num) return v.toDouble();
@@ -95,6 +106,12 @@ class ChartSpec {
         if (pts.isNotEmpty) series.add(ChartSeries((m['nome'] ?? '').toString(), pts));
       }
       if (series.isEmpty) return null;
+      final bands = <ChartBand>[];
+      for (final b in (j['pausas'] as List? ?? [])) {
+        if (b is! List || b.length < 2) continue;
+        final a = _minutes(b[0]), z = _minutes(b[1]);
+        if (a != null && z != null && z > a) bands.add(ChartBand(a, z, b.length > 2 ? b[2].toString() : 'pausa'));
+      }
       final allX = series.expand((s) => s.points).map((p) => p.x);
       final step = _num(x['passoMin']) ?? 30;
       double start = _minutes(x['inicio']) ?? allX.reduce(math.min);
@@ -113,6 +130,7 @@ class ChartSpec {
         yMin: _num(y['min']),
         categories: cats,
         series: series,
+        bands: bands,
       );
     } catch (_) {
       return null;
@@ -228,6 +246,18 @@ class _ChartPainter extends CustomPainter {
 
     final span = math.max(1.0, spec.xEndMin - spec.xStartMin);
     double px(double m) => left + (m - spec.xStartMin) / span * w;
+    // Pausas: faixas sombreadas com o rótulo e a duração (antes da grade, para ficar por baixo das linhas)
+    for (final b in spec.bands) {
+      final x0 = px(math.max(b.startMin, spec.xStartMin)), x1 = px(math.min(b.endMin, spec.xEndMin));
+      if (x1 <= x0) continue;
+      canvas.drawRect(Rect.fromLTRB(x0, top, x1, top + h), Paint()..color = const Color(0x33F59E0B));
+      final mins = (b.endMin - b.startMin).round();
+      final dur = mins >= 60 ? '${mins ~/ 60}h${(mins % 60).toString().padLeft(2, '0')}' : '${mins}min';
+      if (x1 - x0 > 24) {
+        _text(canvas, b.label, Offset((x0 + x1) / 2, top + 2), center: true, color: const Color(0xFFF59E0B), size: 10);
+        _text(canvas, dur, Offset((x0 + x1) / 2, top + 14), center: true, color: const Color(0xFFF59E0B), size: 9.5);
+      }
+    }
     final xTicks = (span / spec.xStepMin).round();
     final xLabelEvery = math.max(1, (xTicks / (w / 38)).ceil());
     for (var i = 0; i <= xTicks; i++) {

@@ -34,6 +34,38 @@ void main() {
     expect(r.toAiContext(), contains('ACEITA SEM INÍCIO'));
   });
 
+  test('pausas: 30+ min sem oferta nem corrida viram pausa; R\$/h conta só o tempo trabalhado', () {
+    final h = [
+      ride('Uber', 10, at(6, 0)), // início da jornada
+      ride('Uber', 30, at(6, 5), acc: at(6, 5), start: at(6, 10), end: at(7, 0)),
+      ride('99', 8, at(7, 20)), // só lida: ainda trabalhando (20 min depois não é pausa)
+      // parou das 07:20 às 10:00
+      ride('Uber', 30, at(10, 0), acc: at(10, 0), start: at(10, 5), end: at(11, 0)),
+    ];
+    final r = DayReport.build(h, day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 18));
+    expect(r.pauses.length, 1);
+    expect(DayReport.hhmm(r.pauses.first.start), '07:20');
+    expect(DayReport.hhmm(r.pauses.first.end), '10:00');
+    expect(r.pauses.first.label, '2h40');
+    expect(r.workHours, closeTo(5 - 2 - 40 / 60, 0.01));
+    final s = r.perHourSeries;
+    expect(s.first.value, closeTo(30 / 1.0, 0.01)); // 06:00 → 07:00
+    // 11:00: 60 R\$ em 5h de jornada, das quais 2h40 parado → 2h20 trabalhadas (antes dava 12/h, "despencando")
+    expect(s.last.value, closeTo(60 / (5 - 2 - 40 / 60), 0.01));
+    final c = r.perHourChart();
+    expect(c.bands.length, 1);
+    expect(c.bands.first.startMin, 7 * 60 + 20);
+    expect(c.bands.first.endMin, 10 * 60);
+    expect(r.toAiContext(), contains('07:20–10:00'));
+  });
+
+  test('gráfico da IA com pausas', () {
+    final c = ChartSpec.fromJson('{"titulo":"R\$/h","tipo":"linha","x":{"inicio":"06:00","fim":"12:00","passoMin":30},'
+        '"series":[{"nome":"R\$/h","pontos":[["07:00",30],["11:00",25]]}],"pausas":[["07:20","10:00"]]}')!;
+    expect(c.bands.single.startMin, 440);
+    expect(c.bands.single.endMin, 600);
+  });
+
   test('recompensas entram no ganho total do dia (22/11: 99 R\$ 184,67 + R\$ 44,07 = R\$ 228,74)', () {
     final h = [
       ride('99', 184.67, at(11, 25), acc: at(11, 25), start: at(11, 30), end: at(17, 47)),

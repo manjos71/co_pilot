@@ -68,7 +68,33 @@ class _HistoryScreenState extends State<HistoryScreen> {
     }
   }
 
+  /// Apaga o histórico inteiro só depois de confirmar (o botão fica ao lado do de sincronizar: um toque errado
+  /// apagava tudo sem aviso).
   Future<void> _clear() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Neon.surface,
+        title: Text('Apagar TODO o histórico?',
+            style: TextStyle(color: Neon.red, fontWeight: FontWeight.bold)),
+        content: Text(
+          'Isso apaga as ${_items.length} corridas deste aparelho, de todos os dias, e não pode ser desfeito.\n\n'
+          'Para sincronizar com o outro aparelho, use o botão de setas, não a lixeira.',
+          style: TextStyle(color: Neon.white),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('CANCELAR'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text('APAGAR TUDO', style: TextStyle(color: Neon.red)),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
     await Native.clearHistory();
     await _load();
   }
@@ -727,6 +753,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   icon: Icon(Icons.sync_rounded,
                       color: Neon.cyan, size: 22),
                 ),
+              if (_items.isNotEmpty) const SizedBox(width: 18),
               if (_items.isNotEmpty)
                 IconButton(
                   onPressed: _clear,

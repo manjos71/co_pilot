@@ -410,6 +410,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.delete_forever_rounded,
+                  iconColor: Neon.red,
+                  title: 'Lixeira com Confirmação e Pausas no Gráfico (v1.4.4)',
+                  description:
+                      'A lixeira do Histórico agora pergunta antes de apagar tudo (e ficou mais longe do botão de sincronizar): um toque errado apagava o histórico de todos os dias sem aviso. Cada limpeza fica registrada no diário. '
+                      'O gráfico de R\$/h do Assistente identifica as pausas (30 min ou mais sem oferta nem corrida), sombreia o horário em que você parou e calcula o R\$/h só pelo tempo trabalhado. '
+                      'Histórico de 22/11 e 23/11 recuperado pelo diário do app.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
+                  icon: Icons.palette_rounded,
+                  iconColor: Neon.purple,
+                  title: 'Teste da Tarja Roxa (v1.4.3)',
+                  description:
+                      'O teste de tarja com local indesejado agora mostra de verdade a tarja toda roxa ou a tarja da corrida (verde, amarela ou vermelha) com contorno roxo, conforme o efeito escolhido nas configurações. Os contornos (roxo e âmbar) ficaram 3 vezes mais largos para reforçar o aviso.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.place_rounded,
                   iconColor: Neon.cyan,
                   title: 'Botão GPS: Linha do Destino (v1.4.2)',

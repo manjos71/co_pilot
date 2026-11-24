@@ -205,6 +205,18 @@ class OfferAccessibilityService : AccessibilityService() {
                 }
                 return
             }
+            if (action == "ai.gcodeflow.HISTORY_REBUILD") {
+                // Recuperação: recria cards a partir do diário (files/rebuild.json), sem mexer nos cards existentes
+                ioExecutor.execute {
+                    try {
+                        val f = java.io.File(filesDir, "rebuild.json")
+                        val (n, total) = store.rebuildFromLog(org.json.JSONArray(f.readText()))
+                        DiagLog.log("HISTORICO", "recuperação pelo diário: $n card(s) recriado(s), total $total")
+                        f.delete()
+                    } catch (e: Exception) { DiagLog.log("HISTORICO", "recuperação falhou: ${e.message}") }
+                }
+                return
+            }
             if (action == "ai.gcodeflow.HISTORY_DELETE") {
                 // Diagnóstico: exclui cards duplicados (vira exclusão sincronizada com o outro aparelho)
                 // adb shell am broadcast -a ai.gcodeflow.HISTORY_DELETE -p ai.gcodeflow.copilot --es times "N1,N2"
@@ -314,11 +326,15 @@ class OfferAccessibilityService : AccessibilityService() {
                 val settings = store.settings()
                 val baseEval = DecisionEngine.evaluate(offer, settings)
                 val evaluation = if (matchedBlacklist != null) {
+                    // Igual ao fluxo real: --es effect purple_border mantém a cor da corrida (verde/amarela/vermelha)
+                    // e só põe o contorno roxo; purple_bg pinta a tarja inteira de roxo. Sem extra usa o efeito configurado.
+                    val effect = extras?.getString("effect") ?: settings.unwantedLocationEffect
+                    val bg = effect.equals("purple_bg", ignoreCase = true)
                     baseEval.copy(
-                        overallStatus = SemaforoStatus.PURPLE,
-                        kmStatus = SemaforoStatus.PURPLE,
-                        hourStatus = SemaforoStatus.PURPLE,
+                        overallStatus = if (bg) SemaforoStatus.PURPLE else baseEval.overallStatus,
                         matchedBlacklist = matchedBlacklist,
+                        hasUnwantedLocation = true,
+                        unwantedLocationEffect = effect,
                     )
                 } else {
                     baseEval
@@ -373,6 +389,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 addAction("ai.gcodeflow.HISTORY_ADD")
                 addAction("ai.gcodeflow.HISTORY_DELETE")
                 addAction("ai.gcodeflow.HISTORY_IMPORT")
+                addAction("ai.gcodeflow.HISTORY_REBUILD")
                 addAction("ai.gcodeflow.PROMPT_ADD")
                 addAction("ai.gcodeflow.SYNC_TEST")
                 addAction("ai.gcodeflow.CANCEL_NOTIFICATION")

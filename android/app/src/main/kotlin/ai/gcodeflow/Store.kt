@@ -1355,6 +1355,72 @@ class Store(context: Context) {
      * - type "bonus": bônus/promoção da plataforma (valor, data, descrição)
      * Inserido na posição cronológica correta. Retorna o "time" do card.
      */
+    /**
+     * Recupera cards a partir do diário (diag.log) depois de um "Limpar histórico" acidental.
+     * Cada item é uma oferta lida ({kind:"offer", time, source, price, pickupKm, pickupMin, tripKm, tripMin, rawTexts?,
+     * endereços?, accepted?, acceptedAt?, arrivedAt?, tripStartedAt?, tripEndedAt?, canceledAt?, canceledBy?, note?})
+     * ou um card manual/recompensa ({kind:"manual", ...campos do [addManualEntry]}).
+     * Avalia com as configurações atuais (mesma tarja do app) e NUNCA mexe em card existente: pula o que já está
+     * no histórico (mesmo time, ou mesma plataforma/valor em até 10 s). Retorna (criados, total).
+     */
+    @Synchronized
+    fun rebuildFromLog(items: JSONArray): Pair<Int, Int> {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        val list = (0 until arr.length()).map { arr.getJSONObject(it) }.toMutableList()
+        fun exists(t: Long, src: String, price: Double) = list.any {
+            val dt = kotlin.math.abs(it.optLong("time") - t)
+            dt == 0L || (dt <= 10_000L && it.optString("source").equals(src, true) && kotlin.math.abs(it.optDouble("price") - price) < 0.01)
+        }
+        val s = settings()
+        var created = 0
+        val manuals = mutableListOf<JSONObject>() // gravados depois das ofertas (addManualEntry grava sozinho)
+        for (i in 0 until items.length()) {
+            val m = items.optJSONObject(i) ?: continue
+            val t = m.optLong("time"); val src = m.optString("source"); val price = m.optDouble("price", 0.0)
+            if (t <= 0L || src.isBlank() || exists(t, src, price)) continue
+            if (m.optString("kind") == "manual") { manuals.add(m); continue }
+            val raw = m.optJSONArray("rawTexts")?.let { r -> (0 until r.length()).map { r.optString(it) } } ?: emptyList()
+            fun str(k: String) = m.optString(k, "").trim().takeIf { it.isNotEmpty() && it != "null" }
+            val addrs = if (raw.isNotEmpty()) OfferParser.extractAddresses(raw, src) else Pair(null, null)
+            val offer = Offer(
+                source = src, price = price,
+                pickupKm = m.optDouble("pickupKm", 0.0), pickupMin = m.optInt("pickupMin", 0),
+                tripKm = m.optDouble("tripKm", 0.0), tripMin = m.optInt("tripMin", 0),
+                rating = if (m.has("rating") && !m.isNull("rating")) m.optDouble("rating") else null,
+                rawTexts = raw,
+                pickupAddress = str("pickupAddress") ?: addrs.first,
+                dropoffAddress = str("dropoffAddress") ?: addrs.second,
+            )
+            val e = DecisionEngine.evaluate(offer, s)
+            val o = buildHistoryItem(offer, e, t, accepted = m.optBoolean("accepted", false))
+            for ((k, via) in listOf("acceptedAt" to "acceptedVia", "arrivedAt" to "arrivedVia", "tripStartedAt" to "tripStartedVia", "canceledAt" to "canceledBy")) {
+                val v = m.optLong(k, 0L)
+                if (v > 0L) o.put(k, v).put(k + "Text", formatDateTime(v)).put(via, m.optString(via, "diário"))
+            }
+            val end = m.optLong("tripEndedAt", 0L)
+            if (end > 0L) {
+                val from = m.optLong("tripStartedAt", 0L).takeIf { it > 0L } ?: m.optLong("acceptedAt", t)
+                val el = ((end - from) / 60000L).toInt().coerceAtLeast(1)
+                o.put("tripEndedAt", end).put("tripEndedAtText", formatDateTime(end))
+                    .put("actualDurationMin", el).put("durationDiffMin", el - e.totalMin)
+                    .put("durationArrow", if (el < e.totalMin) "UP" else if (el > e.totalMin) "DOWN" else "EQUAL")
+            }
+            str("note")?.let { o.put("note", it) }
+            o.put("rebuilt", true)
+            list.add(o)
+            created++
+        }
+        list.sortByDescending { it.optLong("time") }
+        saveHistory(retainHistory(list))
+        for (m in manuals) {
+            val map = HashMap<String, Any?>()
+            for (k in m.keys()) if (k != "kind") map[k] = m.get(k)
+            addManualEntry(map)
+            created++
+        }
+        return created to JSONArray(prefs.getString("history", "[]")).length()
+    }
+
     @Synchronized
     fun addManualEntry(m: Map<*, *>): Long {
         fun num(k: String): Double? = (m[k] as? Number)?.toDouble()

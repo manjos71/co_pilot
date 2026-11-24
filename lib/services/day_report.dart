@@ -124,16 +124,58 @@ class DayReport {
         return a + ((o.tripEndedAt ?? from) - from) / 3600000.0;
       });
 
-  /// R$/h da jornada ao fim de cada corrida realizada: faturamento acumulado ÷ horas desde o início da jornada.
-  List<MapEntry<DateTime, double>> get perHourSeries {
+  /// Pausa = intervalo de [pauseMinutes]+ min sem nenhuma oferta lida e sem corrida em andamento (aceite → fim).
+  static const pauseMinutes = 30;
+
+  /// Pausas do dia (quando o motorista parou), dentro da jornada.
+  List<DayPause> get pauses {
+    final busy = <List<int>>[];
+    for (final o in records) {
+      final a = o.accepted && !o.manual ? (o.acceptedAt ?? o.time) : o.time;
+      final z = o.accepted ? (o.tripEndedAt ?? o.canceledAt ?? o.tripStartedAt ?? a) : o.time;
+      busy.add([a < o.time ? a : o.time, z > a ? z : a]);
+    }
+    if (busy.isEmpty) return const [];
+    busy.sort((x, y) => x[0].compareTo(y[0]));
+    final out = <DayPause>[];
+    var end = busy.first[1];
+    for (final b in busy.skip(1)) {
+      if (b[0] - end >= pauseMinutes * 60000) {
+        out.add(DayPause(DateTime.fromMillisecondsSinceEpoch(end), DateTime.fromMillisecondsSinceEpoch(b[0])));
+      }
+      if (b[1] > end) end = b[1];
+    }
+    return out;
+  }
+
+  double get pauseHours => pauses.fold(0.0, (a, p) => a + p.hours);
+
+  /// Horas trabalhadas: jornada menos as pausas.
+  double get workHours => (journeyHours - pauseHours).clamp(0.0, double.infinity);
+
+  /// Horas trabalhadas do início da jornada até [t] (descontando as pausas já terminadas ou em curso).
+  double _workedUntil(DateTime t) {
     final s = journeyStart;
-    if (s == null) return const [];
+    if (s == null) return 0;
+    var h = t.difference(s).inSeconds / 3600.0;
+    for (final p in pauses) {
+      if (!p.start.isBefore(t)) continue;
+      final pe = p.end.isBefore(t) ? p.end : t;
+      h -= pe.difference(p.start).inSeconds / 3600.0;
+    }
+    return h;
+  }
+
+  /// R$/h TRABALHADO ao fim de cada corrida realizada: faturamento acumulado ÷ horas trabalhadas até ali (as pausas
+  /// não entram — antes a linha "despencava" quando o motorista parava).
+  List<MapEntry<DateTime, double>> get perHourSeries {
+    if (journeyStart == null) return const [];
     var acc = 0.0;
     final out = <MapEntry<DateTime, double>>[];
     for (final o in completed) {
       acc += o.price;
       final t = DateTime.fromMillisecondsSinceEpoch(o.tripEndedAt!);
-      final h = t.difference(s).inSeconds / 3600.0;
+      final h = _workedUntil(t);
       if (h <= 0) continue;
       out.add(MapEntry(t, acc / h));
     }
@@ -162,6 +204,11 @@ class DayReport {
         'Só realizadas são ganhos. Aceita sem início pode ter ido a outro motorista. "Só lida" = oferta vista na tela.');
     b.writeln('Jornada: início ${journeyStart == null ? '-' : hhmm(journeyStart!)}, fim ${journeyEnd == null ? '-' : hhmm(journeyEnd!)} '
         '(${journeyHours.toStringAsFixed(2)} h); horas em corrida ${rideHours.toStringAsFixed(2)} h.');
+    b.writeln('Pausas (${pauseMinutes}+ min sem oferta lida nem corrida — o motorista parou): '
+        '${pauses.isEmpty ? 'nenhuma' : pauses.map((p) => '${hhmm(p.start)}–${hhmm(p.end)} (${p.label})').join(', ')}; '
+        'horas trabalhadas (jornada − pausas) ${workHours.toStringAsFixed(2)} h; '
+        'R\$/h trabalhado ${workHours > 0 ? brl(revenue / workHours) : '-'}. Em gráficos de R\$/h use as horas trabalhadas '
+        'e marque as pausas no campo "pausas" do bloco grafico.');
     b.writeln('Faturamento (realizadas): ${brl(revenue)} | R\$/h da jornada: '
         '${journeyHours > 0 ? brl(revenue / journeyHours) : '-'} | R\$/h em corrida: ${rideHours > 0 ? brl(revenue / rideHours) : '-'}');
     if (bonuses.isNotEmpty) {
@@ -190,7 +237,7 @@ class DayReport {
           '${o.totalKm.toStringAsFixed(1)};${o.totalMin};${_status(o)};${o.pickupAddress ?? '-'};${o.dropoffAddress ?? '-'};'
           '${(o.operatingCost ?? 0).toStringAsFixed(2)}');
     }
-    b.writeln('\n[SERIE_RH — R\$/h da jornada ao fim de cada corrida realizada] horario;R\$/h');
+    b.writeln('\n[SERIE_RH — R\$/h trabalhado (sem as pausas) ao fim de cada corrida realizada] horario;R\$/h');
     for (final e in perHourSeries) {
       b.writeln('${hhmm(e.key)};${e.value.toStringAsFixed(2)}');
     }
@@ -221,7 +268,8 @@ class DayReport {
       ..writeln('Corridas realizadas: ${completed.length} de ${accepted.length} aceitas (${_pct(completed.length, accepted.length)})')
       ..writeln('Faturamento: ${brl(revenue)}')
       ..writeln(bonuses.isEmpty ? '' : 'Recompensas: ${brl(bonusTotal)}  |  Ganho total: ${brl(totalEarnings)}')
-      ..writeln('R\$/h da jornada: ${journeyHours > 0 ? brl(revenue / journeyHours) : '-'}')
+      ..writeln(pauses.isEmpty ? 'Pausas: nenhuma' : 'Pausas: ${pauses.map((p) => '${hhmm(p.start)}–${hhmm(p.end)} (${p.label})').join(', ')}')
+      ..writeln('R\$/h trabalhado (sem pausas): ${workHours > 0 ? brl(revenue / workHours) : '-'}  |  R\$/h da jornada: ${journeyHours > 0 ? brl(revenue / journeyHours) : '-'}')
       ..writeln(hasCost ? 'Custo operacional: ${brl(operatingCost)}  |  Lucro líquido: ${brl(revenue - operatingCost)}' : 'Custo operacional: não configurado')
       ..writeln('Km das corridas: ${completed.fold(0.0, (a, o) => a + o.totalKm).toStringAsFixed(1)} km')
       ..writeln('');
@@ -247,7 +295,7 @@ class DayReport {
     final s = journeyStart, e = journeyEnd;
     final pts = perHourSeries.map((p) => ChartPoint(p.key.hour * 60.0 + p.key.minute, p.value)).toList();
     return ChartSpec(
-      title: 'R\$/h ao longo da jornada',
+      title: pauses.isEmpty ? 'R\$/h ao longo da jornada' : 'R\$/h trabalhado (pausas sombreadas)',
       kind: ChartKind.line,
       xLabel: 'Horário',
       yLabel: 'R\$/h',
@@ -255,7 +303,23 @@ class DayReport {
       xEndMin: e == null ? 60 : (((e.hour * 60 + e.minute) + stepMin - 1) ~/ stepMin) * stepMin.toDouble(),
       xStepMin: stepMin.toDouble(),
       yStep: stepY,
-      series: [ChartSeries('R\$/h acumulado', pts)],
+      series: [ChartSeries(pauses.isEmpty ? 'R\$/h acumulado' : 'R\$/h trabalhado (sem as pausas)', pts)],
+      bands: [
+        for (final p in pauses)
+          ChartBand(p.start.hour * 60.0 + p.start.minute, p.end.hour * 60.0 + p.end.minute, 'pausa'),
+      ],
     );
+  }
+}
+
+/// Intervalo em que o motorista parou (sem oferta lida nem corrida).
+class DayPause {
+  const DayPause(this.start, this.end);
+  final DateTime start;
+  final DateTime end;
+  double get hours => end.difference(start).inSeconds / 3600.0;
+  String get label {
+    final m = end.difference(start).inMinutes;
+    return m >= 60 ? '${m ~/ 60}h${(m % 60).toString().padLeft(2, '0')}' : '$m min';
   }
 }

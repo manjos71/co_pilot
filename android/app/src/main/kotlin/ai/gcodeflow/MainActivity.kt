@@ -363,7 +363,9 @@ class MainActivity : FlutterActivity() {
                 }
 
                 "clearHistory" -> {
+                    val n = try { org.json.JSONArray(store.getHistoryRawJson()).length() } catch (_: Exception) { -1 }
                     store.clearHistory()
+                    DiagLog.log("HISTORICO", "histórico APAGADO pelo botão da lixeira (confirmado): $n card(s)")
                     result.success(null)
                 }
 

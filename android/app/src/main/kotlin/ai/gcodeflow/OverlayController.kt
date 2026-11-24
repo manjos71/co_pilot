@@ -127,7 +127,7 @@ class OverlayController(private val context: Context) {
             val boxBgColor = if (isYellow) Color.parseColor("#14000000") else Color.parseColor("#1FFFFFFF")
 
             val cardStrokeWidth = when {
-                isPurpleBorder || isBrownBorder -> dp(4)
+                isPurpleBorder || isBrownBorder -> dp(12)
                 else -> dp(1)
             }
             val cardStroke = when {
