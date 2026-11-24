@@ -133,6 +133,10 @@ class GeminiAssistantService {
       '```grafico\n{"titulo":"R\$/h na jornada","tipo":"linha","x":{"rotulo":"Horário","inicio":"05:30","fim":"15:30","passoMin":30},'
       '"y":{"rotulo":"R\$/h","passo":5,"min":0},"series":[{"nome":"R\$/h","pontos":[["06:15",23.47],["06:52",21.30]]}]}\n```\n'
       'Não use LaTeX nem fórmulas entre cifrões: escreva contas em texto simples (ex.: 46 km ÷ 7,2 km/l = 6,4 litros). '
+      'Quando perguntarem quanto fez/ganhou/faturou no dia (ex.: "quanto fiz hoje"), responda com o resultado POR PLATAFORMA '
+      '(Uber, 99, inDrive): corridas realizadas, valor pago ao motorista (no inDrive: tarifas − taxa), recompensas, km, '
+      'tempo em corrida, R\$/h e R\$/km; depois o total do dia, jornada, pausas, R\$/h trabalhado e lucro líquido. '
+      'O app anexa sozinho os gráficos de ganho por plataforma e de R\$/h — não precisa mandar bloco de gráfico para isso. '
       'Trate o motorista com respeito e de forma natural, sem apelidos. '
       'Fora dos blocos, escreva a resposta normalmente. Nunca responda que não pode gerar gráficos ou salvar arquivos: inclua o bloco.';
 

@@ -93,6 +93,32 @@ void main() {
     expect(desconto.netPrice, closeTo(9.90, 0.001));
   });
 
+  test('"quanto fiz hoje": resultado por plataforma e gráfico de barras', () {
+    expect(DayReport.isEarningsQuestion('quanto fiz hoje'), isTrue);
+    expect(DayReport.isEarningsQuestion('Quanto ganhei ontem?'), isTrue);
+    expect(DayReport.isEarningsQuestion('detalhamento por plataforma'), isTrue);
+    expect(DayReport.isEarningsQuestion('qual o melhor horário para rodar'), isFalse);
+    final h = [
+      ride('Uber', 30, at(6, 0), acc: at(6, 0), start: at(6, 5), end: at(6, 35)),
+      ride('99', 20, at(7, 0), acc: at(7, 0), start: at(7, 5), end: at(7, 25)),
+      OfferRecord.fromMap({
+        'time': at(8, 0), 'source': 'inDrive', 'price': 43, 'perKm': 2.0, 'perHour': 40.0, 'totalKm': 8.0, 'totalMin': 25,
+        'pickupKm': 1.0, 'pickupMin': 5, 'tripKm': 7.0, 'tripMin': 20, 'accepted': true, 'acceptedAt': at(8, 0),
+        'tripStartedAt': at(8, 5), 'tripEndedAt': at(8, 35), 'feePct': 12.81, 'netPrice': 43 * (1 - 0.1281),
+      }),
+    ];
+    final r = DayReport.build(h, day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 18));
+    final t = r.platformSummary();
+    expect(t, contains('**Uber** — 1 corrida(s): **R\$ 30,00**'));
+    expect(t, contains('**99** — 1 corrida(s): **R\$ 20,00**'));
+    expect(t, contains('tarifas R\$ 43,00 − taxa R\$ 5,51 = R\$ 37,49'));
+    expect(t, contains('Total do dia: R\$ 87,49'));
+    final c = r.platformChart();
+    expect(c.kind, ChartKind.bar);
+    expect(c.categories, ['Uber', '99', 'inDrive']);
+    expect(c.series.single.points.map((p) => p.y).toList(), [30.0, 20.0, 37.49]);
+  });
+
   test('recompensas entram no ganho total do dia (22/11: 99 R\$ 184,67 + R\$ 44,07 = R\$ 228,74)', () {
     final h = [
       ride('99', 184.67, at(11, 25), acc: at(11, 25), start: at(11, 30), end: at(17, 47)),

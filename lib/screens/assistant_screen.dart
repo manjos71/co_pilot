@@ -706,6 +706,14 @@ class _AssistantScreenState extends State<AssistantScreen> {
           conversation: convo,
         );
         final done = await _runActions(answer);
+        if (DayReport.isEarningsQuestion(promptText)) {
+          // Gráficos sempre com os números do histórico (a IA às vezes não manda o bloco ou erra os valores)
+          final r = DayReport.build(_history, day: DayReport.dateFromQuestion(promptText, DateTime.now()));
+          final mine = _earningsCharts(r);
+          final bar = mine.where((c) => c.kind == ChartKind.bar);
+          if (!done.charts.any((c) => c.kind == ChartKind.bar)) done.charts.insertAll(0, bar);
+          if (!done.charts.any((c) => c.kind == ChartKind.line)) done.charts.addAll(mine.where((c) => c.kind == ChartKind.line));
+        }
         final fb = GeminiAssistantService.instance.fallbackNote;
         if (fb != null) done.notes.insert(0, 'ℹ️ $fb');
         if (mounted) {
@@ -815,6 +823,12 @@ class _AssistantScreenState extends State<AssistantScreen> {
     return (text: text, charts: charts, notes: notes);
   }
 
+  /// Gráficos do "quanto fiz hoje": barras por plataforma e, se houver corridas, o R$/h da jornada (pausas sombreadas).
+  List<ChartSpec> _earningsCharts(DayReport r) => [
+        if (r.completed.isNotEmpty || r.bonuses.isNotEmpty) r.platformChart(),
+        if (r.perHourSeries.isNotEmpty) r.perHourChart(),
+      ];
+
   /// Sem IA: salvar o resumo do dia e/ou o gráfico de R$/h, lendo as escalas pedidas ("de 30 em 30 min", "R$ 5").
   Future<({String? text, List<ChartSpec> charts, List<String> notes})> _localActions(String q) async {
     final l = q.toLowerCase();
@@ -823,7 +837,12 @@ class _AssistantScreenState extends State<AssistantScreen> {
     final charts = <ChartSpec>[];
     final notes = <String>[];
     String? text;
-    if (l.contains('gráfico') || l.contains('grafico')) {
+    // "Quanto fiz hoje": resultado por plataforma + gráficos (barras por plataforma e R$/h com as pausas)
+    if (DayReport.isEarningsQuestion(q)) {
+      text = report.platformSummary();
+      charts.addAll(_earningsCharts(report));
+    }
+    if (charts.isEmpty && (l.contains('gráfico') || l.contains('grafico'))) {
       final minStep = int.tryParse(RegExp(r'(\d{1,3})\s*(?:em\s*\d{1,3}\s*)?min').firstMatch(l)?.group(1) ?? '') ?? 30;
       final ySt = double.tryParse((RegExp(r'r\$\s*(\d+(?:[.,]\d+)?)').firstMatch(l)?.group(1) ?? '').replaceAll(',', '.')) ?? 5;
       if (report.perHourSeries.isEmpty) {

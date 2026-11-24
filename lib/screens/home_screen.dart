@@ -410,6 +410,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.bar_chart_rounded,
+                  iconColor: Neon.lime,
+                  title: '"Quanto Fiz Hoje" por Plataforma (v1.5.0)',
+                  description:
+                      'Com ou sem IA, "quanto fiz hoje" (ou "quanto ganhei ontem", "desempenho por plataforma") traz o resultado de cada plataforma — corridas, valor pago a você (inDrive já sem a taxa), recompensas, km, tempo, R\$/h, R\$/km, custo e lucro — e o total do dia, '
+                      'seguido do gráfico de ganho por plataforma e do R\$/h da jornada com as pausas. Os gráficos usam sempre os números do histórico.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.wifi_tethering_error_rounded,
                   iconColor: Neon.cyan,
                   title: 'Assistente Insiste no Pico do Google (v1.4.9)',

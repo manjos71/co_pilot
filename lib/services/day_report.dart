@@ -303,6 +303,78 @@ class DayReport {
     return b.toString();
   }
 
+  /// Pergunta sobre o resultado do dia ("quanto fiz hoje", "quanto ganhei", "desempenho por plataforma"…).
+  static bool isEarningsQuestion(String q) => RegExp(
+        r'quanto\s+(eu\s+)?(fiz|ganhei|faturei|tirei|rendeu|lucrei)|ganhos?\s+(de\s+|do\s+)?(hoje|dia|ontem)|'
+        r'faturamento|desempenho|performance|resultado\s+(de\s+|do\s+)?(hoje|dia)|por\s+plataforma|detalh',
+        caseSensitive: false,
+      ).hasMatch(q);
+
+  /// Resultado do dia por plataforma (texto do assistente, com ou sem IA).
+  String platformSummary() {
+    final d = '${day.day.toString().padLeft(2, '0')}/${day.month.toString().padLeft(2, '0')}';
+    if (completed.isEmpty && bonuses.isEmpty) return 'Nenhuma corrida realizada em $d.';
+    String km(double v) => v.toStringAsFixed(1).replaceAll('.', ',');
+    final b = StringBuffer('**Resultado de $d por plataforma** (valor pago a você)\n');
+    for (final p in platforms) {
+      bool m(OfferRecord o) => o.source.toLowerCase() == p.toLowerCase();
+      final r = completed.where(m).toList();
+      final bonus = bonusOf(p);
+      if (r.isEmpty && bonus == 0) continue;
+      final paid = r.fold(0.0, (a, o) => a + o.netPrice);
+      final gross = r.fold(0.0, (a, o) => a + o.price);
+      final fee = gross - paid;
+      final kms = r.fold(0.0, (a, o) => a + o.totalKm);
+      final hours = r.fold(0.0, (a, o) {
+        final from = o.acceptedAt ?? o.tripStartedAt ?? o.time;
+        return a + ((o.tripEndedAt ?? from) - from) / 3600000.0;
+      });
+      final cost = r.fold(0.0, (a, o) => a + (o.operatingCost ?? 0));
+      b.writeln('\n**$p** — ${r.length} corrida(s): **${brl(paid + bonus)}**');
+      if (fee > 0.005) b.writeln('  tarifas ${brl(gross)} − taxa ${brl(fee)} = ${brl(paid)}');
+      if (bonus > 0) b.writeln('  corridas ${brl(paid)} + recompensas ${brl(bonus)}');
+      if (r.isNotEmpty) {
+        b.writeln('  ${km(kms)} km · ${(hours * 60).round()} min em corrida'
+            '${hours > 0 ? ' · ${brl(paid / hours)}/h' : ''}${kms > 0 ? ' · ${brl(paid / kms)}/km' : ''}');
+        if (cost > 0) b.writeln('  custo ${brl(cost)} · lucro ${brl(paid - cost)}');
+      }
+    }
+    b.writeln('\n**Total do dia: ${brl(totalEarnings)}**'
+        '${bonusTotal > 0 ? ' (corridas ${brl(revenue)} + recompensas ${brl(bonusTotal)})' : ''}');
+    if (journeyStart != null && journeyEnd != null) {
+      b.writeln('Jornada ${hhmm(journeyStart!)}–${hhmm(journeyEnd!)} (${journeyHours.toStringAsFixed(1).replaceAll('.', ',')} h)'
+          '${pauses.isEmpty ? '' : ', pausas ${pauses.map((p) => '${hhmm(p.start)}–${hhmm(p.end)} (${p.label})').join(', ')}'}');
+      b.writeln('R\$/h trabalhado: ${workHours > 0 ? brl(revenue / workHours) : '-'}'
+          '${rideHours > 0 ? ' · R\$/h em corrida: ${brl(revenue / rideHours)}' : ''}');
+    }
+    if (hasCost) b.writeln('Custo operacional ${brl(operatingCost)} · **lucro líquido ${brl(totalEarnings - operatingCost)}**');
+    return b.toString().trim();
+  }
+
+  /// Barras: valor pago ao motorista por plataforma (com as recompensas).
+  ChartSpec platformChart() {
+    final cats = <String>[];
+    final pts = <ChartPoint>[];
+    for (final p in platforms) {
+      final v = completed.where((o) => o.source.toLowerCase() == p.toLowerCase()).fold(0.0, (a, o) => a + o.netPrice) + bonusOf(p);
+      if (v <= 0) continue;
+      cats.add(p);
+      pts.add(ChartPoint(cats.length - 1.0, double.parse(v.toStringAsFixed(2)), label: p));
+    }
+    final maxV = pts.isEmpty ? 10.0 : pts.map((e) => e.y).reduce((a, b) => a > b ? a : b);
+    final step = maxV <= 50 ? 10.0 : maxV <= 150 ? 25.0 : maxV <= 400 ? 50.0 : 100.0;
+    return ChartSpec(
+      title: 'Ganho por plataforma (valor pago a você)',
+      kind: ChartKind.bar,
+      xLabel: 'Plataforma',
+      yLabel: 'R\$',
+      yStep: step,
+      yMin: 0,
+      categories: cats,
+      series: [ChartSeries('', pts)],
+    );
+  }
+
   /// Gráfico R$/h ao longo da jornada (x: horário, passo [stepMin]; y: R$/h, passo [stepY]).
   ChartSpec perHourChart({int stepMin = 30, double stepY = 5}) {
     final s = journeyStart, e = journeyEnd;
