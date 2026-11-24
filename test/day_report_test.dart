@@ -76,6 +76,23 @@ void main() {
     expect(r.accepted, isTrue);
   });
 
+  test('inDrive: ganho = valor pago ao motorista (24/11: R\$ 69 de tarifas − R\$ 8,84 de taxa = R\$ 60,16)', () {
+    OfferRecord indrive(double price, int h, double fee) => OfferRecord.fromMap({
+          'time': at(h, 0), 'source': 'inDrive', 'price': price, 'perKm': 2.0, 'perHour': 40.0, 'totalKm': 8.0, 'totalMin': 25,
+          'pickupKm': 1.0, 'pickupMin': 5, 'tripKm': 7.0, 'tripMin': 20, 'accepted': true, 'acceptedAt': at(h, 0),
+          'tripStartedAt': at(h, 5), 'tripEndedAt': at(h, 20), 'feePct': fee, 'netPrice': price * (1 - fee / 100),
+        });
+    final h = [indrive(43, 6, 12.81), indrive(26, 7, 12.81), ride('Uber', 20, at(8, 0), acc: at(8, 0), start: at(8, 5), end: at(8, 30))];
+    final r = DayReport.build(h, day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 18));
+    expect(r.revenue, closeTo(60.16 + 20, 0.02));
+    expect(r.grossRevenue, closeTo(89, 0.001));
+    expect(r.platformFees, closeTo(8.84, 0.02));
+    expect(r.toAiContext(), contains('PAGO AO MOTORISTA'));
+    expect(r.toPlainText(), contains('inDrive: 2 corrida(s) — R\$ 60,1'));
+    final desconto = indrive(10, 9, 1);
+    expect(desconto.netPrice, closeTo(9.90, 0.001));
+  });
+
   test('recompensas entram no ganho total do dia (22/11: 99 R\$ 184,67 + R\$ 44,07 = R\$ 228,74)', () {
     final h = [
       ride('99', 184.67, at(11, 25), acc: at(11, 25), start: at(11, 30), end: at(17, 47)),

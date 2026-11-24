@@ -89,6 +89,7 @@ class AppSettings {
     this.greenTriggers = const ['km', 'hour'],
     this.unwantedLocationEffect = 'purple_bg',
     this.inDriveMaxPickupMin = 10,
+    this.inDriveFeePct = 12.81,
     this.inDrivePickupExcessEffect = 'brown_bg',
     this.syncMethod = 'bluetooth',
     this.peerSyncIp,
@@ -129,6 +130,8 @@ class AppSettings {
   final List<String> greenTriggers;
   final String unwantedLocationEffect; // 'purple_bg' ou 'purple_border'
   final int inDriveMaxPickupMin; // minutos máximos até o embarque no inDrive
+  /// Taxa de serviço padrão do inDrive (% da tarifa, com impostos). Varia por região; a oferta pode trazer outra.
+  final double inDriveFeePct;
   final String inDrivePickupExcessEffect; // 'brown_bg' ou 'brown_border'
   final String syncMethod; // 'bluetooth' ou 'wifi'
   final String? peerSyncIp; // IP opcional do outro aparelho no Wi-Fi Local (ex: 192.168.15.103)
@@ -194,6 +197,7 @@ class AppSettings {
     List<String>? greenTriggers,
     String? unwantedLocationEffect,
     int? inDriveMaxPickupMin,
+    double? inDriveFeePct,
     String? inDrivePickupExcessEffect,
     String? syncMethod,
     String? peerSyncIp,
@@ -234,6 +238,7 @@ class AppSettings {
       greenTriggers: greenTriggers ?? this.greenTriggers,
       unwantedLocationEffect: unwantedLocationEffect ?? this.unwantedLocationEffect,
       inDriveMaxPickupMin: inDriveMaxPickupMin ?? this.inDriveMaxPickupMin,
+      inDriveFeePct: inDriveFeePct ?? this.inDriveFeePct,
       inDrivePickupExcessEffect: inDrivePickupExcessEffect ?? this.inDrivePickupExcessEffect,
       syncMethod: syncMethod ?? this.syncMethod,
       peerSyncIp: peerSyncIp ?? this.peerSyncIp,
@@ -276,6 +281,7 @@ class AppSettings {
         'greenTriggers': greenTriggers,
         'unwantedLocationEffect': unwantedLocationEffect,
         'inDriveMaxPickupMin': inDriveMaxPickupMin,
+        'inDriveFeePct': inDriveFeePct,
         'inDrivePickupExcessEffect': inDrivePickupExcessEffect,
         'syncMethod': syncMethod,
         'peerSyncIp': peerSyncIp,
@@ -321,6 +327,7 @@ class AppSettings {
       greenTriggers: (m['greenTriggers'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? const ['km', 'hour'],
       unwantedLocationEffect: (m['unwantedLocationEffect'] as String?) ?? 'purple_bg',
       inDriveMaxPickupMin: ((m['inDriveMaxPickupMin'] as num?)?.toInt() ?? 10).clamp(1, 60),
+      inDriveFeePct: ((m['inDriveFeePct'] as num?)?.toDouble() ?? 12.81).clamp(0.0, 50.0),
       inDrivePickupExcessEffect: (m['inDrivePickupExcessEffect'] as String?) ?? 'brown_bg',
       syncMethod: (m['syncMethod'] as String?) ?? 'bluetooth',
       peerSyncIp: m['peerSyncIp'] as String?,
@@ -386,11 +393,24 @@ class OfferRecord {
     this.durationArrow,
     this.costPerKm,
     this.operatingCost,
-  });
+    this.feePct = 0,
+    this.feeFromOffer = false,
+    double? netPrice,
+  }) : _netPrice = netPrice;
 
   final int time;
   final String source;
   final double price;
+
+  /// Taxa de serviço descontada pela plataforma (%): só o inDrive cobra sobre a tarifa do card; Uber e 99 já mostram
+  /// o valor do motorista. [feeFromOffer] = a oferta mostrou a taxa (ex. "Pagamento do serviço 1%").
+  final double feePct;
+  final bool feeFromOffer;
+  final double? _netPrice;
+
+  /// Valor pago ao motorista (tarifa − taxa da plataforma). É o "ganho" nos relatórios.
+  double get netPrice => _netPrice ?? price * (1 - feePct / 100);
+  double get feeValue => price - netPrice;
   final double pickupKm;
   final int pickupMin;
   final double tripKm;
@@ -519,6 +539,9 @@ class OfferRecord {
       durationArrow: durationArrow ?? this.durationArrow,
       costPerKm: costPerKm ?? this.costPerKm,
       operatingCost: operatingCost ?? this.operatingCost,
+      feePct: feePct,
+      feeFromOffer: feeFromOffer,
+      netPrice: price == null ? _netPrice : null,
     );
   }
 
@@ -568,6 +591,9 @@ class OfferRecord {
         durationArrow: m['durationArrow'] as String?,
         costPerKm: (m['costPerKm'] as num?)?.toDouble(),
         operatingCost: (m['operatingCost'] as num?)?.toDouble(),
+        feePct: (m['feePct'] as num?)?.toDouble() ?? 0,
+        feeFromOffer: (m['feeFromOffer'] as bool?) ?? false,
+        netPrice: (m['netPrice'] as num?)?.toDouble(),
       );
 }
 

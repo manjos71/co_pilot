@@ -410,6 +410,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.percent_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Taxa de Serviço do inDrive (v1.4.7)',
+                  description:
+                      'O card do inDrive mostra o repasse ao motorista (tarifa − taxa de serviço) e o Assistente soma o valor PAGO a você, como em Ganhos do inDrive (24/11: R\$ 69 de tarifas − R\$ 8,84 = R\$ 60,16). '
+                      'A taxa padrão (12,81%) se ajusta em Configurações, pois varia por região; oferta com taxa própria ("Pagamento do serviço 1%") usa a dela, e em Editar Corrida dá para informar a taxa do card.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.document_scanner_rounded,
                   iconColor: Neon.lime,
                   title: 'Completar Card pelo Print (v1.4.6)',
@@ -1977,14 +1986,27 @@ class OfferTile extends StatelessWidget {
             '${offer.pickupKm > 0 ? ' (Busca: ${offer.pickupKm.toStringAsFixed(1)}km, Viagem: ${offer.tripKm.toStringAsFixed(1)}km)' : ''}',
             style: TextStyle(color: Neon.textDim, fontSize: 12),
           ),
+          if (offer.feePct > 0 && offer.price > 0) ...[
+            const SizedBox(height: 2),
+            Text(
+              'Repasse ao motorista R\$ ${offer.netPrice.toStringAsFixed(2).replaceAll('.', ',')}'
+              ' (taxa ${offer.feePct.toStringAsFixed(offer.feePct % 1 == 0 ? 0 : 2).replaceAll('.', ',')}%'
+              '${offer.feeFromOffer ? ' do card' : ' padrão'}: −R\$ ${offer.feeValue.toStringAsFixed(2).replaceAll('.', ',')})',
+              style: TextStyle(
+                color: offer.feeFromOffer ? Neon.lime : Neon.cyan,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
           if (offer.operatingCost != null && offer.operatingCost! > 0) ...[
             const SizedBox(height: 2),
             Text(
               'Custo operacional R\$ ${offer.operatingCost!.toStringAsFixed(2).replaceAll('.', ',')}'
-              ' · Líquido R\$ ${(offer.price - offer.operatingCost!).toStringAsFixed(2).replaceAll('.', ',')}'
+              ' · Líquido R\$ ${(offer.netPrice - offer.operatingCost!).toStringAsFixed(2).replaceAll('.', ',')}'
               '${offer.costPerKm != null ? ' (R\$ ${offer.costPerKm!.toStringAsFixed(3).replaceAll('.', ',')}/km)' : ''}',
               style: TextStyle(
-                color: offer.price - offer.operatingCost! < 0 ? Neon.red : const Color(0xFF22C55E),
+                color: offer.netPrice - offer.operatingCost! < 0 ? Neon.red : const Color(0xFF22C55E),
                 fontSize: 11.5,
                 fontWeight: FontWeight.w700,
               ),

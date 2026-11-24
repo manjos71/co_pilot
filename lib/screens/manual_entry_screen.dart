@@ -39,6 +39,8 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
   final _pickupAddress = TextEditingController();
   final _dropoffAddress = TextEditingController();
   final _note = TextEditingController();
+  /// inDrive: taxa de serviço do card (%); vazio = a padrão das Configurações.
+  final _feePct = TextEditingController();
 
   bool get _isBonus => widget.type == ManualEntryType.bonus;
   bool get _isEdit => widget.editing != null;
@@ -59,6 +61,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
     _pickupAddress.text = e.pickupAddress ?? '';
     _dropoffAddress.text = e.dropoffAddress ?? '';
     _note.text = e.note ?? '';
+    if (e.feeFromOffer) _feePct.text = n(e.feePct);
     _acceptedAt = DateTime.fromMillisecondsSinceEpoch(e.acceptedAt ?? e.time);
     if (e.tripStartedAt != null) _startedAt = DateTime.fromMillisecondsSinceEpoch(e.tripStartedAt!);
     if (e.tripEndedAt != null) _endedAt = DateTime.fromMillisecondsSinceEpoch(e.tripEndedAt!);
@@ -67,7 +70,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
 
   @override
   void dispose() {
-    for (final c in [_price, _pickupKm, _pickupMin, _tripKm, _tripMin, _rating, _pickupAddress, _dropoffAddress, _note]) {
+    for (final c in [_price, _pickupKm, _pickupMin, _tripKm, _tripMin, _rating, _pickupAddress, _dropoffAddress, _note, _feePct]) {
       c.dispose();
     }
     super.dispose();
@@ -142,6 +145,8 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
             'rating': _num(_rating.text),
             'pickupAddress': _pickupAddress.text.trim(),
             'dropoffAddress': _dropoffAddress.text.trim(),
+            // inDrive: taxa do card (vazio = padrão das Configurações)
+            if (_source == 'inDrive') 'feePct': _num(_feePct.text),
             // só grava aceite se já existia ou se o motorista alterou
             if (e.acceptedAt != null || e.accepted) 'acceptedAt': _acceptedAt.millisecondsSinceEpoch,
             'tripStartedAt': _startedAt?.millisecondsSinceEpoch ?? 0,
@@ -259,6 +264,16 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
             _section(_isBonus ? 'BÔNUS' : 'VALOR E ACEITE'),
             _numField(_price, _isBonus ? 'Valor do bônus (R\$)' : 'Valor da corrida (R\$)', required: true),
             const SizedBox(height: 10),
+            if (!_isBonus && _source == 'inDrive') ...[
+              _numField(_feePct, 'Taxa de serviço do inDrive (%)', suffix: '%'),
+              Padding(
+                padding: const EdgeInsets.only(top: 4, bottom: 10),
+                child: Text(
+                  'Deixe vazio para usar a taxa padrão das Configurações. Corrida com taxa diferenciada (ex.: 1%): informe aqui.',
+                  style: TextStyle(color: Neon.textDim, fontSize: 11.5),
+                ),
+              ),
+            ],
             _dateTile(_isBonus ? 'Data' : 'Aceite', _acceptedAt, (d) => _acceptedAt = d ?? _acceptedAt, clearable: false),
             if (_isBonus) ...[
               const SizedBox(height: 10),

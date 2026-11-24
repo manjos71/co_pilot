@@ -94,3 +94,12 @@ class TripPrintCompleteTest {
         assertEquals("Rua José Pereira Jorge, 305", r.dropoff)
     }
 }
+
+class InDriveFeeTest {
+    @Test fun `taxa da oferta do inDrive`() {
+        assertEquals(1.0, Store.offerFeePct("inDrive", listOf("R$ 10", "Pagamento do serviço 1%", "Una sacola pequeña"))!!, 0.001)
+        assertEquals(9.5, Store.offerFeePct("inDrive", listOf("Taxa de serviço 9,5%"))!!, 0.001)
+        assertNull(Store.offerFeePct("inDrive", listOf("R$ 21 o Preço justo", "Aceitar por R$ 21")))
+        assertNull(Store.offerFeePct("Uber", listOf("Pagamento do serviço 1%")))
+    }
+}

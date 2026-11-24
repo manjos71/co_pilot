@@ -75,6 +75,8 @@ data class Settings(
     val greenTriggers: List<String> = listOf("km", "hour"),
     val unwantedLocationEffect: String = "purple_bg",
     val inDriveMaxPickupMin: Int = 10,
+    /** Taxa de serviço padrão do inDrive (% sobre a tarifa, com impostos) — varia por região. */
+    val inDriveFeePct: Double = 12.81,
     val inDrivePickupExcessEffect: String = "brown_bg",
     val syncMethod: String = "bluetooth",
     val peerSyncIp: String? = null,
@@ -140,6 +142,7 @@ data class Settings(
         "greenTriggers" to greenTriggers,
         "unwantedLocationEffect" to unwantedLocationEffect,
         "inDriveMaxPickupMin" to inDriveMaxPickupMin,
+        "inDriveFeePct" to inDriveFeePct,
         "inDrivePickupExcessEffect" to inDrivePickupExcessEffect,
         "syncMethod" to syncMethod,
         "peerSyncIp" to peerSyncIp,
@@ -198,6 +201,7 @@ data class Settings(
             .put("greenTriggers", greenArr)
             .put("unwantedLocationEffect", unwantedLocationEffect)
             .put("inDriveMaxPickupMin", inDriveMaxPickupMin)
+            .put("inDriveFeePct", inDriveFeePct)
             .put("inDrivePickupExcessEffect", inDrivePickupExcessEffect)
             .put("syncMethod", syncMethod)
             .put("peerSyncIp", peerSyncIp)
@@ -256,6 +260,7 @@ data class Settings(
                 greenTriggers = (m["greenTriggers"] as? List<*>)?.mapNotNull { it?.toString() } ?: listOf("km", "hour"),
                 unwantedLocationEffect = (m["unwantedLocationEffect"] as? String) ?: "purple_bg",
                 inDriveMaxPickupMin = ((m["inDriveMaxPickupMin"] as? Number)?.toInt() ?: 10).coerceIn(1, 60),
+                inDriveFeePct = ((m["inDriveFeePct"] as? Number)?.toDouble() ?: 12.81).coerceIn(0.0, 50.0),
                 inDrivePickupExcessEffect = (m["inDrivePickupExcessEffect"] as? String) ?: "brown_bg",
                 syncMethod = (m["syncMethod"] as? String) ?: "bluetooth",
                 peerSyncIp = (m["peerSyncIp"] as? String)?.takeIf { it.isNotBlank() },
@@ -333,6 +338,7 @@ data class Settings(
                     greenTriggers = greenList,
                     unwantedLocationEffect = o.optString("unwantedLocationEffect", "purple_bg"),
                     inDriveMaxPickupMin = o.optInt("inDriveMaxPickupMin", 10).coerceIn(1, 60),
+                    inDriveFeePct = o.optDouble("inDriveFeePct", 12.81).coerceIn(0.0, 50.0),
                     inDrivePickupExcessEffect = o.optString("inDrivePickupExcessEffect", "brown_bg"),
                     syncMethod = o.optString("syncMethod", "bluetooth"),
                     peerSyncIp = if (o.isNull("peerSyncIp")) null else o.optString("peerSyncIp").takeIf { it.isNotBlank() },
@@ -520,6 +526,14 @@ class Store(context: Context) {
          * ~100 ofertas lidas por dia, a quinta-feira 19/11 já tinha sumido no domingo, e o relatório de datas passadas
          * ficava vazio. Agora as ofertas só lidas ficam nas 300 mais recentes; aceitas, recompensas e manuais ficam.
          */
+        /** Taxa que a OFERTA do inDrive mostra ("Pagamento do serviço 1%", "Taxa de serviço 9,5%"); null = usa a padrão. */
+        fun offerFeePct(source: String, texts: List<String>): Double? {
+            if (!source.equals("inDrive", true)) return null
+            val re = Regex("""(?:pagamento|taxa|tarifa)\s+d[oe]\s+servi[cç]o\s*:?\s*(\d{1,2}(?:[.,]\d{1,2})?)\s*%""", RegexOption.IGNORE_CASE)
+            return texts.firstNotNullOfOrNull { t -> re.find(t)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull() }
+                ?.takeIf { it in 0.0..50.0 }
+        }
+
         fun retainHistory(items: List<JSONObject>): JSONArray {
             val out = JSONArray()
             var readOnly = 0
@@ -645,6 +659,8 @@ class Store(context: Context) {
         return "registrada"
     }
 
+    private fun inDriveOfferFeePct(offer: Offer): Double? = offerFeePct(offer.source, offer.rawTexts)
+
     private fun buildHistoryItem(offer: Offer, e: Evaluation, timeMs: Long, accepted: Boolean = false): JSONObject {
         return JSONObject()
             .put("time", timeMs)
@@ -672,6 +688,7 @@ class Store(context: Context) {
             .put("stopAddresses", if (offer.stopAddresses.isEmpty()) JSONObject.NULL else JSONArray(offer.stopAddresses))
             .put("stopCount", maxOf(offer.stopCount, offer.stopAddresses.size))
             .put("entryType", "offer")
+            .apply { inDriveOfferFeePct(offer)?.let { put("feePct", it) } }
             .apply { VehicleCost.perKm(settings().costConfigJson)?.let { put("costPerKm", it).put("operatingCost", e.totalKm * it) } }
             .put("manual", false)
             .put("note", JSONObject.NULL)
@@ -1151,6 +1168,11 @@ class Store(context: Context) {
             num("tripKm")?.let { o.put("tripKm", it) }
             num("tripMin")?.let { o.put("tripMin", it.toInt()) }
             if (m.containsKey("rating")) o.put("rating", num("rating") ?: JSONObject.NULL)
+            // inDrive: taxa de serviço do card (null = volta para a padrão das Configurações)
+            if (m.containsKey("feePct")) {
+                val f = num("feePct")?.takeIf { it in 0.0..50.0 }
+                if (f != null) o.put("feePct", f) else o.remove("feePct")
+            }
             for (k in listOf("pickupAddress", "dropoffAddress", "note")) {
                 if (m.containsKey(k)) o.put(k, (m[k] as? String)?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
             }
@@ -1564,10 +1586,15 @@ class Store(context: Context) {
     fun markLastOfferAccepted(source: String, price: Double? = null): Boolean =
         markAccepted(source, price) != null
 
+    private fun inDriveFeeOf(o: JSONObject, default: Double): Double =
+        if (!o.optString("source").equals("inDrive", true) || o.optString("entryType") == "bonus") 0.0
+        else if (o.has("feePct") && !o.isNull("feePct")) o.optDouble("feePct", default) else default
+
     @Synchronized
     fun history(): List<Map<String, Any?>> {
         val arr = JSONArray(prefs.getString("history", "[]"))
         val currentCpk = VehicleCost.perKm(settings().costConfigJson)
+        val inDriveFee = settings().inDriveFeePct
         // Card com campo faltando é pulado (antes um único card derrubava a lista inteira: Histórico vazio em 24/11)
         return (0 until arr.length()).mapNotNull { i -> try {
             val o = arr.getJSONObject(i)
@@ -1575,6 +1602,10 @@ class Store(context: Context) {
                 "time" to o.getLong("time"),
                 "source" to o.getString("source"),
                 "price" to o.optDouble("price", 0.0),
+                // inDrive: tarifa − taxa de serviço (a da oferta, ou a padrão das Configurações) = valor pago ao motorista
+                "feePct" to inDriveFeeOf(o, inDriveFee),
+                "feeFromOffer" to (o.has("feePct") && !o.isNull("feePct")),
+                "netPrice" to o.optDouble("price", 0.0) * (1 - inDriveFeeOf(o, inDriveFee) / 100.0),
                 "pickupKm" to o.optDouble("pickupKm", 0.0),
                 "pickupMin" to o.optInt("pickupMin", 0),
                 "tripKm" to o.optDouble("tripKm", 0.0),

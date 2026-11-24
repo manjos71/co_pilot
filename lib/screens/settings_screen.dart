@@ -485,6 +485,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 _buildInDrivePickupTimeCard(),
                 const SizedBox(height: 14),
 
+                // Taxa de serviço do inDrive (repasse ao motorista no card e no Assistente)
+                _buildInDriveFeeCard(),
+                const SizedBox(height: 14),
+
                 // Resumo Comparativo das Plataformas
                 _buildPlatformComparison(),
                 const SizedBox(height: 16),
@@ -603,6 +607,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 if (_selectedApp == 'inDrive') ...[
                   const SizedBox(height: 12),
                   _buildInDrivePickupTimeCard(),
+                  const SizedBox(height: 12),
+                  _buildInDriveFeeCard(),
                 ],
 
                 const SizedBox(height: 16),
@@ -1404,6 +1410,59 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ],
           ),
+        ],
+      ),
+    );
+  }
+
+  /// Taxa de serviço padrão do inDrive (varia por região). A oferta que mostra a própria taxa
+  /// ("Pagamento do serviço 1%") usa a dela.
+  Widget _buildInDriveFeeCard() {
+    String pct(double v) => '${v.toStringAsFixed(2).replaceAll('.', ',')}%';
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Neon.white.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Neon.lime.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.percent_rounded, color: Neon.lime, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text('Taxa de Serviço do inDrive',
+                    style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold, fontSize: 14)),
+              ),
+              Text(pct(_s.inDriveFeePct),
+                  style: TextStyle(color: Neon.lime, fontSize: 14, fontWeight: FontWeight.w900)),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Comissão + impostos que o inDrive desconta da tarifa (veja em Ganhos: "Comissão do serviço e impostos" ÷ '
+            '"Apenas tarifas"). Varia por região. O card mostra o repasse ao motorista e o Assistente soma o valor pago a você. '
+            'Ofertas com taxa própria (ex.: "Pagamento do serviço 1%") usam a da oferta.',
+            style: TextStyle(color: Neon.textDim, fontSize: 12),
+          ),
+          Slider(
+            value: _s.inDriveFeePct.clamp(0.0, 25.0),
+            min: 0,
+            max: 25,
+            divisions: 2500,
+            activeColor: Neon.lime,
+            label: pct(_s.inDriveFeePct),
+            onChanged: (v) {
+              final updated = _s.copyWith(inDriveFeePct: (v * 100).round() / 100);
+              setState(() => _s = updated);
+              Native.saveSettings(updated);
+            },
+          ),
+          Text('Padrão 12,81% (R\$ 8,84 de taxa em R\$ 69 de tarifas, 24/11)',
+              style: TextStyle(color: Neon.textDim, fontSize: 10.5)),
         ],
       ),
     );
