@@ -410,6 +410,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.wifi_tethering_error_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Assistente Insiste no Pico do Google (v1.4.9)',
+                  description:
+                      'O 2º prompt "perdia a conexão" porque o Google Gemini respondia 503 (alta demanda, passageira) e o app varria todos os modelos em 8 segundos, mostrando no fim o erro de um modelo já desligado (gemini-2.5-flash). '
+                      'Agora ele espera e tenta de novo por alguns segundos, não usa modelos desligados e, se o Google seguir sobrecarregado, diz isso claramente.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.price_check_rounded,
                   iconColor: Neon.lime,
                   title: 'Tarja do inDrive com a Taxa (v1.4.8)',

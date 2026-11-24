@@ -377,34 +377,6 @@ class _AssistantScreenState extends State<AssistantScreen> {
                       value: 'gemini-flash-latest',
                       child: Text('Gemini Flash Latest'),
                     ),
-                    DropdownMenuItem(
-                      value: 'gemini-2.5-flash',
-                      child: Text('Gemini 2.5 Flash'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'gemini-2.5-pro',
-                      child: Text('Gemini 2.5 Pro'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'gemini-1.5-flash-latest',
-                      child: Text('Gemini 1.5 Flash Latest'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'gemini-2.0-flash',
-                      child: Text('Gemini 2.0 Flash'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'gemini-1.5-flash',
-                      child: Text('Gemini 1.5 Flash'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'gemini-1.5-pro',
-                      child: Text('Gemini 1.5 Pro'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'gemini-pro',
-                      child: Text('Gemini Pro'),
-                    ),
                   ],
                   onChanged: (val) {
                     if (val != null) {

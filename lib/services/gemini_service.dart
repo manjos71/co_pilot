@@ -185,8 +185,19 @@ class GeminiAssistantService {
     'gemini-3.1-flash-lite',
     'gemini-3-flash-preview',
     'gemini-flash-latest',
-    'gemini-2.5-flash',
   ];
+
+  /// Modelos que o Google já desligou (não entram na cascata, mesmo se estiverem salvos nas configurações).
+  static const Set<String> retiredModels = {
+    'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-flash-latest', 'gemini-1.5-pro',
+  };
+
+  static bool _busy(String e) =>
+      e.contains('503') || e.contains('unavailable') || e.contains('high demand') || e.contains('overloaded') ||
+      e.contains('429') || e.contains('too many requests') || e.contains('resource_exhausted');
+  static bool _gone(String e) =>
+      e.contains('not found') || e.contains('404') || e.contains('not supported') || e.contains('no longer available') ||
+      e.contains('update your code');
 
   void init({required String apiKey, String modelName = 'gemini-flash-lite-latest'}) {
     if (apiKey.isEmpty) {
@@ -280,48 +291,49 @@ class GeminiAssistantService {
     }
     parts.add(TextPart(promptWithContext));
 
-    // Monta a ordem de modelos a tentar: o preferido primeiro, depois os candidatos
+    // Monta a ordem de modelos a tentar: o preferido primeiro, depois os candidatos (sem os desligados)
     final modelsToTry = <String>[
-      _currentModelName,
+      if (!retiredModels.contains(_currentModelName)) _currentModelName,
       ...candidateModels.where((m) => m != _currentModelName),
     ];
 
-    Object? lastError;
-    for (final modelName in modelsToTry) {
-      try {
-        final model = _createModel(modelName);
-        final response = await model.generateContent([Content.multi(parts)]);
-        final reply = response.text?.trim() ?? '';
-        if (reply.isNotEmpty) {
-          // Atualiza modelo funcional para as próximas requisições
-          _currentModelName = modelName;
-          return '✨ **[Google Gemini ($modelName)]**\n\n$reply';
-        }
-      } catch (e) {
-        lastError = e;
-        print('[Gemini] Modelo $modelName falhou: $e. Tentando próximo da cascata...');
-        final errStr = e.toString().toLowerCase();
-        // Se for erro de modelo inexistente, descontinuado, 404, sobrecarga (503) ou cota temporária (429), tenta o próximo candidato
-        if (errStr.contains('not found') ||
-            errStr.contains('404') ||
-            errStr.contains('not supported') ||
-            errStr.contains('no longer available') ||
-            errStr.contains('update your code') ||
-            errStr.contains('503') ||
-            errStr.contains('service unavailable') ||
-            errStr.contains('429') ||
-            errStr.contains('too many requests') ||
-            errStr.contains('resource_exhausted')) {
-          continue;
-        } else {
-          // Erro fatal (ex: chave de API incorreta, rede inacessível)
-          rethrow;
+    // Pico de demanda do Google (503) ou cota por minuto (429) é passageiro: espera e tenta de novo, em vez de
+    // varrer todos os modelos em poucos segundos (24/11: 2º prompt falhava sempre por "high demand").
+    Object? busyError;
+    Object? fatalError;
+    const waits = [0, 3, 6]; // segundos antes de cada rodada
+    for (final wait in waits) {
+      if (wait > 0) await Future.delayed(Duration(seconds: wait));
+      var anyBusy = false;
+      for (final modelName in modelsToTry) {
+        try {
+          final model = _createModel(modelName);
+          final response = await model.generateContent([Content.multi(parts)]);
+          final reply = response.text?.trim() ?? '';
+          if (reply.isNotEmpty) {
+            _currentModelName = modelName; // próximo pedido começa pelo que respondeu
+            return '✨ **[Google Gemini ($modelName)]**\n\n$reply';
+          }
+        } catch (e) {
+          final errStr = e.toString().toLowerCase();
+          Native.diagLog('ASSISTENTE', 'modelo $modelName falhou: ${_busy(errStr) ? 'sobrecarga/limite do Google (503/429)' : e.toString().split('\n').first}');
+          if (_busy(errStr)) {
+            busyError ??= e;
+            anyBusy = true;
+            continue;
+          }
+          if (_gone(errStr)) continue; // modelo desligado: tenta o próximo
+          fatalError = e; // chave errada, sem rede…: não adianta insistir
+          break;
         }
       }
+      if (fatalError != null || !anyBusy) break;
     }
 
-    if (lastError != null) {
-      throw lastError;
+    if (fatalError != null) throw fatalError;
+    if (busyError != null) {
+      throw StateError('Os servidores do Google Gemini estão sobrecarregados agora (erro 503/429). '
+          'Tentei de novo por alguns segundos sem sucesso — espere um pouco e pergunte outra vez.');
     }
     return 'Não consegui obter uma resposta do Gemini no momento. Tente novamente.';
   }
@@ -331,7 +343,7 @@ class GeminiAssistantService {
     if (!isConfigured) throw StateError('IA não configurada');
     if (_provider.id != 'gemini') return _compatComplete(prompt, withSystem: false);
     Object? lastError;
-    for (final m in [_currentModelName, ...candidateModels.where((x) => x != _currentModelName)]) {
+    for (final m in [if (!retiredModels.contains(_currentModelName)) _currentModelName, ...candidateModels.where((x) => x != _currentModelName)]) {
       try {
         final model = GenerativeModel(model: m, apiKey: _currentApiKey!);
         final r = await model.generateContent([Content.text(prompt)]);
