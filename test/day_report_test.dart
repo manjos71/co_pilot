@@ -66,6 +66,16 @@ void main() {
     expect(c.bands.single.endMin, 600);
   });
 
+  test('card "PIN sem oferta" sem km/min não quebra a leitura (24/11: Histórico vazio)', () {
+    final r = OfferRecord.fromMap({
+      'time': at(8, 33), 'source': '99', 'price': 0, 'type': 'ride', 'auto': true, 'entryType': 'offer',
+      'accepted': true, 'acceptedAt': at(8, 33), 'tripStartedAt': at(8, 33), 'acceptedVia': 'PIN sem oferta',
+    });
+    expect(r.totalKm, 0);
+    expect(r.perKm, 0);
+    expect(r.accepted, isTrue);
+  });
+
   test('recompensas entram no ganho total do dia (22/11: 99 R\$ 184,67 + R\$ 44,07 = R\$ 228,74)', () {
     final h = [
       ride('99', 184.67, at(11, 25), acc: at(11, 25), start: at(11, 30), end: at(17, 47)),

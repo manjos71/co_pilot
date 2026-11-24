@@ -410,6 +410,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.healing_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Histórico Volta a Abrir (v1.4.5)',
+                  description:
+                      'A corrida encadeada da 99 criada pelo PIN sem oferta lida era gravada sem km e minutos, e esse único card deixava a tela do Histórico vazia. Agora o card é criado completo (valor a preencher) e um card com defeito é pulado, nunca esconde os outros.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.delete_forever_rounded,
                   iconColor: Neon.red,
                   title: 'Lixeira com Confirmação e Pausas no Gráfico (v1.4.4)',

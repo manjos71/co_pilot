@@ -49,10 +49,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
   Future<void> _load() async {
     try {
       final h = await Native.getHistory();
-      // Cards manuais (corrida/bônus) sempre aparecem; ofertas lidas abaixo de R$ 4 são ruído de leitura
+      // Cards manuais (corrida/bônus) e corridas aceitas sempre aparecem (ex.: PIN sem oferta, valor a preencher);
+      // ofertas só lidas abaixo de R$ 4 são ruído de leitura
       if (mounted)
         setState(() => _items =
-            h.where((o) => o.manual || o.isBonus || o.price >= 4.0).toList());
+            h.where((o) => o.manual || o.isBonus || o.accepted || o.price >= 4.0).toList());
     } catch (_) {}
   }
 

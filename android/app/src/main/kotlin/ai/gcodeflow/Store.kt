@@ -862,8 +862,11 @@ class Store(context: Context) {
             }
             // PIN repetido do mesmo passageiro (já iniciado): nada a criar
             if (isRecentStartedSame(arr, source, passenger, atMs)) return StartResult(null, closed, false)
-            val card = JSONObject()
-                .put("time", atMs).put("source", source).put("type", "ride").put("auto", true).put("entryType", "offer")
+            // Card completo (km/min/R$ zerados, a preencher): antes faltavam esses campos e a tela do Histórico não abria
+            val offer = Offer(source = source, price = 0.0, pickupKm = 0.0, pickupMin = 0, tripKm = 0.0, tripMin = 0, rating = null)
+            val card = buildHistoryItem(offer, DecisionEngine.evaluate(offer, settings()), atMs, accepted = true)
+                .put("perHour", 0.0).put("hourStatus", "REGULAR")
+                .put("type", "ride").put("auto", true).put("entryType", "offer")
                 .put("price", 0.0).put("accepted", true).put("acceptedAt", atMs).put("acceptedAtText", formatDateTime(atMs))
                 .put("acceptedVia", "PIN sem oferta").put("tripStartedAt", atMs).put("tripStartedAtText", formatDateTime(atMs))
                 .put("tripStartedVia", via).put("passengerName", passenger)
@@ -1565,21 +1568,22 @@ class Store(context: Context) {
     fun history(): List<Map<String, Any?>> {
         val arr = JSONArray(prefs.getString("history", "[]"))
         val currentCpk = VehicleCost.perKm(settings().costConfigJson)
-        return (0 until arr.length()).map { i ->
+        // Card com campo faltando é pulado (antes um único card derrubava a lista inteira: Histórico vazio em 24/11)
+        return (0 until arr.length()).mapNotNull { i -> try {
             val o = arr.getJSONObject(i)
             mapOf(
                 "time" to o.getLong("time"),
                 "source" to o.getString("source"),
-                "price" to o.getDouble("price"),
-                "pickupKm" to o.getDouble("pickupKm"),
-                "pickupMin" to o.getInt("pickupMin"),
-                "tripKm" to o.getDouble("tripKm"),
-                "tripMin" to o.getInt("tripMin"),
-                "totalKm" to o.optDouble("totalKm", o.getDouble("pickupKm") + o.getDouble("tripKm")),
-                "totalMin" to o.optInt("totalMin", o.getInt("pickupMin") + o.getInt("tripMin")),
+                "price" to o.optDouble("price", 0.0),
+                "pickupKm" to o.optDouble("pickupKm", 0.0),
+                "pickupMin" to o.optInt("pickupMin", 0),
+                "tripKm" to o.optDouble("tripKm", 0.0),
+                "tripMin" to o.optInt("tripMin", 0),
+                "totalKm" to o.optDouble("totalKm", o.optDouble("pickupKm", 0.0) + o.optDouble("tripKm", 0.0)),
+                "totalMin" to o.optInt("totalMin", o.optInt("pickupMin", 0) + o.optInt("tripMin", 0)),
                 "rating" to if (o.isNull("rating")) null else o.getDouble("rating"),
-                "perKm" to o.getDouble("perKm"),
-                "perHour" to o.getDouble("perHour"),
+                "perKm" to o.optDouble("perKm", 0.0),
+                "perHour" to o.optDouble("perHour", 0.0),
                 "score" to o.optInt("score", 50),
                 "verdict" to o.optString("verdict", "MAYBE"),
                 "overallStatus" to o.optString("overallStatus", "REGULAR"),
@@ -1619,7 +1623,9 @@ class Store(context: Context) {
                 "durationDiffMin" to if (o.isNull("durationDiffMin")) null else o.optInt("durationDiffMin"),
                 "durationArrow" to if (o.isNull("durationArrow")) null else o.optString("durationArrow"),
             )
-        }
+        } catch (e: Exception) {
+            android.util.Log.w("CoPilot", "card ilegível pulado: ${e.message}"); null
+        } }
     }
 
     fun clearHistory() {

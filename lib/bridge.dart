@@ -525,18 +525,19 @@ class OfferRecord {
   factory OfferRecord.fromMap(Map<dynamic, dynamic> m) => OfferRecord(
         time: (m['time'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch,
         source: (m['source'] as String?) ?? '',
-        price: (m['price'] as num).toDouble(),
-        pickupKm: (m['pickupKm'] as num).toDouble(),
-        pickupMin: (m['pickupMin'] as num).toInt(),
-        tripKm: (m['tripKm'] as num).toDouble(),
-        tripMin: (m['tripMin'] as num).toInt(),
+        // Campo faltando não pode derrubar a lista inteira (24/11: card "PIN sem oferta" sem km/min sumia com o Histórico)
+        price: (m['price'] as num?)?.toDouble() ?? 0.0,
+        pickupKm: (m['pickupKm'] as num?)?.toDouble() ?? 0.0,
+        pickupMin: (m['pickupMin'] as num?)?.toInt() ?? 0,
+        tripKm: (m['tripKm'] as num?)?.toDouble() ?? 0.0,
+        tripMin: (m['tripMin'] as num?)?.toInt() ?? 0,
         totalKm: (m['totalKm'] as num?)?.toDouble() ??
-            ((m['pickupKm'] as num).toDouble() + (m['tripKm'] as num).toDouble()),
+            (((m['pickupKm'] as num?) ?? 0).toDouble() + ((m['tripKm'] as num?) ?? 0).toDouble()),
         totalMin: (m['totalMin'] as num?)?.toInt() ??
-            ((m['pickupMin'] as num).toInt() + (m['tripMin'] as num).toInt()),
+            (((m['pickupMin'] as num?) ?? 0).toInt() + ((m['tripMin'] as num?) ?? 0).toInt()),
         rating: (m['rating'] as num?)?.toDouble(),
-        perKm: (m['perKm'] as num).toDouble(),
-        perHour: (m['perHour'] as num).toDouble(),
+        perKm: (m['perKm'] as num?)?.toDouble() ?? 0.0,
+        perHour: (m['perHour'] as num?)?.toDouble() ?? 0.0,
         score: (m['score'] as num?)?.toInt() ?? 50,
         verdict: (m['verdict'] as String?) ?? 'REJECT',
         overallStatus: (m['overallStatus'] as String?) ?? 'REGULAR',
@@ -702,7 +703,18 @@ class Native {
 
   static Future<List<OfferRecord>> getHistory() async {
     final l = await _channel.invokeMethod<List<dynamic>>('getHistory') ?? const [];
-    return l.map((e) => OfferRecord.fromMap(e as Map<dynamic, dynamic>)).toList();
+    // Um card com defeito é pulado (e registrado no diário), nunca esvazia o Histórico inteiro
+    final out = <OfferRecord>[];
+    for (final e in l) {
+      try {
+        out.add(OfferRecord.fromMap(e as Map<dynamic, dynamic>));
+      } catch (err) {
+        try {
+          await _channel.invokeMethod('diagLog', {'tag': 'HISTORICO', 'message': 'card ilegível pulado na tela: ${(e as Map)['time']} ($err)'});
+        } catch (_) {}
+      }
+    }
+    return out;
   }
 
   static Future<Map<String, dynamic>> getAppVersion() async {
