@@ -109,6 +109,8 @@ object RideRelay {
         val req = JSONObject()
             .put("cmd", "ride").put("id", System.currentTimeMillis()).put("source", source).put("price", 0.0)
             .put("addresses", JSONArray().put(JSONObject().put("label", label).put("text", text)))
+            // Botão GPS: completa o endereço da corrida que já está no popup (não cria corrida de R$ 0,00 na fila)
+            .put("fill", true)
         sender.execute {
             val r = requestWithRetry(app, req)
             DiagLog.log("BOTAO-GPS", "$source $label \"$text\" → ${r.message}")
@@ -137,7 +139,10 @@ object RideRelay {
         return when (req.optString("cmd")) {
             "ride" -> {
                 val added = RideBuffer.add(app, req)
-                DiagLog.log("CORRIDA-LINK", "recebida ${req.optString("source")} R$ ${req.optDouble("price")} " +
+                if (req.optBoolean("fill", false)) {
+                    DiagLog.log("CORRIDA-LINK", "botão GPS: ${req.optJSONArray("addresses")?.optJSONObject(0)?.optString("label")} " +
+                        "da ${req.optString("source")} completado na corrida do popup (${if (added) "na tela" else "na fila"})")
+                } else DiagLog.log("CORRIDA-LINK", "recebida ${req.optString("source")} R$ ${req.optDouble("price")} " +
                     "(${req.optJSONArray("addresses")?.length() ?: 0} endereços) ${if (added) "na tela" else "na fila"}")
                 showPopup(app)
                 true
@@ -238,11 +243,43 @@ object RideBuffer {
         o.put("rides", keep).put("current", cur.coerceIn(0, maxOf(0, keep.length() - 1)))
     }
 
+    /**
+     * Botão GPS do tablet ("fill"): o endereço lido entra na corrida da mesma plataforma que está no popup (ou na mais
+     * recente dela na fila) — substitui o endereço de mesmo rótulo (DESTINO) ou é acrescentado, e volta a "não enviado".
+     * Antes cada toque virava uma corrida de R$ 0,00 na fila ("Corrida 1 de 3"). Retorna null se não há corrida da
+     * plataforma (aí entra como item novo).
+     */
+    internal fun fillExisting(o: JSONObject, req: JSONObject): Boolean? {
+        val arr = rides(o)
+        if (arr.length() == 0) return null
+        val src = req.optString("source")
+        val cur = o.optInt("current", 0).coerceIn(0, arr.length() - 1)
+        val idx = if (arr.getJSONObject(cur).optString("source").equals(src, true)) cur
+        else (arr.length() - 1 downTo 0).firstOrNull { arr.getJSONObject(it).optString("source").equals(src, true) } ?: return null
+        val r = arr.getJSONObject(idx)
+        val incoming = req.optJSONArray("addresses")?.optJSONObject(0) ?: return null
+        val label = incoming.optString("label")
+        val addrs = r.optJSONArray("addresses") ?: JSONArray().also { r.put("addresses", it) }
+        val sent = r.optJSONArray("sent") ?: JSONArray().also { r.put("sent", it) }
+        val at = (addrs.length() - 1 downTo 0).firstOrNull { addrs.getJSONObject(it).optString("label").equals(label, true) }
+        if (at != null) {
+            addrs.put(at, JSONObject().put("label", label).put("text", incoming.optString("text")))
+            sent.put(at, false)
+        } else {
+            addrs.put(JSONObject().put("label", label).put("text", incoming.optString("text")))
+            sent.put(addrs.length() - 1, false)
+        }
+        return idx == o.optInt("current")
+    }
+
     /** Adiciona (ou atualiza) a corrida. Retorna true se ela já aparece no popup; false se ficou na fila. */
     @Synchronized
     fun add(c: Context, req: JSONObject): Boolean {
         val o = load(c)
         prune(o)
+        if (req.optBoolean("fill", false)) {
+            fillExisting(o, req)?.let { shown -> save(c, o); return shown }
+        }
         val arr = rides(o)
         val id = req.optLong("id")
         var addresses = req.optJSONArray("addresses") ?: JSONArray()

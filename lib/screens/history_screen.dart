@@ -745,29 +745,32 @@ class _HistoryScreenState extends State<HistoryScreen> {
           padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
           child: Row(
             children: [
-              Text(
-                'HISTÓRICO',
-                style: TextStyle(
-                  color: Neon.cyan,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 2,
+              // Título e versão empilhados: lado a lado apertavam a linha no celular e os ícones de
+              // sincronizar e limpar ficavam sobrepostos
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'HISTÓRICO',
+                        style: TextStyle(
+                          color: Neon.cyan,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 2,
+                        ),
+                      ),
+                    ),
+                    if (_version.isNotEmpty)
+                      Text(_version,
+                          style: TextStyle(color: Neon.cyan.withValues(alpha: 0.75), fontSize: 10.5, fontWeight: FontWeight.w700)),
+                  ],
                 ),
               ),
-              if (_version.isNotEmpty) ...[
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Neon.cyan.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: Neon.cyan.withValues(alpha: 0.5)),
-                  ),
-                  child: Text(_version,
-                      style: TextStyle(color: Neon.cyan, fontSize: 11, fontWeight: FontWeight.w800)),
-                ),
-              ],
-              const Spacer(),
               if (_isSyncing)
                 Padding(
                   padding: EdgeInsets.symmetric(horizontal: 10),

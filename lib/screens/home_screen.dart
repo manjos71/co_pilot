@@ -410,6 +410,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.add_location_alt_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Botão GPS Completa a Corrida do Popup (v1.5.3)',
+                  description:
+                      'O destino lido pelo botão flutuante do tablet entra na corrida que já está no popup do celular (troca o destino ou acrescenta), pronto para mandar ao GPS. Antes cada toque criava uma corrida de R\$ 0,00 na fila. '
+                      'No Histórico, a versão fica abaixo do título: ao lado dele, apertava a linha e os botões de sincronizar e limpar ficavam sobrepostos no celular.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.flag_rounded,
                   iconColor: Neon.lime,
                   title: 'Fim da Corrida da 99 pelo "Finalizar corrida" (v1.5.2)',

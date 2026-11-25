@@ -97,7 +97,7 @@ class RidePopupActivity : Activity() {
             }
         })
         header.addView(TextView(this).apply {
-            text = "  R$ %.2f".format(ride.optDouble("price", 0.0)).replace('.', ',')
+            text = if (ride.optDouble("price", 0.0) > 0) "  R$ %.2f".format(ride.optDouble("price", 0.0)).replace('.', ',') else "  destino do botão GPS"
             setTextColor(Color.WHITE)
             textSize = 20f
             typeface = Typeface.DEFAULT_BOLD
