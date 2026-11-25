@@ -484,6 +484,20 @@ class Store(context: Context) {
          *   terminou: ela é devolvida para fechar.
          * - Alvo: a aceita mais recente ainda não iniciada (até a primeira iniciada/encerrada/cancelada).
          */
+        /** Há corrida desta plataforma iniciada e ainda sem fim/cancelamento (nas últimas 3 h)? */
+        fun hasOpenStartedTrip(arr: JSONArray, source: String, atMs: Long): Boolean {
+            fun done(o: JSONObject, k: String) = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                if (!o.optString("source", "").equals(source, ignoreCase = true) || !o.optBoolean("accepted", false)) continue
+                if (o.optBoolean("reservation", false)) continue
+                if (atMs - o.optLong("time", 0L) > 3 * 3600_000L) break
+                if (done(o, "tripStartedAt") && !done(o, "tripEndedAt") && !done(o, "canceledAt") &&
+                    atMs - o.optLong("tripStartedAt") <= 3 * 3600_000L) return true
+            }
+            return false
+        }
+
         fun pickTripToStart(arr: JSONArray, source: String, atMs: Long, strong: Boolean, passenger: String?): Pair<JSONObject?, JSONObject?> {
             fun done(o: JSONObject, k: String) = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
             var open: JSONObject? = null
@@ -874,7 +888,8 @@ class Store(context: Context) {
             if (closed != null) saveHistory(arr)
             // Sem passageiro (tela/toque): regra antiga, que também cobre reservas — só sem corrida aberta
             if (!strong || passenger == null) {
-                val started = if (open == null) markTripStarted(source, atMs, via) else null
+                // Corrida aberta: sinal fraco não começa outra pela regra antiga (deixava a anterior aberta)
+                val started = if (open == null && (closed != null || !hasOpenStartedTrip(arr, source, atMs))) markTripStarted(source, atMs, via) else null
                 return StartResult(started, closed, false)
             }
             // PIN repetido do mesmo passageiro (já iniciado): nada a criar

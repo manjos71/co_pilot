@@ -207,3 +207,28 @@ class FloatingButtonScreenshotTest {
             OfferParser.destinationLine("Uber", lines.filter { it != "▪" }))
     }
 }
+
+/** 25/11: com a corrida da Denise aberta, a tela de "viagem em andamento" iniciava a R$ 18,02 e a da Denise nunca fechava. */
+class OpenTripGuardTest {
+    private val base = 1_795_350_000_000L
+    private fun min(m: Int) = base + m * 60_000L
+    private fun ride(time: Long, price: Double, started: Long? = null, ended: Long? = null) =
+        JSONObject().put("time", time).put("source", "99").put("price", price).put("accepted", true).put("acceptedAt", time)
+            .put("tripStartedAt", started ?: JSONObject.NULL).put("tripEndedAt", ended ?: JSONObject.NULL).put("canceledAt", JSONObject.NULL)
+
+    @Test
+    fun corridaAbertaBloqueiaInicioPorSinalFraco() {
+        val arr = JSONArray().put(ride(min(28), 18.02)).put(ride(min(0), 28.9, started = min(7)))
+        assertTrue(Store.hasOpenStartedTrip(arr, "99", min(29)))
+        // sinal fraco não escolhe alvo (e o app não usa mais a regra antiga com corrida aberta)
+        val (t, o) = Store.pickTripToStart(arr, "99", min(29), strong = false, passenger = null)
+        assertNull(t); assertNull(o)
+    }
+
+    @Test
+    fun depoisDoFimPeloFinalizarOSinalFracoIniciaANova() {
+        // "Finalizar corrida" fechou a da Denise: agora não há corrida aberta e a R$ 18,02 pode começar
+        val arr = JSONArray().put(ride(min(28), 18.02)).put(ride(min(0), 28.9, started = min(7), ended = min(25)))
+        assertFalse(Store.hasOpenStartedTrip(arr, "99", min(29)))
+    }
+}

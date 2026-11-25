@@ -410,6 +410,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.flag_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Fim da Corrida da 99 pelo "Finalizar corrida" (v1.5.2)',
+                  description:
+                      'A 99 quase nunca mostra a avaliação entre corridas encadeadas, e as estrelas não têm texto para ler: o fim só era visto no PIN da corrida seguinte (até 40 min depois) e uma corrida ficava aberta. '
+                      'Agora o fim é o momento em que o botão deslizante "Finalizar corrida" some e a 99 passa para outra tela (Buscando, próximo embarque, "Ótima corrida!"). '
+                      'E a tela de "viagem em andamento" não inicia outra corrida enquanto a atual está aberta.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.tag_rounded,
                   iconColor: Neon.cyan,
                   title: 'Versão na Tela Histórico (v1.5.1)',

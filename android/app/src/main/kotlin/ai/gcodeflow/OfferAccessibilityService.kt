@@ -1723,6 +1723,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                                         android.util.Log.d("CoPilot", "📋 99 após toque: ${ocrTexts.take(40)}")
                                                     }
                                                     val ocrLower = ocrTexts.joinToString(" | ").lowercase()
+                                                    track99Finalizar(ocrTexts)
                                                     OfferParser.dayRewards(ocrLower)?.let { (d, mo, v) -> record99Rewards(d, mo, v) }
                                                     if (isCanceledNotice(ocrLower)) {
                                                         mainHandler.post { handleCanceled("99", ocrLower) }
@@ -1735,7 +1736,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     }
                                                     if (isTripEndedScreen(ocrTexts, "99")) {
                                                         mainHandler.post { handleTripEndedScreen("99") }
-                                                    } else if (ocrTexts.any { it.trim().equals("Agradecemos", ignoreCase = true) || it.trim().lowercase().startsWith("ótima corrida") }) {
+                                                    } else if (ocrTexts.any { is99ThanksText(it) }) {
                                                         mainHandler.post { handle99ThanksScreen() }
                                                     } else if (isTripInProgressScreen(ocrTexts, "99")) {
                                                         mainHandler.post { handleTripInProgressScreen("99") }
@@ -2854,12 +2855,68 @@ class OfferAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** "Agradecemos" / "Ótima corrida!" / "Deixe um elogio" (o OCR traz "Ótima corrida!" entre aspas: 25/11 11:43). */
+    private fun is99ThanksText(raw: String): Boolean {
+        val t = raw.trim().trim('"', '“', '”', '\'', ' ').lowercase()
+        return t == "agradecemos" || t.startsWith("ótima corrida") || t.startsWith("otima corrida") || t == "deixe um elogio"
+    }
+
     private fun handle99ThanksScreen() {
         val now = System.currentTimeMillis()
         val lastEnd = maxOf(lastRatingEndAt["99"] ?: 0L, lastTapEndAt["99"] ?: 0L)
         if (now - lastEnd < 3 * 60_000L) return
         DiagLog.log("FIM", "99: tela \"Agradecemos\" após concluir a corrida")
         handleTripEndedScreen("99", byTap = true)
+    }
+
+    /** Último momento em que o botão deslizante "Finalizar corrida" da 99 estava na tela (0 = não visto). */
+    @Volatile private var finalizar99SeenAt = 0L
+
+    /**
+     * 99: o fim da corrida é o botão deslizante "Finalizar corrida" — a 99 é lida por imagem, então deslizar não gera
+     * toque. Enquanto a corrida anda, o botão aparece em toda leitura; quando some e a tela seguinte é outro estado da
+     * 99 (chegada da próxima, navegação até o embarque, "Buscando", avaliação…), a corrida acabou na última vez em que
+     * o botão estava visível. Antes o fim só vinha da avaliação, que a 99 não mostra entre corridas encadeadas:
+     * em 25/11 a maioria só "terminava" no PIN da corrida seguinte (até 40 min depois) e uma ficou aberta.
+     */
+    private fun track99Finalizar(texts: List<String>) {
+        val now = System.currentTimeMillis()
+        if (texts.any { it.lowercase().contains("finalizar corrida") }) {
+            finalizar99SeenAt = now
+            return
+        }
+        val seen = finalizar99SeenAt
+        if (seen == 0L) return
+        if (now - seen > 3 * 60_000L) { finalizar99SeenAt = 0L; return } // sumiu há muito tempo: não dá para afirmar
+        if (!is99AfterFinalizar(texts)) return // leitura parcial/ruído: espera um estado conhecido
+        finalizar99SeenAt = 0L
+        mainHandler.post { handle99Finalized(seen) }
+    }
+
+    private fun is99AfterFinalizar(texts: List<String>): Boolean {
+        if (isArrivedScreen(texts) || isTripEndedScreen(texts, "99") || texts.any { OfferParser.isPinRequest(it) }) return true
+        val j = texts.joinToString(" | ").lowercase()
+        return listOf(
+            "iniciar com pin", "por favor, aguarde", "agradecemos", "ótima corrida", "deixe um elogio", "você ganhou", "voce ganhou",
+            "avalie", "como foi", "chegue antes", "corrida aceita", "a caminho do embarque", "buscando", "conectar",
+            "solicitações", "solicitacoes",
+        ).any { j.contains(it) }
+    }
+
+    private fun handle99Finalized(seenAt: Long) {
+        val now = System.currentTimeMillis()
+        // A avaliação que vier em seguida é desta mesma corrida (não pode fechar a encadeada)
+        lastTapEndAt["99"] = now
+        lastTripEndedHandledAt["99"] = now
+        lastTripScreenAt.remove("99")
+        ioExecutor.execute {
+            try {
+                val ok = store.markTripEnded("99", seenAt, onlyStarted = true)
+                DiagLog.log("FIM", "99: \"Finalizar corrida\" deslizado (${Store.formatDateTime(seenAt)}) → ${if (ok) "corrida REALIZADA" else "nenhuma corrida iniciada para encerrar"}")
+            } catch (e: Exception) {
+                android.util.Log.w("CoPilot", "Erro ao registrar fim 99: ${e.message}")
+            }
+        }
     }
 
     private fun handleTripEndedScreen(source: String, byTap: Boolean = false) {
