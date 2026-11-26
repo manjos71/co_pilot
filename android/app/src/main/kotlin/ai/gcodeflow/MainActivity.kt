@@ -21,6 +21,7 @@ class MainActivity : FlutterActivity() {
     private var pendingAttachmentResult: MethodChannel.Result? = null
     private var pendingTripResult: MethodChannel.Result? = null
     private var pendingTripPrintsResult: MethodChannel.Result? = null
+    private var pendingGoogleResult: MethodChannel.Result? = null
     private lateinit var store: Store
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,6 +44,25 @@ class MainActivity : FlutterActivity() {
                 return
             }
             processScreenshotUri(uri)
+        } else if (requestCode == DriveBackup.RC_SIGN_IN) {
+            val cb = pendingGoogleResult
+            pendingGoogleResult = null
+            try {
+                val acc = com.google.android.gms.auth.api.signin.GoogleSignIn.getSignedInAccountFromIntent(data)
+                    .getResult(com.google.android.gms.common.api.ApiException::class.java)
+                DiagLog.log("BACKUP", "conta Google conectada")
+                cb?.success(mapOf("success" to true, "email" to acc?.email))
+            } catch (e: com.google.android.gms.common.api.ApiException) {
+                // 10 = cliente OAuth (pacote/SHA-1) não confere; 12501 = cancelado pelo usuário
+                val msg = when (e.statusCode) {
+                    12501 -> "Login cancelado."
+                    10 -> "O Google recusou o app (código 10): confira o pacote e o SHA-1 do cliente Android no Google Cloud."
+                    7 -> "Sem internet para entrar na conta Google."
+                    else -> "Falha no login Google (código ${e.statusCode})."
+                }
+                DiagLog.log("BACKUP", "login Google falhou: ${e.statusCode}")
+                cb?.success(mapOf("success" to false, "message" to msg))
+            }
         } else if (requestCode == REQUEST_CODE_PICK_TRIP_PRINTS) {
             val cb = pendingTripPrintsResult
             pendingTripPrintsResult = null
@@ -240,6 +260,48 @@ class MainActivity : FlutterActivity() {
                             android.util.Log.w("CoPilot", "Falha ao salvar texto: ${e.message}"); null
                         }
                         runOnUiThread { result.success(path) }
+                    }.start()
+                }
+
+                // ---- Conta Google e backup no Drive (pasta oculta do app)
+                "googleStatus" -> result.success(mapOf("email" to DriveBackup.email(this)))
+                "googleSignIn" -> {
+                    pendingGoogleResult = result
+                    try {
+                        startActivityForResult(DriveBackup.client(this).signInIntent, DriveBackup.RC_SIGN_IN)
+                    } catch (e: Exception) {
+                        pendingGoogleResult = null
+                        result.success(mapOf("success" to false, "message" to "Não foi possível abrir o login: ${e.message}"))
+                    }
+                }
+                "googleSignOut" -> {
+                    DriveBackup.signOut(this)
+                    result.success(true)
+                }
+                "driveBackup" -> {
+                    val kind = call.argument<String>("kind") ?: "geral"
+                    Thread {
+                        val r = try {
+                            val name = DriveBackup.backup(this, store, kind)
+                            DiagLog.log("BACKUP", "backup '$kind' salvo na conta Google ($name)")
+                            mapOf("success" to true, "message" to "Backup ${if (kind == "historico") "do histórico" else "geral"} salvo na sua conta Google.")
+                        } catch (e: Exception) {
+                            DiagLog.log("BACKUP", "backup '$kind' no Drive falhou: ${e.message}")
+                            mapOf("success" to false, "message" to (e.message ?: "Falha ao salvar no Google Drive."))
+                        }
+                        runOnUiThread { result.success(r) }
+                    }.start()
+                }
+                "driveRestore" -> {
+                    val kind = call.argument<String>("kind") ?: "geral"
+                    Thread {
+                        val r: Map<String, Any> = try {
+                            DriveBackup.restore(this, store, kind).also { DiagLog.log("BACKUP", "backup '$kind' restaurado da conta Google: $it") }
+                        } catch (e: Exception) {
+                            DiagLog.log("BACKUP", "restauração '$kind' do Drive falhou: ${e.message}")
+                            mapOf("success" to false, "message" to (e.message ?: "Falha ao restaurar do Google Drive."))
+                        }
+                        runOnUiThread { result.success(r) }
                     }.start()
                 }
 

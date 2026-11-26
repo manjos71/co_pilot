@@ -74,6 +74,8 @@ flutter {
 dependencies {
     implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
     implementation("androidx.documentfile:documentfile:1.0.1")
+    // Login com a conta Google e backup na pasta oculta do Drive (appDataFolder)
+    implementation("com.google.android.gms:play-services-auth:21.2.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

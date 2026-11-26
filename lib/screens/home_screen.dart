@@ -23,12 +23,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   List<OfferRecord> _history = const [];
   String _versionDisplay = '';
   Timer? _timer;
+  String? _googleEmail; // conta Google conectada (backup no Drive)
+  String? _driveBusy; // ação do Drive em andamento
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _refresh();
+    Native.googleEmail().then((e) {
+      if (mounted) setState(() => _googleEmail = e);
+    });
     _timer = Timer.periodic(const Duration(seconds: 2), (_) {
       if (widget.active) _refresh();
     });
@@ -83,6 +88,83 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final next = _settings.copyWith(saveVideos: on);
     setState(() => _settings = next);
     await Native.saveSettings(next);
+  }
+
+  // ---------------------------------------------------------------- conta Google / Drive
+  void _snack(String msg, bool ok) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg),
+      backgroundColor: ok ? const Color(0xFF15803D) : Neon.red,
+      duration: const Duration(seconds: 5),
+    ));
+  }
+
+  Future<void> _googleConnect() async {
+    if (_googleEmail != null) {
+      await Native.googleSignOut();
+      if (mounted) setState(() => _googleEmail = null);
+      return;
+    }
+    final r = await Native.googleSignIn();
+    if (r['success'] == true) {
+      setState(() => _googleEmail = r['email'] as String?);
+      _snack('✓ Conta Google conectada: ${r['email']}', true);
+    } else if (r['message'] != null && r['message'] != 'Login cancelado.') {
+      _snack(r['message'].toString(), false);
+    }
+  }
+
+  Future<void> _driveAction(String kind, {required bool restore}) async {
+    if (_googleEmail == null) {
+      await _googleConnect();
+      if (_googleEmail == null) return;
+    }
+    if (restore) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: Neon.surface,
+          title: Text(kind == 'historico' ? 'Restaurar histórico da conta Google?' : 'Restaurar backup geral da conta Google?'),
+          content: Text(kind == 'historico'
+              ? 'As corridas do backup são SOMADAS ao histórico deste aparelho. Nada é apagado.'
+              : 'Semáforo, mapas, custos, IA e prompts do backup substituem os atuais (menos os ajustes próprios deste aparelho). O histórico não muda.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Restaurar')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    setState(() => _driveBusy = '$kind${restore ? '-r' : ''}');
+    final r = restore ? await Native.driveRestore(kind) : await Native.driveBackup(kind);
+    if (!mounted) return;
+    setState(() => _driveBusy = null);
+    if (restore && r['success'] == true) {
+      await _refresh();
+      _snack(kind == 'historico'
+          ? '✓ Histórico restaurado: ${r['historyCount'] ?? 0} corrida(s) nova(s) somadas.'
+          : '✓ Backup geral restaurado (${r['mapsCount'] ?? 0} mapa(s), ${r['promptsCount'] ?? 0} prompt(s) novo(s)).', true);
+    } else {
+      _snack(r['message']?.toString() ?? (r['success'] == true ? '✓ Feito.' : 'Falhou.'), r['success'] == true);
+    }
+  }
+
+  Widget _driveButton(String label, IconData icon, String kind, {required bool restore}) {
+    final busy = _driveBusy == '$kind${restore ? '-r' : ''}';
+    return OutlinedButton.icon(
+      onPressed: _driveBusy != null ? null : () => _driveAction(kind, restore: restore),
+      icon: busy
+          ? SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2, color: Neon.cyan))
+          : Icon(icon, size: 17, color: Neon.cyan),
+      label: Text(label, style: TextStyle(color: Neon.cyan, fontWeight: FontWeight.bold, fontSize: 11.5)),
+      style: OutlinedButton.styleFrom(
+        side: BorderSide(color: Neon.cyan),
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      ),
+    );
   }
 
   Future<void> _exportBackup() async {
@@ -409,6 +491,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
+                _whatsNewItem(
+                  icon: Icons.account_circle_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Backup na Sua Conta Google (v1.5.5)',
+                  description:
+                      'Configurações → Backup: entre com a conta Google e salve/restaure o backup GERAL (semáforo, mapas, custos, IA, prompts — sem histórico) e o do HISTÓRICO, direto na pasta do Amigão no seu Google Drive (só o app vê esses arquivos). '
+                      'No Histórico, o ícone de nuvem salva o histórico na conta. Restaurar soma o histórico, nunca apaga.',
+                ),
+                const SizedBox(height: 10),
                 _whatsNewItem(
                   icon: Icons.cloud_sync_rounded,
                   iconColor: Neon.cyan,
@@ -1458,6 +1549,39 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ],
                 ),
                 const SizedBox(height: 12),
+                // Conta Google: backups na pasta oculta do Amigão no seu Drive (restaura em qualquer aparelho)
+                Row(
+                  children: [
+                    Icon(Icons.account_circle, color: _googleEmail != null ? Neon.lime : Neon.textDim, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _googleEmail != null ? 'Conta Google: $_googleEmail' : 'Conta Google não conectada',
+                        style: TextStyle(color: Neon.white70, fontSize: 12),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _driveBusy != null ? null : _googleConnect,
+                      child: Text(_googleEmail != null ? 'SAIR' : 'ENTRAR', style: TextStyle(color: Neon.cyan, fontWeight: FontWeight.bold)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(children: [
+                  Expanded(child: _driveButton('SALVAR GERAL', Icons.cloud_upload_rounded, 'geral', restore: false)),
+                  const SizedBox(width: 8),
+                  Expanded(child: _driveButton('RESTAURAR GERAL', Icons.cloud_download_rounded, 'geral', restore: true)),
+                ]),
+                const SizedBox(height: 8),
+                Row(children: [
+                  Expanded(child: _driveButton('SALVAR HISTÓRICO', Icons.cloud_upload_rounded, 'historico', restore: false)),
+                  const SizedBox(width: 8),
+                  Expanded(child: _driveButton('RESTAURAR HISTÓRICO', Icons.cloud_download_rounded, 'historico', restore: true)),
+                ]),
+                const SizedBox(height: 10),
+                Text('Ou em arquivo (menu de compartilhar):', style: TextStyle(color: Neon.textDim, fontSize: 11)),
+                const SizedBox(height: 6),
                 Row(
                   children: [
                     Expanded(

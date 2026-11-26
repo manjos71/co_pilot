@@ -107,6 +107,19 @@ class _HistoryScreenState extends State<HistoryScreen> {
   /// Backup só do histórico: abre o menu de compartilhar ("Salvar no Drive" = sua conta Google).
   /// Restaurar: Configurações → Restaurar backup (o histórico é somado ao atual).
   Future<void> _backupHistory() async {
+    // Conta Google conectada (Configurações): vai direto para a pasta do Amigão no Drive
+    if (await Native.googleEmail() != null) {
+      final r = await Native.driveBackup('historico');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(r['success'] == true
+            ? '✓ Backup do histórico (${_items.length} cards) salvo na sua conta Google.'
+            : (r['message']?.toString() ?? 'Falha ao salvar no Google Drive.')),
+        backgroundColor: r['success'] == true ? const Color(0xFF15803D) : Neon.red,
+        duration: const Duration(seconds: 5),
+      ));
+      return;
+    }
     final res = await Native.exportBackup(kind: 'historico');
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(

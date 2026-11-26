@@ -823,6 +823,50 @@ class Native {
     }
   }
 
+  // ---- Conta Google e backup no Drive (pasta oculta do app: só o Amigão vê esses arquivos)
+  static Future<String?> googleEmail() async {
+    try {
+      final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('googleStatus');
+      return r?['email'] as String?;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<Map<String, dynamic>> googleSignIn() async {
+    try {
+      final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('googleSignIn');
+      return r?.map((k, v) => MapEntry(k.toString(), v)) ?? {'success': false};
+    } catch (e) {
+      return {'success': false, 'message': '$e'};
+    }
+  }
+
+  static Future<void> googleSignOut() async {
+    try {
+      await _channel.invokeMethod('googleSignOut');
+    } catch (_) {}
+  }
+
+  /// [kind]: 'geral' (sem histórico) ou 'historico'.
+  static Future<Map<String, dynamic>> driveBackup(String kind) async {
+    try {
+      final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('driveBackup', {'kind': kind});
+      return r?.map((k, v) => MapEntry(k.toString(), v)) ?? {'success': false};
+    } catch (e) {
+      return {'success': false, 'message': '$e'};
+    }
+  }
+
+  static Future<Map<String, dynamic>> driveRestore(String kind) async {
+    try {
+      final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('driveRestore', {'kind': kind});
+      return r?.map((k, v) => MapEntry(k.toString(), v)) ?? {'success': false};
+    } catch (e) {
+      return {'success': false, 'message': '$e'};
+    }
+  }
+
   /// Backup em arquivo, aberto no menu de compartilhar ("Salvar no Drive" = sua conta Google).
   /// [kind]: 'geral' (configurações, mapas, prompts — sem histórico), 'historico' ou 'completo'.
   static Future<Map<String, dynamic>> exportBackup({String kind = 'completo'}) async {
