@@ -492,6 +492,62 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.volunteer_activism_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Extra / Gorjeta na Corrida (v1.5.12)',
+                  description:
+                      'Ao editar uma corrida no Histórico (toque longo → editar) ou criar uma manual, preencha "Extra / gorjeta". '
+                      'Ele é somado ao valor que fica com você, sem taxa da plataforma, e entra nos ganhos do dia e no líquido. '
+                      'O card mostra o extra e o total; a gorjeta lançada em um aparelho vai para o outro na sincronização.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
+                  icon: Icons.pin_rounded,
+                  iconColor: Neon.cyan,
+                  title: '99: "Iniciar com PIN" Marca Chegada e Início (v1.5.11)',
+                  description:
+                      'O botão "Iniciar com PIN" da tela de espera no embarque registra a chegada; quando ele some e a 99 passa à navegação '
+                      'até o destino, registra o início da corrida — mesmo sem o "Digite o PIN de…" ser lido.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
+                  icon: Icons.payments_rounded,
+                  iconColor: Neon.lime,
+                  title: '99: Corrida Nunca Fica Menor que o Card (v1.5.10)',
+                  description:
+                      'O valor da corrida é o do card da oferta. A tela final da 99 pode repetir esse valor, mostrar só uma parte ou somar bônus; '
+                      'a "Isenção da Taxa99" é um acréscimo ao "Valor da corrida". Vale o MAIOR entre o card e valor da corrida + isenção.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
+                  icon: Icons.timer_outlined,
+                  iconColor: Neon.lime,
+                  title: '99: Aceite Também pelo "Chegue antes de" (v1.5.9)',
+                  description:
+                      'O aceite da 99 tem duas vias: 1ª o aviso "Corrida aceita"; se ele não for lido, o "Chegue antes de HH:MM" na parte de baixo '
+                      '(só aparece com corrida aceita, até a chegada ao embarque) confirma o aceite. Marca a oferta lida há até 2 min ou, se a oferta '
+                      'não foi lida, cria o card da corrida aceita — assim o início (PIN) e o fim não se perdem.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
+                  icon: Icons.flag_rounded,
+                  iconColor: Neon.cyan,
+                  title: '99: Corrida Sem Oferta Lida Conta Como Realizada (v1.5.8)',
+                  description:
+                      'Quando a oferta da 99 não foi lida (nem o aviso "Corrida aceita" nem o PIN), o "Finalizar corrida" deslizado não se perde mais: '
+                      'encerra a corrida aceita sem início (início inferido) ou, sem nenhuma aceita, cria o card da corrida com aceite e início '
+                      'inferidos no começo da navegação. O valor vem da tela final da 99 ("Valor da corrida").',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
+                  icon: Icons.local_gas_station_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Custos do Veículo Sincronizam (v1.5.7)',
+                  description:
+                      'Custos do veículo com tudo zerado agora contam como vazios: na sincronização e na restauração eles recebem os custos preenchidos do outro aparelho e nunca os apagam.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.merge_rounded,
                   iconColor: Neon.cyan,
                   title: 'Sincronização Sem Perder Dados (v1.5.6)',
@@ -2193,6 +2249,14 @@ class OfferTile extends StatelessWidget {
                 fontSize: 11.5,
                 fontWeight: FontWeight.w700,
               ),
+            ),
+          ],
+          if (offer.tip > 0) ...[
+            const SizedBox(height: 2),
+            Text(
+              'Extra/gorjeta +R\$ ${offer.tip.toStringAsFixed(2).replaceAll('.', ',')} (sem taxa)'
+              ' · Total ao motorista R\$ ${offer.netPrice.toStringAsFixed(2).replaceAll('.', ',')}',
+              style: TextStyle(color: Neon.lime, fontSize: 11.5, fontWeight: FontWeight.w700),
             ),
           ],
           if (offer.operatingCost != null && offer.operatingCost! > 0) ...[

@@ -1673,14 +1673,20 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     if (ocrTexts.any { it.contains("buscando", ignoreCase = true) }) IdleWatcher.setOnline("99", true)
                                                 }
                                                 if (parsedOffer == null) fillStopFromNavHeader("99", ocrTexts)
+                                                if (parsedOffer == null && OfferParser.lastRejectReason?.startsWith("99: tela de navegação") == true) track99Navigation()
                                                 if (parsedOffer == null) {
-                                                    // Tela final da 99: "Valor da corrida | +R$8,40" — valor real da corrida realizada
-                                                    Regex("""valor da corrida\s*(?:\|\s*)?\+?\s*R\$\s*(\d+[.,]\d{2})""", RegexOption.IGNORE_CASE)
-                                                        .find(ocrTexts.joinToString(" | "))?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()?.let { v ->
-                                                            ioExecutor.execute {
-                                                                store.fixFinalPrice("99", v)?.let { DiagLog.log("ENDERECO", "99: valor da corrida corrigido pela tela final → R$ $v") }
-                                                            }
+                                                    // Tela final da 99: "Valor da corrida | +R$8,40" e depois "Isenção da Taxa99 | +R$10,6" (acréscimo)
+                                                    val joinedFinal = ocrTexts.joinToString(" | ")
+                                                    val finalV = Regex("""valor da corrida\s*(?:\|\s*)?\+?\s*R\$\s*(\d+[.,]\d{2})""", RegexOption.IGNORE_CASE)
+                                                        .find(joinedFinal)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
+                                                    val exemptV = Regex("""isen[cç][aã]o da taxa\s*(?:99)?\s*(?:\|\s*)?\+?\s*R\$\s*(\d+(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE)
+                                                        .find(joinedFinal)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
+                                                    if (finalV != null || exemptV != null) ioExecutor.execute {
+                                                        store.fixFinalPrice("99", finalV, exemptV)?.let { p ->
+                                                            DiagLog.log("ENDERECO", "99: valor da corrida MAIOR pela tela final → R$ $p" +
+                                                                (finalV?.let { " (valor da corrida R$ $it)" } ?: "") + (exemptV?.let { " (isenção da taxa R$ $it)" } ?: ""))
                                                         }
+                                                    }
                                                 }
                                                 if (!offline99) DiagLog.log("99-OCR", if (parsedOffer != null) {
                                                     "OFERTA R$ ${parsedOffer.price} ${parsedOffer.pickupKm}km/${parsedOffer.pickupMin}min + ${parsedOffer.tripKm}km/${parsedOffer.tripMin}min | ${ocrTexts.take(40)}"
@@ -1724,6 +1730,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     }
                                                     val ocrLower = ocrTexts.joinToString(" | ").lowercase()
                                                     track99Finalizar(ocrTexts)
+                                                    track99IniciarPin(ocrTexts, OfferParser.lastRejectReason?.startsWith("99: tela de navegação") == true)
                                                     OfferParser.dayRewards(ocrLower)?.let { (d, mo, v) -> record99Rewards(d, mo, v) }
                                                     if (isCanceledNotice(ocrLower)) {
                                                         mainHandler.post { handleCanceled("99", ocrLower) }
@@ -2544,6 +2551,11 @@ class OfferAccessibilityService : AccessibilityService() {
             lastSignatures.remove(platformKey)
         }
 
+        if (source == "99" && texts.any { it.lowercase().trim().startsWith("chegue antes de") }) {
+            confirm99AcceptByDeadline(now, offerTime)
+            return
+        }
+
         val isTransition = now - prevTripSeen > TRIP_SCREEN_GRACE_MS
         if (!isTransition) return
 
@@ -2570,6 +2582,36 @@ class OfferAccessibilityService : AccessibilityService() {
                 if (acceptedItem != null) notifyAcceptedRide(platformKey, source, acceptedItem)
             } catch (e: Exception) {
                 android.util.Log.w("CoPilot", "Erro ao registrar aceite de corrida $source: ${e.message}")
+            }
+        }
+    }
+
+    @Volatile private var lastChegue99At = 0L
+
+    /**
+     * 99: "Chegue antes de HH:MM" só existe com corrida ACEITA, do aceite até a chegada ao embarque (26/11: em todas
+     * as aceitas). 2ª via do aceite quando "Corrida aceita" não foi lido: corrida aceita em curso → é ela; oferta lida
+     * há até 2 min → aceita essa; senão a oferta não foi lida (26/11 09:08 e 13:35) → cria o card aceito.
+     */
+    private fun confirm99AcceptByDeadline(now: Long, offerTime: Long) {
+        if (now - lastChegue99At < 20_000L) return
+        lastChegue99At = now
+        val price = lastPrices["99"]?.takeIf { it > 0.0 && offerTime > 0L && now - offerTime < 120_000L }
+        val tapAt = lastUserClickAt["99"] ?: 0L
+        val acceptedAt = if (price != null && tapAt >= offerTime && now - tapAt < 20_000L) tapAt else now
+        ioExecutor.execute {
+            try {
+                if (store.hasActiveAcceptedTrip("99", now)) return@execute
+                val item = price?.let { store.markAccepted("99", it, acceptedAt, "chegue antes de", windowMs = 120_000L + (now - acceptedAt)) }
+                if (item != null) {
+                    DiagLog.log("99-ACEITE", "\"Chegue antes de\" sem aceite registrado → oferta R$ $price aceita")
+                    if (lastOfferIsReservation["99"] == true) store.markReservation(item) else notifyAcceptedRide("99", "99", item)
+                    return@execute
+                }
+                store.addAcceptedWithoutOffer("99", now, "chegue antes de", "Corrida aceita sem oferta lida (\"Chegue antes de\" visto) — confira o valor")
+                DiagLog.log("99-ACEITE", "\"Chegue antes de\" sem aceite e sem oferta recente → card criado (valor pela tela final)")
+            } catch (e: Exception) {
+                android.util.Log.w("CoPilot", "Erro ao registrar aceite 99 (chegue antes de): ${e.message}")
             }
         }
     }
@@ -2872,6 +2914,45 @@ class OfferAccessibilityService : AccessibilityService() {
     /** Último momento em que o botão deslizante "Finalizar corrida" da 99 estava na tela (0 = não visto). */
     @Volatile private var finalizar99SeenAt = 0L
 
+    /** Último momento em que o botão "Iniciar com PIN" da 99 estava na tela (0 = não visto). */
+    @Volatile private var iniciarPin99SeenAt = 0L
+
+    /**
+     * 99: "Iniciar com PIN" é o botão da tela de espera no embarque (26/11 13:39: só ele, sem "Digite o PIN de…", e o
+     * início da corrida se perdeu). Visto = CHEGADA. Quando some e a tela seguinte é a navegação/corrida em andamento,
+     * é o INÍCIO. O diálogo "Digite o PIN de…" ou um cancelamento resolvem por conta própria.
+     */
+    private fun track99IniciarPin(texts: List<String>, isNavigation: Boolean) {
+        val now = System.currentTimeMillis()
+        if (texts.any { it.lowercase().contains("iniciar com pin") }) {
+            if (iniciarPin99SeenAt == 0L) mainHandler.post { handleArrivedScreen("99") }
+            iniciarPin99SeenAt = now
+            return
+        }
+        val seen = iniciarPin99SeenAt
+        if (seen == 0L) return
+        val lower = texts.joinToString(" | ").lowercase()
+        if (now - seen > 10 * 60_000L || texts.any { OfferParser.isPinRequest(it) } || isCanceledNotice(lower)) {
+            iniciarPin99SeenAt = 0L
+            return
+        }
+        if (!isNavigation && !isTripInProgressScreen(texts, "99")) return
+        if (lower.contains("por favor, aguarde") || lower.contains("cobrar uma taxa de")) return // ainda na espera
+        iniciarPin99SeenAt = 0L
+        DiagLog.log("ETAPA", "99: \"Iniciar com PIN\" (visto até ${Store.formatDateTime(seen)}) seguido da navegação → início da viagem")
+        mainHandler.post { handleTripInProgressScreen("99", strong = true) }
+    }
+
+    /** 1ª tela de navegação da 99 depois do último fim (≈ aceite) e a mais recente; 15 min sem navegação recomeça. */
+    @Volatile private var nav99Since = 0L
+    @Volatile private var nav99LastAt = 0L
+
+    private fun track99Navigation() {
+        val now = System.currentTimeMillis()
+        if (nav99Since == 0L || now - nav99LastAt > 15 * 60_000L) nav99Since = now
+        nav99LastAt = now
+    }
+
     /**
      * 99: o fim da corrida é o botão deslizante "Finalizar corrida" — a 99 é lida por imagem, então deslizar não gera
      * toque. Enquanto a corrida anda, o botão aparece em toda leitura; quando some e a tela seguinte é outro estado da
@@ -2909,10 +2990,16 @@ class OfferAccessibilityService : AccessibilityService() {
         lastTapEndAt["99"] = now
         lastTripEndedHandledAt["99"] = now
         lastTripScreenAt.remove("99")
+        val navSince = nav99Since
+        nav99Since = 0L
         ioExecutor.execute {
             try {
-                val ok = store.markTripEnded("99", seenAt, onlyStarted = true)
-                DiagLog.log("FIM", "99: \"Finalizar corrida\" deslizado (${Store.formatDateTime(seenAt)}) → ${if (ok) "corrida REALIZADA" else "nenhuma corrida iniciada para encerrar"}")
+                val r = store.markFinalized99(seenAt, navSince)
+                DiagLog.log("FIM", "99: \"Finalizar corrida\" deslizado (${Store.formatDateTime(seenAt)}) → " + when (r) {
+                    "realizada" -> "corrida REALIZADA"
+                    "inferida" -> "corrida aceita sem início visto → REALIZADA (início inferido)"
+                    else -> "sem corrida aceita (oferta não lida) → card criado, aceite/início inferidos em ${Store.formatDateTime(if (navSince > 0L) navSince else seenAt)}, valor pela tela final"
+                })
             } catch (e: Exception) {
                 android.util.Log.w("CoPilot", "Erro ao registrar fim 99: ${e.message}")
             }
@@ -2924,6 +3011,7 @@ class OfferAccessibilityService : AccessibilityService() {
         val now = System.currentTimeMillis()
         lastTripScreenAt.remove(platformKey)
         offerDuringTrip.remove(platformKey)
+        if (platformKey == "99") nav99Since = 0L
         if (now - (lastTripEndedHandledAt[platformKey] ?: 0L) < 10_000L) return
         // A avaliação que vem logo depois do "Encerrar" é da MESMA corrida: não pode fechar a próxima (encadeada)
         if (!byTap && now - (lastTapEndAt[platformKey] ?: 0L) < 3 * 60_000L) {

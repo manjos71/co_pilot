@@ -484,6 +484,21 @@ class Store(context: Context) {
          *   terminou: ela é devolvida para fechar.
          * - Alvo: a aceita mais recente ainda não iniciada (até a primeira iniciada/encerrada/cancelada).
          */
+        /** Só a aceita mais recente decide (uma aceita antiga que não aconteceu não bloqueia as seguintes). Pura, para teste. */
+        fun hasActiveAcceptedTrip(arr: JSONArray, source: String, atMs: Long): Boolean {
+            fun done(o: JSONObject, k: String) = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                if (!o.optString("source", "").equals(source, ignoreCase = true) || !o.optBoolean("accepted", false)) continue
+                if (o.optBoolean("reservation", false) || o.optString("entryType", "offer") == "bonus") continue
+                if (done(o, "tripEndedAt") || done(o, "canceledAt")) return false
+                if (done(o, "tripStartedAt")) return atMs - o.optLong("tripStartedAt") <= 3 * 3600_000L
+                val acceptedAt = if (done(o, "acceptedAt")) o.optLong("acceptedAt") else o.optLong("time", 0L)
+                return atMs - acceptedAt <= 45 * 60_000L
+            }
+            return false
+        }
+
         /** Há corrida desta plataforma iniciada e ainda sem fim/cancelamento (nas últimas 3 h)? */
         fun hasOpenStartedTrip(arr: JSONArray, source: String, atMs: Long): Boolean {
             fun done(o: JSONObject, k: String) = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
@@ -566,6 +581,10 @@ class Store(context: Context) {
             else -> false
         }
 
+        // Custos com o formulário todo zerado não são "vazios" como texto, mas não valem nada (26/11)
+        private fun isEmptySetting(k: String, v: Any?): Boolean =
+            isEmptySetting(v) || (k == "costConfigJson" && VehicleCost.perKm(v as? String) == null)
+
         /** Junta mapas (zoneMapsJson) dos dois lados, sem repetir (pelo "id", senão "name", senão o conteúdo). */
         private fun unionMaps(local: String?, incoming: String): String {
             val out = try { JSONArray(local ?: "[]") } catch (_: Exception) { JSONArray() }
@@ -589,7 +608,7 @@ class Store(context: Context) {
             for (k in incoming.keys()) {
                 if (k in DEVICE_SETTING_KEYS) continue
                 val inc = incoming.opt(k)
-                if (isEmptySetting(inc)) continue
+                if (isEmptySetting(k, inc)) continue
                 val loc = local.opt(k)
                 when {
                     k == "blacklistedAddresses" && inc is JSONArray -> {
@@ -599,7 +618,7 @@ class Store(context: Context) {
                         local.put(k, out)
                     }
                     k == "zoneMapsJson" && inc is String -> local.put(k, unionMaps(loc as? String, inc))
-                    isEmptySetting(loc) || incomingNewer -> local.put(k, inc)
+                    isEmptySetting(k, loc) || incomingNewer -> local.put(k, inc)
                 }
             }
             return local.toString() != before
@@ -975,6 +994,47 @@ class Store(context: Context) {
         return StartResult(target.optLong("time"), closed, false)
     }
 
+    /**
+     * 99: "Finalizar corrida" deslizado prova uma corrida realizada. Encerra a iniciada; senão a aceita sem início
+     * (início inferido); senão — oferta nunca lida, aceite e PIN não vistos (26/11 13:35–13:50) — cria o card com
+     * aceite/início inferidos em [navSince] (1ª tela de navegação depois do fim anterior) e valor a preencher (a tela
+     * final "Valor da corrida" preenche). Retorna "realizada", "inferida", "criada".
+     */
+    @Synchronized
+    fun markFinalized99(atMs: Long, navSince: Long): String {
+        if (markTripEnded("99", atMs, onlyStarted = true)) return "realizada"
+        if (markTripEnded("99", atMs, onlyStarted = false)) return "inferida"
+        val from = if (navSince in 1 until atMs && atMs - navSince <= 3 * 3600_000L) navSince else atMs
+        addAcceptedWithoutOffer("99", from, "inferido: Finalizar sem oferta",
+            "Corrida sem oferta lida (\"Finalizar corrida\" visto) — confira o valor") { card ->
+            card.put("tripStartedAt", from).put("tripStartedAtText", formatDateTime(from)).put("tripStartedVia", "inferido")
+                .put("tripEndedAt", atMs).put("tripEndedAtText", formatDateTime(atMs))
+                .put("actualDurationMin", ((atMs - from) / 60000L).toInt().coerceAtLeast(1))
+        }
+        return "criada"
+    }
+
+    /** Card de corrida ACEITA cuja oferta não foi lida: valor/km zerados, a preencher (tela final da 99 ou à mão). */
+    @Synchronized
+    fun addAcceptedWithoutOffer(source: String, acceptedAt: Long, via: String, note: String, extra: (JSONObject) -> Unit = {}): Long {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        val offer = Offer(source = source, price = 0.0, pickupKm = 0.0, pickupMin = 0, tripKm = 0.0, tripMin = 0, rating = null)
+        val card = buildHistoryItem(offer, DecisionEngine.evaluate(offer, settings()), acceptedAt, accepted = true)
+            .put("perHour", 0.0).put("hourStatus", "REGULAR")
+            .put("type", "ride").put("auto", true).put("entryType", "offer")
+            .put("price", 0.0).put("accepted", true).put("acceptedAt", acceptedAt).put("acceptedAtText", formatDateTime(acceptedAt))
+            .put("acceptedVia", via).put("note", note)
+        extra(card)
+        val out = JSONArray().put(card)
+        for (i in 0 until arr.length()) out.put(arr.get(i))
+        saveHistory(out)
+        return card.optLong("time", acceptedAt)
+    }
+
+    /** Há corrida aceita em curso? Iniciada e sem fim, ou aceita há até 45 min sem início (a caminho do embarque). */
+    @Synchronized
+    fun hasActiveAcceptedTrip(source: String, atMs: Long): Boolean = hasActiveAcceptedTrip(JSONArray(prefs.getString("history", "[]")), source, atMs)
+
     private fun isRecentStartedSame(arr: JSONArray, source: String, passenger: String?, atMs: Long): Boolean {
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
@@ -1175,19 +1235,31 @@ class Store(context: Context) {
         return o.optLong("time") to k
     }
 
-    /** Valor final informado pela plataforma ao fim da corrida (99: "Valor da corrida +R$ 8,40"). */
+    /**
+     * Tela final da 99 ("Valor da corrida +R$ 25,60"). O valor da corrida é o do CARD e nunca fica menor que ele: a
+     * tela final pode repetir esse valor, mostrar só uma parte (o resto vem como "Isenção da Taxa99", 26/11: 25,60 +
+     * 10,60 = 36,20 do card) ou somar bônus/espera. A isenção é um ACRÉSCIMO ao "Valor da corrida": vale o MAIOR entre
+     * o card e valor + isenção. As partes ficam no card (listedPrice, finalValue, feeExemption) para leituras repetidas
+     * não somarem de novo. Card sem valor (oferta não lida) recebe o da tela. Retorna o novo valor quando mudou.
+     */
     @Synchronized
-    fun fixFinalPrice(source: String, price: Double, atMs: Long = System.currentTimeMillis()): Long? {
+    fun fixFinalPrice(source: String, finalValue: Double? = null, exemption: Double? = null, atMs: Long = System.currentTimeMillis()): Double? {
         val arr = JSONArray(prefs.getString("history", "[]"))
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
             if (!o.optString("source", "").equals(source, ignoreCase = true) || !o.optBoolean("accepted", false)) continue
             val ended = if (o.isNull("tripEndedAt")) 0L else o.optLong("tripEndedAt", 0L)
             if (ended == 0L || atMs - ended > 10 * 60_000L) return null
-            if (kotlin.math.abs(o.optDouble("price", 0.0) - price) < 0.01) return null
-            val t = o.optLong("time")
-            saveHistory(arr)
-            return if (updateHistoryItem(t, mapOf("price" to price))) t else null
+            val before = o.toString()
+            if (!o.has("listedPrice")) o.put("listedPrice", o.optDouble("price", 0.0))
+            finalValue?.let { o.put("finalValue", it) }
+            exemption?.let { o.put("feeExemption", it) }
+            if (o.toString() != before) saveHistory(arr)
+            val fv = o.optDouble("finalValue", Double.NaN)
+            if (fv.isNaN()) return null
+            val p = maxOf(o.optDouble("listedPrice", 0.0), fv + o.optDouble("feeExemption", 0.0))
+            if (kotlin.math.abs(o.optDouble("price", 0.0) - p) < 0.01) return null
+            return if (updateHistoryItem(o.optLong("time"), mapOf("price" to p))) p else null
         }
         return null
     }
@@ -1252,6 +1324,7 @@ class Store(context: Context) {
             for (k in listOf("pickupAddress", "dropoffAddress", "note")) {
                 if (m.containsKey(k)) o.put(k, (m[k] as? String)?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
             }
+            if (m.containsKey("tip")) setTip(o, num("tip"))
             for (k in listOf("acceptedAt", "arrivedAt", "tripStartedAt", "tripEndedAt")) {
                 if (!m.containsKey(k)) continue
                 val v = (m[k] as? Number)?.toLong() ?: 0L
@@ -1568,6 +1641,7 @@ class Store(context: Context) {
             val offerOnly = m["offerOnly"] as? Boolean ?: false // só registro da oferta (sem aceite)
             o.put("entryType", if (auto) "offer" else "ride").put("manual", !auto).put("note", note ?: JSONObject.NULL)
             o.put("reservation", m["reservation"] as? Boolean ?: false)
+            if (m.containsKey("tip")) setTip(o, num("tip"))
             if (offer.pickupMin + offer.tripMin == 0) {
                 // Sem minutos conhecidos: não inventa R$/hora
                 o.put("perHour", 0.0).put("hourStatus", "REGULAR")
@@ -1662,6 +1736,14 @@ class Store(context: Context) {
     fun markLastOfferAccepted(source: String, price: Double? = null): Boolean =
         markAccepted(source, price) != null
 
+    /** Extra/gorjeta da corrida: somado ao valor do motorista, sem taxa. 0/vazio remove. Marca a edição para a sincronização. */
+    private fun setTip(o: JSONObject, tip: Double?) {
+        val v = tip?.takeIf { it > 0.0 }
+        if (v == o.optDouble("tip", 0.0).takeIf { it > 0.0 }) return
+        if (v != null) o.put("tip", v) else o.remove("tip")
+        o.put("tipEditedAt", System.currentTimeMillis())
+    }
+
     private fun inDriveFeeOf(o: JSONObject, default: Double): Double =
         if (!o.optString("source").equals("inDrive", true) || o.optString("entryType") == "bonus") 0.0
         else if (o.has("feePct") && !o.isNull("feePct")) o.optDouble("feePct", default) else default
@@ -1681,7 +1763,9 @@ class Store(context: Context) {
                 // inDrive: tarifa − taxa de serviço (a da oferta, ou a padrão das Configurações) = valor pago ao motorista
                 "feePct" to inDriveFeeOf(o, inDriveFee),
                 "feeFromOffer" to (o.has("feePct") && !o.isNull("feePct")),
-                "netPrice" to o.optDouble("price", 0.0) * (1 - inDriveFeeOf(o, inDriveFee) / 100.0),
+                "tip" to o.optDouble("tip", 0.0),
+                // + extra/gorjeta, que não paga taxa
+                "netPrice" to o.optDouble("price", 0.0) * (1 - inDriveFeeOf(o, inDriveFee) / 100.0) + o.optDouble("tip", 0.0),
                 "pickupKm" to o.optDouble("pickupKm", 0.0),
                 "pickupMin" to o.optInt("pickupMin", 0),
                 "tripKm" to o.optDouble("tripKm", 0.0),
@@ -1808,6 +1892,12 @@ class Store(context: Context) {
                             if (localEmpty && o.has(k) && !o.isNull(k)) local.put(k, o.get(k))
                         }
                         if (local.optInt("stopCount", 0) == 0 && o.optInt("stopCount", 0) > 0) local.put("stopCount", o.optInt("stopCount"))
+                        // Extra/gorjeta lançado em qualquer aparelho: vale a edição mais recente (inclusive a remoção)
+                        val remoteTipAt = o.optLong("tipEditedAt", 0L)
+                        if (remoteTipAt > local.optLong("tipEditedAt", 0L)) {
+                            if (o.optDouble("tip", 0.0) > 0.0) local.put("tip", o.optDouble("tip")) else local.remove("tip")
+                            local.put("tipEditedAt", remoteTipAt)
+                        }
                     }
                 }
             }

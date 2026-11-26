@@ -41,6 +41,8 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
   final _note = TextEditingController();
   /// inDrive: taxa de serviço do card (%); vazio = a padrão das Configurações.
   final _feePct = TextEditingController();
+  /// Extra/gorjeta: somado ao valor do motorista, sem taxa.
+  final _tip = TextEditingController();
 
   bool get _isBonus => widget.type == ManualEntryType.bonus;
   bool get _isEdit => widget.editing != null;
@@ -62,6 +64,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
     _dropoffAddress.text = e.dropoffAddress ?? '';
     _note.text = e.note ?? '';
     if (e.feeFromOffer) _feePct.text = n(e.feePct);
+    _tip.text = n(e.tip);
     _acceptedAt = DateTime.fromMillisecondsSinceEpoch(e.acceptedAt ?? e.time);
     if (e.tripStartedAt != null) _startedAt = DateTime.fromMillisecondsSinceEpoch(e.tripStartedAt!);
     if (e.tripEndedAt != null) _endedAt = DateTime.fromMillisecondsSinceEpoch(e.tripEndedAt!);
@@ -70,7 +73,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
 
   @override
   void dispose() {
-    for (final c in [_price, _pickupKm, _pickupMin, _tripKm, _tripMin, _rating, _pickupAddress, _dropoffAddress, _note, _feePct]) {
+    for (final c in [_price, _pickupKm, _pickupMin, _tripKm, _tripMin, _rating, _pickupAddress, _dropoffAddress, _note, _feePct, _tip]) {
       c.dispose();
     }
     super.dispose();
@@ -124,6 +127,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
         'pickupAddress': _pickupAddress.text.trim(),
         'dropoffAddress': _dropoffAddress.text.trim(),
         'acceptedAt': _acceptedAt.millisecondsSinceEpoch,
+        'tip': _num(_tip.text) ?? 0.0,
         if (_startedAt != null) 'tripStartedAt': _startedAt!.millisecondsSinceEpoch,
         if (_endedAt != null) 'tripEndedAt': _endedAt!.millisecondsSinceEpoch,
         'reservation': _reservation,
@@ -147,6 +151,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
             'dropoffAddress': _dropoffAddress.text.trim(),
             // inDrive: taxa do card (vazio = padrão das Configurações)
             if (_source == 'inDrive') 'feePct': _num(_feePct.text),
+            'tip': _num(_tip.text) ?? 0.0,
             // só grava aceite se já existia ou se o motorista alterou
             if (e.acceptedAt != null || e.accepted) 'acceptedAt': _acceptedAt.millisecondsSinceEpoch,
             'tripStartedAt': _startedAt?.millisecondsSinceEpoch ?? 0,
@@ -264,6 +269,16 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
             _section(_isBonus ? 'BÔNUS' : 'VALOR E ACEITE'),
             _numField(_price, _isBonus ? 'Valor do bônus (R\$)' : 'Valor da corrida (R\$)', required: true),
             const SizedBox(height: 10),
+            if (!_isBonus) ...[
+              _numField(_tip, 'Extra / gorjeta (R\$)'),
+              Padding(
+                padding: const EdgeInsets.only(top: 4, bottom: 10),
+                child: Text(
+                  'Somado ao valor que fica com o motorista, sem taxa da plataforma.',
+                  style: TextStyle(color: Neon.textDim, fontSize: 11.5),
+                ),
+              ),
+            ],
             if (!_isBonus && _source == 'inDrive') ...[
               _numField(_feePct, 'Taxa de serviço do inDrive (%)', suffix: '%'),
               Padding(

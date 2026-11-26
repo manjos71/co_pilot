@@ -395,6 +395,7 @@ class OfferRecord {
     this.operatingCost,
     this.feePct = 0,
     this.feeFromOffer = false,
+    this.tip = 0,
     double? netPrice,
   }) : _netPrice = netPrice;
 
@@ -408,9 +409,12 @@ class OfferRecord {
   final bool feeFromOffer;
   final double? _netPrice;
 
-  /// Valor pago ao motorista (tarifa − taxa da plataforma). É o "ganho" nos relatórios.
-  double get netPrice => _netPrice ?? price * (1 - feePct / 100);
-  double get feeValue => price - netPrice;
+  /// Extra/gorjeta lançado pelo motorista: entra inteiro no ganho (sem taxa).
+  final double tip;
+
+  /// Valor pago ao motorista (tarifa − taxa da plataforma + extra/gorjeta). É o "ganho" nos relatórios.
+  double get netPrice => _netPrice ?? price * (1 - feePct / 100) + tip;
+  double get feeValue => price * feePct / 100;
   final double pickupKm;
   final int pickupMin;
   final double tripKm;
@@ -541,6 +545,7 @@ class OfferRecord {
       operatingCost: operatingCost ?? this.operatingCost,
       feePct: feePct,
       feeFromOffer: feeFromOffer,
+      tip: tip,
       netPrice: price == null ? _netPrice : null,
     );
   }
@@ -593,6 +598,7 @@ class OfferRecord {
         operatingCost: (m['operatingCost'] as num?)?.toDouble(),
         feePct: (m['feePct'] as num?)?.toDouble() ?? 0,
         feeFromOffer: (m['feeFromOffer'] as bool?) ?? false,
+        tip: (m['tip'] as num?)?.toDouble() ?? 0,
         netPrice: (m['netPrice'] as num?)?.toDouble(),
       );
 }
