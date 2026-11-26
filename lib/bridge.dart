@@ -823,9 +823,11 @@ class Native {
     }
   }
 
-  static Future<Map<String, dynamic>> exportBackup() async {
+  /// Backup em arquivo, aberto no menu de compartilhar ("Salvar no Drive" = sua conta Google).
+  /// [kind]: 'geral' (configurações, mapas, prompts — sem histórico), 'historico' ou 'completo'.
+  static Future<Map<String, dynamic>> exportBackup({String kind = 'completo'}) async {
     try {
-      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('exportBackup');
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('exportBackup', {'kind': kind});
       if (res != null) {
         return res.map((k, v) => MapEntry(k.toString(), v));
       }

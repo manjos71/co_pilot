@@ -104,6 +104,20 @@ class _HistoryScreenState extends State<HistoryScreen> {
     await _load();
   }
 
+  /// Backup só do histórico: abre o menu de compartilhar ("Salvar no Drive" = sua conta Google).
+  /// Restaurar: Configurações → Restaurar backup (o histórico é somado ao atual).
+  Future<void> _backupHistory() async {
+    final res = await Native.exportBackup(kind: 'historico');
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(res['success'] == true
+          ? '✓ Backup do histórico (${_items.length} cards) gerado. Escolha "Salvar no Drive" para guardar na sua conta Google.'
+          : (res['message']?.toString() ?? 'Erro ao gerar o backup.')),
+      backgroundColor: res['success'] == true ? const Color(0xFF15803D) : Neon.red,
+      duration: const Duration(seconds: 5),
+    ));
+  }
+
   Future<void> _syncHistory() async {
     setState(() => _isSyncing = true);
     try {
@@ -790,9 +804,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 ),
               if (!_isSyncing)
                 IconButton(
-                  onPressed: _syncHistory,
-                  tooltip: 'Sincronizar com outro aparelho',
-                  icon: Icon(Icons.sync_rounded,
+                  // Sincronizar tudo agora fica em Configurações; aqui, o backup do histórico (Google Drive)
+                  onPressed: _backupHistory,
+                  tooltip: 'Backup do histórico (salvar no Google Drive)',
+                  icon: Icon(Icons.cloud_upload_rounded,
                       color: Neon.cyan, size: 22),
                 ),
               if (_items.isNotEmpty) const SizedBox(width: 18),

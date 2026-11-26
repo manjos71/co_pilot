@@ -181,8 +181,14 @@ object LinkManager {
                     val st = Store(context)
                     st.applyDeleted(req.optString("deleted", "{}"))
                     val (n, total) = st.mergeHistoryJson(req.optString("history", "[]"))
+                    // "Sincronizar tudo": configurações (a mais recente vence) e prompts salvos (somados)
+                    val gotSettings = req.optJSONObject("shared")?.let { st.applySharedSettings(it, req.optLong("sharedAt", 0L)) } ?: false
+                    val gotPrompts = req.optJSONArray("prompts")?.let { st.mergePrompts(it) } ?: 0
                     resp.put("history", st.getHistoryRawJson()).put("deleted", st.deletedJson()).put("merged", n).put("total", total)
-                    DiagLog.log("SYNC", "histórico recebido de $who: $n novo(s), total $total")
+                        .put("shared", st.sharedSettingsJson()).put("sharedAt", st.sharedSettingsAt())
+                        .put("prompts", st.savedPromptsJson()).put("settingsUpdated", gotSettings).put("promptsAdded", gotPrompts)
+                    DiagLog.log("SYNC", "histórico recebido de $who: $n novo(s), total $total" +
+                        "${if (gotSettings) "; configurações atualizadas" else ""}${if (gotPrompts > 0) "; $gotPrompts prompt(s)" else ""}")
                 }
                 "open" -> {
                     val action = req.optString("action", "navigate")
@@ -376,6 +382,8 @@ object LinkManager {
     fun syncHistory(context: Context, store: Store, transport: String? = null): Result? {
         val req = JSONObject().put("cmd", "history_sync").put("ack", true)
             .put("history", store.getHistoryRawJson()).put("deleted", store.deletedJson())
+            .put("shared", store.sharedSettingsJson()).put("sharedAt", store.sharedSettingsAt())
+            .put("prompts", store.savedPromptsJson())
         val pref = transport ?: Store(context).settings().linkTransport
         val reply = requestPeer(context, req, pref, 40_000) ?: run {
             DiagLog.log("SYNC", "sincronização com um toque: o outro aparelho não respondeu (ou a resposta não chegou) — usando o método antigo")
@@ -386,8 +394,18 @@ object LinkManager {
         store.applyDeleted(reply.json.optString("deleted", "{}"))
         val (n, total) = store.mergeHistoryJson(reply.json.optString("history", "[]"))
         val theirs = reply.json.optInt("merged", 0)
-        DiagLog.log("SYNC", "histórico sincronizado com $device via ${reply.via}: $n novo(s) aqui, $theirs novo(s) lá, total $total")
-        val msg = "Sincronizado com o $device (${reply.via}): $n corrida(s) nova(s) aqui, $theirs no outro aparelho. Total: $total."
+        // Configurações: se as de lá são mais novas, valem aqui; se as daqui eram mais novas, o outro já aplicou
+        val gotSettings = reply.json.optJSONObject("shared")?.let { store.applySharedSettings(it, reply.json.optLong("sharedAt", 0L)) } ?: false
+        val gotPrompts = reply.json.optJSONArray("prompts")?.let { store.mergePrompts(it) } ?: 0
+        val sentSettings = reply.json.optBoolean("settingsUpdated", false)
+        val cfg = when {
+            gotSettings -> " Configurações (semáforo, mapas, custos, IA) atualizadas com as do $device."
+            sentSettings -> " Configurações daqui enviadas ao $device."
+            else -> " Configurações já iguais."
+        }
+        val pr = (gotPrompts + reply.json.optInt("promptsAdded", 0)).let { if (it > 0) " $it prompt(s) salvo(s) copiado(s)." else "" }
+        DiagLog.log("SYNC", "histórico sincronizado com $device via ${reply.via}: $n novo(s) aqui, $theirs novo(s) lá, total $total;$cfg$pr")
+        val msg = "Sincronizado com o $device (${reply.via}): $n corrida(s) nova(s) aqui, $theirs no outro aparelho. Total: $total.$cfg$pr"
         return Result(true, msg, reply.peer, device, reply.via)
     }
 

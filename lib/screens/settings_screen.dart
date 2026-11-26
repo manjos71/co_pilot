@@ -52,6 +52,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
       final ok = (res['success'] as bool?) ?? false;
       final msg = (res['message'] as String?) ?? (ok ? 'Sincronizado!' : 'Falha na sincronização.');
+      // As configurações podem ter vindo do outro aparelho: recarrega a tela
+      if (ok) {
+        final fresh = await Native.getSettings();
+        if (mounted) setState(() => _s = fresh);
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -2040,7 +2045,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Mescla o histórico entre o celular e tablet no carro sem duplicar registros:',
+            'Um toque sincroniza tudo entre o celular e o tablet: histórico (sem duplicar), semáforo, mapas e locais indesejados, custos, IA e prompts salvos. Nas configurações vale a mais recente; ajustes próprios de cada aparelho (tela dividida, tarja, pasta dos prints, câmera, conexão) ficam como estão.',
             style: TextStyle(color: Neon.textDim, fontSize: 12),
           ),
           const SizedBox(height: 12),
@@ -2191,7 +2196,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2, color: Neon.cyan),
                     )
                   : Icon(isBt ? Icons.bluetooth_searching : Icons.wifi_find, size: 18),
-              label: Text(_isSyncingNow ? 'SINCRONIZANDO...' : 'SINCRONIZAR HISTÓRICO AGORA'),
+              label: Text(_isSyncingNow ? 'SINCRONIZANDO...' : 'SINCRONIZAR TUDO AGORA'),
               style: OutlinedButton.styleFrom(
                 foregroundColor: isBt ? Neon.cyan : const Color(0xFF22C55E),
                 side: BorderSide(color: isBt ? Neon.cyan : const Color(0xFF22C55E)),

@@ -87,12 +87,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _exportBackup() async {
     try {
-      final res = await Native.exportBackup();
+      final res = await Native.exportBackup(kind: 'geral');
       if (!mounted) return;
       if (res['success'] == true) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('✓ Backup gerado com sucesso! Escolha salvar no Google Drive, WhatsApp ou nos seus Arquivos.'),
+            content: Text('✓ Backup geral (sem histórico) gerado. Escolha "Salvar no Drive" para guardar na sua conta Google.'),
             backgroundColor: Color(0xFF15803D),
             duration: Duration(seconds: 4),
           ),
@@ -208,7 +208,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
               const SizedBox(height: 12),
               Text(
-                'Atenção: Os dados atuais serão substituídos pelas informações do backup.',
+                'O histórico do backup é SOMADO ao atual (nada é apagado). As configurações do backup substituem as atuais, menos os ajustes próprios deste aparelho.',
                 style: TextStyle(color: Neon.amber, fontSize: 11.5),
               ),
             ],
@@ -409,6 +409,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
+                _whatsNewItem(
+                  icon: Icons.cloud_sync_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Sincronizar Tudo e Backups no Google Drive (v1.5.4)',
+                  description:
+                      'Configurações → "Sincronizar tudo agora": um toque leva histórico, semáforo, mapas e locais indesejados, custos, IA e prompts entre tablet e celular (vale a configuração mais recente; ajustes próprios de cada aparelho ficam). '
+                      'Backup geral (sem histórico) em Configurações e backup do histórico no lugar do botão de sincronizar do Histórico: escolha "Salvar no Drive" e restaure pela sua conta Google em qualquer aparelho. Restaurar SOMA o histórico, nunca apaga. '
+                      'No celular, "Configurações" e "ASSISTENTE IA" não quebram mais a linha.',
+                ),
+                const SizedBox(height: 10),
                 _whatsNewItem(
                   icon: Icons.add_location_alt_rounded,
                   iconColor: Neon.cyan,
@@ -1439,7 +1449,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                           ),
                           Text(
-                            'Salve ou restaure mapas, configurações, regras, histórico e prompts',
+                            'Backup geral (sem histórico): semáforo, mapas, custos, IA e prompts. Salve no Google Drive pela sua conta Google e restaure em qualquer aparelho. O backup do histórico fica na tela Histórico.',
                             style: TextStyle(color: Neon.textDim, fontSize: 12),
                           ),
                         ],
@@ -1455,7 +1465,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         onPressed: _exportBackup,
                         icon: Icon(Icons.backup_rounded, size: 17, color: Neon.white),
                         label: Text(
-                          'CRIAR BACKUP (LOCAL/NUVEM)',
+                          'BACKUP GERAL',
                           style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold, fontSize: 11.5),
                         ),
                         style: ElevatedButton.styleFrom(

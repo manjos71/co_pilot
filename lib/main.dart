@@ -83,7 +83,16 @@ class _ShellState extends State<Shell> {
     ];
     return Scaffold(
       body: SafeArea(child: IndexedStack(index: _index, children: pages)),
-      bottomNavigationBar: NavigationBar(
+      // Rótulos numa linha só: no celular "Configurações" quebrava em "Configuraç/ões"
+      bottomNavigationBar: NavigationBarTheme(
+        data: NavigationBarTheme.of(context).copyWith(
+          labelTextStyle: WidgetStateProperty.resolveWith((states) => TextStyle(
+                fontSize: MediaQuery.of(context).size.width < 500 ? 10.5 : 12,
+                fontWeight: states.contains(WidgetState.selected) ? FontWeight.w700 : FontWeight.w500,
+                letterSpacing: 0,
+              )),
+        ),
+        child: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),
         destinations: const [
@@ -109,6 +118,7 @@ class _ShellState extends State<Shell> {
             label: 'Configurações',
           ),
         ],
+      ),
       ),
     );
   }

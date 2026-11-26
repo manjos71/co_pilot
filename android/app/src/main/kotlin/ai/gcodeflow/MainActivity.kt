@@ -491,9 +491,11 @@ class MainActivity : FlutterActivity() {
 
                 "exportBackup" -> {
                     try {
-                        val backupJson = store.exportBackupJson()
+                        // "geral" (sem histórico) | "historico" | "completo"
+                        val kind = call.argument<String>("kind") ?: "completo"
+                        val backupJson = store.exportBackupJson(kind)
                         val sdf = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
-                        val filename = "copilot_backup_${sdf.format(java.util.Date())}.json"
+                        val filename = "amigao_backup_${kind}_${sdf.format(java.util.Date())}.json"
 
                         val cacheFile = java.io.File(cacheDir, filename)
                         cacheFile.writeText(backupJson, Charsets.UTF_8)
@@ -507,11 +509,11 @@ class MainActivity : FlutterActivity() {
                         val sendIntent = Intent(Intent.ACTION_SEND).apply {
                             type = "application/json"
                             putExtra(Intent.EXTRA_STREAM, uri)
-                            putExtra(Intent.EXTRA_SUBJECT, "Backup CoPilot - ${java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault()).format(java.util.Date())}")
+                            putExtra(Intent.EXTRA_SUBJECT, "Backup Amigão (${if (kind == "historico") "histórico" else if (kind == "geral") "geral" else "completo"}) - ${java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault()).format(java.util.Date())}")
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
 
-                        val chooser = Intent.createChooser(sendIntent, "Salvar Backup (Local ou Nuvem)")
+                        val chooser = Intent.createChooser(sendIntent, "Salvar backup — escolha \"Salvar no Drive\" para guardar na sua conta Google")
                         chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         startActivity(chooser)
 

@@ -548,6 +548,16 @@ class Store(context: Context) {
                 ?.takeIf { it in 0.0..50.0 }
         }
 
+        /**
+         * Ajustes próprios de cada aparelho: não viajam na sincronização nem no backup restaurado (tablet e celular
+         * têm papéis diferentes — tela dividida, quem lê as ofertas, para onde os botões de mapa abrem, pasta dos prints).
+         */
+        val DEVICE_SETTING_KEYS = setOf(
+            "overlayEnabled", "saveScreenshots", "saveVideos", "customStorageDirUri", "customStorageDirPath",
+            "syncMethod", "peerSyncIp", "tabletSplitMode", "linkTransport", "notifMapsTarget", "autoGpsBridge",
+            "idlePopupEnabled", "idlePopupMinutes", "idlePopupRepeat",
+        )
+
         fun retainHistory(items: List<JSONObject>): JSONArray {
             val out = JSONArray()
             var readOnly = 0
@@ -612,7 +622,11 @@ class Store(context: Context) {
 
     fun save(s: Settings) {
         sharedCachedSettings = s
+        // Mudou algo que vale para os dois aparelhos? Marca a hora (na sincronização, a mais recente vence)
+        val before = try { JSONObject(prefs.getString("settings_v2", null) ?: "{}").apply { DEVICE_SETTING_KEYS.forEach { remove(it) } }.toString() } catch (_: Exception) { "" }
+        val after = JSONObject(s.toJson()).apply { DEVICE_SETTING_KEYS.forEach { remove(it) } }.toString()
         prefs.edit()
+            .apply { if (before != after) putLong("shared_settings_at", System.currentTimeMillis()) }
             .putString("settings_v2", s.toJson())
             // Mantém chaves antigas sincronizadas por segurança
             .putFloat("minPerKm", s.global.kmBom.toFloat())
@@ -1801,72 +1815,109 @@ class Store(context: Context) {
     }
 
     @Synchronized
-    fun exportBackupJson(): String {
+    /**
+     * Backup em JSON. kind = "geral": configurações (semáforo, mapas, custos, IA…) e prompts, SEM histórico;
+     * "historico": só o histórico (e as exclusões); "completo": tudo (formato antigo).
+     */
+    fun exportBackupJson(kind: String = "completo"): String {
         val root = JSONObject()
         root.put("app", "CoPilot")
-        root.put("version", 1)
+        root.put("version", 2)
+        root.put("kind", kind)
         root.put("timestamp", System.currentTimeMillis())
-
-        val settingsJson = prefs.getString("settings_v2", null)
-        if (settingsJson != null) {
-            root.put("settings", JSONObject(settingsJson))
-        } else {
-            root.put("settings", settings().toJson())
+        if (kind != "historico") {
+            val settingsJson = prefs.getString("settings_v2", null)
+            root.put("settings", if (settingsJson != null) JSONObject(settingsJson) else JSONObject(settings().toJson()))
+            root.put("saved_prompts", JSONArray(prefs.getString("saved_prompts", "[]")))
         }
-
-        val historyJson = prefs.getString("history", "[]")
-        root.put("history", JSONArray(historyJson))
-
-        val promptsJson = prefs.getString("saved_prompts", "[]")
-        root.put("saved_prompts", JSONArray(promptsJson))
-
+        if (kind != "geral") {
+            root.put("history", JSONArray(prefs.getString("history", "[]")))
+            root.put("history_deleted", JSONObject(deletedJson()))
+        }
         return root.toString(2)
     }
 
+    /**
+     * Restaura um backup (qualquer tipo). Configurações: as do arquivo, mas os ajustes PRÓPRIOS deste aparelho
+     * ([DEVICE_SETTING_KEYS]) ficam como estão. Histórico: SOMA ao atual (não apaga nada; card que já existe fica).
+     * Prompts: junta os do arquivo com os atuais.
+     */
     @Synchronized
     fun restoreBackupJson(jsonStr: String): Map<String, Any> {
         return try {
             val root = JSONObject(jsonStr)
             if (!root.has("settings") && !root.has("history")) {
-                mapOf("success" to false, "message" to "Arquivo de backup inválido.")
-            } else {
-                var mapsCount = 0
-                var historyCount = 0
-                var promptsCount = 0
-
-                val editor = prefs.edit()
-                if (root.has("settings")) {
-                    val settingsObj = root.getJSONObject("settings")
-                    editor.putString("settings_v2", settingsObj.toString())
-                    if (settingsObj.has("zoneMapsJson")) {
-                        try {
-                            val z = JSONArray(settingsObj.getString("zoneMapsJson"))
-                            mapsCount = z.length()
-                        } catch (_: Exception) {}
-                    }
-                }
-                if (root.has("history")) {
-                    val histArr = root.getJSONArray("history")
-                    historyCount = histArr.length()
-                    editor.putString("history", histArr.toString())
-                }
-                if (root.has("saved_prompts")) {
-                    val promptsArr = root.getJSONArray("saved_prompts")
-                    promptsCount = promptsArr.length()
-                    editor.putString("saved_prompts", promptsArr.toString())
-                }
-                editor.apply()
-
-                mapOf(
-                    "success" to true,
-                    "mapsCount" to mapsCount,
-                    "historyCount" to historyCount,
-                    "promptsCount" to promptsCount,
-                    "message" to "Backup restaurado com sucesso!"
-                )
+                return mapOf("success" to false, "message" to "Arquivo de backup inválido.")
             }
+            var mapsCount = 0
+            var historyCount = 0
+            var promptsCount = 0
+            if (root.has("settings")) {
+                val incoming = root.getJSONObject("settings")
+                if (incoming.has("zoneMapsJson")) {
+                    try { mapsCount = JSONArray(incoming.getString("zoneMapsJson")).length() } catch (_: Exception) {}
+                }
+                applySharedSettings(incoming, System.currentTimeMillis())
+            }
+            if (root.has("history")) {
+                root.optJSONObject("history_deleted")?.let { applyDeleted(it.toString()) }
+                historyCount = mergeHistoryJson(root.getJSONArray("history").toString()).first
+            }
+            if (root.has("saved_prompts")) promptsCount = mergePrompts(root.getJSONArray("saved_prompts"))
+            mapOf(
+                "success" to true,
+                "mapsCount" to mapsCount,
+                "historyCount" to historyCount,
+                "promptsCount" to promptsCount,
+                "message" to "Backup restaurado com sucesso!"
+            )
         } catch (e: Exception) {
             mapOf("success" to false, "message" to "Erro ao restaurar: ${e.message}")
         }
     }
+
+    // ------------------------------------------------- configurações compartilhadas (sincronização e backup)
+
+    /** Configurações iguais nos dois aparelhos (sem os ajustes próprios de cada um). */
+    fun sharedSettingsJson(): JSONObject {
+        val o = JSONObject(prefs.getString("settings_v2", null) ?: settings().toJson())
+        DEVICE_SETTING_KEYS.forEach { o.remove(it) }
+        return o
+    }
+
+    /** Quando as configurações compartilhadas mudaram por último neste aparelho. */
+    fun sharedSettingsAt(): Long = prefs.getLong("shared_settings_at", 0L)
+
+    /**
+     * Aplica configurações vindas do outro aparelho ou de um backup, mantendo os ajustes próprios deste aparelho.
+     * Só aplica se [at] for mais recente que as daqui. Retorna true se mudou algo.
+     */
+    @Synchronized
+    fun applySharedSettings(incoming: JSONObject, at: Long): Boolean {
+        if (at <= sharedSettingsAt()) return false
+        val local = JSONObject(prefs.getString("settings_v2", null) ?: settings().toJson())
+        val before = local.toString()
+        for (k in incoming.keys()) if (k !in DEVICE_SETTING_KEYS) local.put(k, incoming.get(k))
+        val s = Settings.fromJson(local.toString())
+        sharedCachedSettings = s
+        prefs.edit().putString("settings_v2", s.toJson()).putLong("shared_settings_at", at).apply()
+        OfferAccessibilityService.instance?.notifySettingsChanged(s)
+        return JSONObject(s.toJson()).toString() != before
+    }
+
+    /** Junta prompts salvos (sem repetir). Retorna quantos entraram. */
+    @Synchronized
+    fun mergePrompts(incoming: JSONArray): Int {
+        val arr = JSONArray(prefs.getString("saved_prompts", "[]"))
+        val have = (0 until arr.length()).map { arr.getString(it).trim().lowercase() }.toMutableSet()
+        var n = 0
+        for (i in 0 until incoming.length()) {
+            val p = incoming.optString(i).trim()
+            if (p.isNotEmpty() && have.add(p.lowercase())) { arr.put(p); n++ }
+        }
+        if (n > 0) prefs.edit().putString("saved_prompts", arr.toString()).apply()
+        return n
+    }
+
+    fun savedPromptsJson(): JSONArray = JSONArray(prefs.getString("saved_prompts", "[]"))
 }

@@ -1192,13 +1192,19 @@ class _AssistantScreenState extends State<AssistantScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'ASSISTENTE IA',
-                      style: TextStyle(
-                        color: Neon.purple,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 3,
+                    // Numa linha só no celular ("ASSISTEN / TE IA" quebrava)
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'ASSISTENTE IA',
+                        maxLines: 1,
+                        style: TextStyle(
+                          color: Neon.purple,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 3,
+                        ),
                       ),
                     ),
                     Text(
