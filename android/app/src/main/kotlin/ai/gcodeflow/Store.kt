@@ -1016,12 +1016,26 @@ class Store(context: Context) {
         return "criada"
     }
 
+    /**
+     * O "time" identifica o card (edição, cancelamento, sincronização): dois cards no mesmo instante se confundiam
+     * (26/11 09:37:00, o card manual e o criado pela taxa de deslocamento — um sumiu na sincronização). Avança 1 ms.
+     */
+    @Synchronized
+    fun uniqueTime(t: Long): Long {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        val used = (0 until arr.length()).map { arr.getJSONObject(it).optLong("time") }.toHashSet()
+        var x = t
+        while (x in used) x++
+        return x
+    }
+
     /** Card de corrida ACEITA cuja oferta não foi lida: valor/km zerados, a preencher (tela final da 99 ou à mão). */
     @Synchronized
     fun addAcceptedWithoutOffer(source: String, acceptedAt: Long, via: String, note: String, extra: (JSONObject) -> Unit = {}): Long {
+        val time = uniqueTime(acceptedAt)
         val arr = JSONArray(prefs.getString("history", "[]"))
         val offer = Offer(source = source, price = 0.0, pickupKm = 0.0, pickupMin = 0, tripKm = 0.0, tripMin = 0, rating = null)
-        val card = buildHistoryItem(offer, DecisionEngine.evaluate(offer, settings()), acceptedAt, accepted = true)
+        val card = buildHistoryItem(offer, DecisionEngine.evaluate(offer, settings()), time, accepted = true)
             .put("perHour", 0.0).put("hourStatus", "REGULAR")
             .put("type", "ride").put("auto", true).put("entryType", "offer")
             .put("price", 0.0).put("accepted", true).put("acceptedAt", acceptedAt).put("acceptedAtText", formatDateTime(acceptedAt))
@@ -1327,7 +1341,17 @@ class Store(context: Context) {
                 if (m.containsKey(k)) o.put(k, (m[k] as? String)?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
             }
             if (m.containsKey("tip")) setTip(o, num("tip"))
-            if (m.containsKey("cancelFee")) num("cancelFee")?.takeIf { it > 0.0 }?.let { o.put("cancelFee", it) } ?: o.remove("cancelFee")
+            if (m.containsKey("cancelFee")) {
+                val fee = num("cancelFee")?.takeIf { it > 0.0 }
+                if (fee == null) o.remove("cancelFee") else {
+                    o.put("cancelFee", fee)
+                    // Taxa de deslocamento só existe em corrida cancelada: marca o cancelamento se faltava
+                    if (o.isNull("canceledAt") || o.optLong("canceledAt", 0L) <= 0L) {
+                        val at = if (!o.isNull("acceptedAt") && o.optLong("acceptedAt", 0L) > 0L) o.optLong("acceptedAt") else o.optLong("time")
+                        o.put("canceledAt", at).put("canceledAtText", formatDateTime(at)).put("canceledBy", "motorista")
+                    }
+                }
+            }
             for (k in listOf("acceptedAt", "arrivedAt", "tripStartedAt", "tripEndedAt")) {
                 if (!m.containsKey(k)) continue
                 val v = (m[k] as? Number)?.toLong() ?: 0L
@@ -1608,7 +1632,7 @@ class Store(context: Context) {
         val type = str("type") ?: "ride"
         val source = str("source") ?: "Uber"
         val price = num("price") ?: 0.0
-        val time = long("time") ?: System.currentTimeMillis()
+        val time = uniqueTime(long("time") ?: System.currentTimeMillis())
         val note = str("note")
 
         val item: JSONObject = if (type == "bonus") {
@@ -1645,6 +1669,11 @@ class Store(context: Context) {
             o.put("entryType", if (auto) "offer" else "ride").put("manual", !auto).put("note", note ?: JSONObject.NULL)
             o.put("reservation", m["reservation"] as? Boolean ?: false)
             if (m.containsKey("tip")) setTip(o, num("tip"))
+            // Taxa de deslocamento (99): a corrida nasce CANCELADA com a taxa
+            num("cancelFee")?.takeIf { it > 0.0 }?.let { fee ->
+                val at = long("acceptedAt") ?: time
+                o.put("cancelFee", fee).put("canceledAt", at).put("canceledAtText", formatDateTime(at)).put("canceledBy", "motorista")
+            }
             if (offer.pickupMin + offer.tripMin == 0) {
                 // Sem minutos conhecidos: não inventa R$/hora
                 o.put("perHour", 0.0).put("hourStatus", "REGULAR")

@@ -133,6 +133,23 @@ void main() {
     expect(r.toPlainText(), contains('Ganho total: R\$ 228,74'));
   });
 
+  test('taxa de deslocamento da 99 cancelada entra no ganho total, mesmo sem nenhum card de bônus (26/11)', () {
+    final canceled = OfferRecord.fromMap({
+      'time': at(9, 37), 'source': '99', 'price': 0.0, 'perKm': 0.0, 'perHour': 0.0, 'totalKm': 0.0, 'totalMin': 0,
+      'pickupKm': 0.0, 'pickupMin': 0, 'tripKm': 0.0, 'tripMin': 0, 'accepted': true, 'acceptedAt': at(9, 37),
+      'canceledAt': at(9, 37), 'cancelFee': 5.0,
+    });
+    final h = [ride('99', 30, at(10, 11), acc: at(10, 11), start: at(10, 15), end: at(10, 49)), canceled];
+    final r = DayReport.build(h, day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 18));
+    expect(r.revenue, closeTo(30, 0.001));
+    expect(r.cancelFeeTotal, closeTo(5, 0.001));
+    expect(r.totalEarnings, closeTo(35, 0.001));
+    expect(r.toAiContext(), contains('GANHO TOTAL do dia'));
+    expect(r.toAiContext(), contains('R\$ 35,00'));
+    expect(r.platformSummary(), contains('taxa de deslocamento'));
+    expect(r.toPlainText(), contains('Ganho total: R\$ 35,00'));
+  });
+
   test('data pedida na pergunta', () {
     final now = DateTime(2026, 11, 23, 10); // segunda-feira
     DateTime? f(String q) => DayReport.dateFromQuestion(q, now);

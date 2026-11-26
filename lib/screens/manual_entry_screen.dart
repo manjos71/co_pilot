@@ -45,8 +45,8 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
   final _tip = TextEditingController();
   /// Corrida cancelada: taxa de deslocamento paga pela plataforma.
   final _cancelFee = TextEditingController();
-  /// Só a 99 paga taxa de deslocamento no cancelamento.
-  bool get _isCanceled => (widget.editing?.isCanceled ?? false) && _source == '99';
+  /// Só a 99 paga taxa de deslocamento no cancelamento; preenchida, a corrida fica cancelada.
+  bool get _hasCancelFee => !_isBonus && _source == '99';
 
   bool get _isBonus => widget.type == ManualEntryType.bonus;
   bool get _isEdit => widget.editing != null;
@@ -133,6 +133,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
         'dropoffAddress': _dropoffAddress.text.trim(),
         'acceptedAt': _acceptedAt.millisecondsSinceEpoch,
         'tip': _num(_tip.text) ?? 0.0,
+        if (_hasCancelFee) 'cancelFee': _num(_cancelFee.text) ?? 0.0,
         if (_startedAt != null) 'tripStartedAt': _startedAt!.millisecondsSinceEpoch,
         if (_endedAt != null) 'tripEndedAt': _endedAt!.millisecondsSinceEpoch,
         'reservation': _reservation,
@@ -157,7 +158,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
             // inDrive: taxa do card (vazio = padrão das Configurações)
             if (_source == 'inDrive') 'feePct': _num(_feePct.text),
             'tip': _num(_tip.text) ?? 0.0,
-            if (_isCanceled) 'cancelFee': _num(_cancelFee.text) ?? 0.0,
+            if (_hasCancelFee) 'cancelFee': _num(_cancelFee.text) ?? 0.0,
             // só grava aceite se já existia ou se o motorista alterou
             if (e.acceptedAt != null || e.accepted) 'acceptedAt': _acceptedAt.millisecondsSinceEpoch,
             'tripStartedAt': _startedAt?.millisecondsSinceEpoch ?? 0,
@@ -284,12 +285,13 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
                   style: TextStyle(color: Neon.textDim, fontSize: 11.5),
                 ),
               ),
-              if (_isCanceled) ...[
-                _numField(_cancelFee, 'Taxa de deslocamento do cancelamento (R\$)'),
+              if (_hasCancelFee) ...[
+                _numField(_cancelFee, 'Taxa de deslocamento — corrida cancelada (R\$)'),
                 Padding(
                   padding: const EdgeInsets.only(top: 4, bottom: 10),
                   child: Text(
-                    'Corrida cancelada que a plataforma pagou (cancelamento julgado justo): conta nos ganhos do dia.',
+                    'Só se você cancelou e a 99 pagou o deslocamento (cancelamento julgado justo): a corrida fica como '
+                    'CANCELADA e o valor conta nos ganhos do dia. Deixe o valor da corrida em 0.',
                     style: TextStyle(color: Neon.textDim, fontSize: 11.5),
                   ),
                 ),

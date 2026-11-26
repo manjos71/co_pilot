@@ -492,6 +492,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.smart_toy_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Assistente Soma a Taxa de Deslocamento (v1.5.17)',
+                  description:
+                      'O ganho total do dia no Assistente, no resumo salvo e no gráfico por plataforma agora inclui as taxas de '
+                      'deslocamento das corridas canceladas pagas pela 99, mesmo sem nenhum card de bônus no dia.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
+                  icon: Icons.edit_calendar_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Taxa de Deslocamento ao Criar/Editar Corrida da 99 (v1.5.16)',
+                  description:
+                      'Nova corrida manual ou edição de corrida da 99: campo "Taxa de deslocamento — corrida cancelada". Preenchido, a '
+                      'corrida fica cancelada e o valor conta nos ganhos. Cards criados no mesmo minuto não se confundem mais '
+                      '(antes o card manual e o automático das 09:37 viraram um só na sincronização, perdendo taxa e gorjeta).',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.no_crash_rounded,
                   iconColor: Neon.cyan,
                   title: '99: Taxa de Deslocamento no Card Cancelado; Recompensas Não Duplicam (v1.5.15)',

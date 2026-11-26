@@ -825,7 +825,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
 
   /// Gráficos do "quanto fiz hoje": barras por plataforma e, se houver corridas, o R$/h da jornada (pausas sombreadas).
   List<ChartSpec> _earningsCharts(DayReport r) => [
-        if (r.completed.isNotEmpty || r.bonuses.isNotEmpty) r.platformChart(),
+        if (r.completed.isNotEmpty || r.extrasTotal > 0) r.platformChart(),
         if (r.perHourSeries.isNotEmpty) r.perHourChart(),
       ];
 

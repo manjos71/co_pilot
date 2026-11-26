@@ -87,14 +87,26 @@ class DayReport {
   double get grossRevenue => completed.fold(0.0, (a, o) => a + o.price);
   double get platformFees => grossRevenue - revenue;
 
-  /// Recompensas/bônus do dia + taxas de deslocamento das corridas canceladas pagas pela plataforma, e ganho total
-  /// (corridas realizadas + recompensas).
-  double get bonusTotal =>
-      bonuses.fold(0.0, (a, o) => a + o.price) + canceled.fold(0.0, (a, o) => a + o.cancelFee);
-  double get totalEarnings => revenue + bonusTotal;
-  double bonusOf(String p) =>
-      bonuses.where((o) => o.source.toLowerCase() == p.toLowerCase()).fold(0.0, (a, o) => a + o.price) +
-      canceled.where((o) => o.source.toLowerCase() == p.toLowerCase()).fold(0.0, (a, o) => a + o.cancelFee);
+  /// Recompensas/bônus do dia (cards de bônus).
+  double get bonusTotal => bonuses.fold(0.0, (a, o) => a + o.price);
+  double bonusOf(String p) => bonuses.where((o) => o.source.toLowerCase() == p.toLowerCase()).fold(0.0, (a, o) => a + o.price);
+
+  /// Taxas de deslocamento das corridas CANCELADAS que a plataforma pagou (99, cancelamento julgado justo): são ganho.
+  double get cancelFeeTotal => canceled.fold(0.0, (a, o) => a + o.cancelFee);
+  double cancelFeeOf(String p) => canceled.where((o) => o.source.toLowerCase() == p.toLowerCase()).fold(0.0, (a, o) => a + o.cancelFee);
+
+  /// O que entra além das corridas realizadas (recompensas + taxas de deslocamento).
+  double get extrasTotal => bonusTotal + cancelFeeTotal;
+  double extrasOf(String p) => bonusOf(p) + cancelFeeOf(p);
+
+  /// Ganho total = corridas realizadas + recompensas + taxas de deslocamento.
+  double get totalEarnings => revenue + extrasTotal;
+
+  /// "+ recompensas R$ X + deslocamento R$ Y" (só o que houver).
+  String extrasText(String p) => [
+        if (bonusOf(p) > 0) 'recompensas ${brl(bonusOf(p))}',
+        if (cancelFeeOf(p) > 0) 'taxa de deslocamento de cancelamento ${brl(cancelFeeOf(p))}',
+      ].join(' + ');
 
   /// Custo operacional das corridas realizadas (km da corrida × custo/km das Configurações).
   double get operatingCost => completed.fold(0.0, (a, o) => a + (o.operatingCost ?? 0));
@@ -210,7 +222,8 @@ class DayReport {
     final d = '${day.day.toString().padLeft(2, '0')}/${day.month.toString().padLeft(2, '0')}/${day.year}';
     b.writeln('[DADOS DO DIA $d — agora ${hhmm(now)}]');
     b.writeln('Definição: REALIZADA = aceita, com início e fim (encerramento/pedido de avaliação), sem cancelamento. '
-        'Só realizadas são ganhos. Aceita sem início pode ter ido a outro motorista. "Só lida" = oferta vista na tela.');
+        'Corridas: só realizadas são ganhos; exceção: corrida CANCELADA com taxa de deslocamento paga pela plataforma — a '
+        'taxa é ganho. Aceita sem início pode ter ido a outro motorista. "Só lida" = oferta vista na tela.');
     b.writeln('Jornada: início ${journeyStart == null ? '-' : hhmm(journeyStart!)}, fim ${journeyEnd == null ? '-' : hhmm(journeyEnd!)} '
         '(${journeyHours.toStringAsFixed(2)} h); horas em corrida ${rideHours.toStringAsFixed(2)} h.');
     b.writeln('Pausas (${pauseMinutes}+ min sem oferta lida nem corrida — o motorista parou): '
@@ -225,32 +238,38 @@ class DayReport {
     }
     b.writeln('Faturamento (realizadas): ${brl(revenue)} | R\$/h da jornada: '
         '${journeyHours > 0 ? brl(revenue / journeyHours) : '-'} | R\$/h em corrida: ${rideHours > 0 ? brl(revenue / rideHours) : '-'}');
-    if (bonuses.isNotEmpty) {
+    if (bonusTotal > 0) {
       b.writeln('Recompensas/bônus das plataformas: ${brl(bonusTotal)} '
-          '(${platforms.where((p) => bonusOf(p) > 0).map((p) => '$p ${brl(bonusOf(p))}').join(', ')}) | '
-          'GANHO TOTAL do dia (corridas + recompensas): ${brl(totalEarnings)} — é o valor que a plataforma mostra em "Ganhos do dia". '
-          'Ao falar de ganhos totais, some as recompensas.');
+          '(${platforms.where((p) => bonusOf(p) > 0).map((p) => '$p ${brl(bonusOf(p))}').join(', ')})');
+    }
+    if (cancelFeeTotal > 0) {
+      b.writeln('Taxas de deslocamento de corridas canceladas (pagas pela plataforma, são ganho): ${brl(cancelFeeTotal)} '
+          '(${platforms.where((p) => cancelFeeOf(p) > 0).map((p) => '$p ${brl(cancelFeeOf(p))}').join(', ')})');
+    }
+    if (extrasTotal > 0) {
+      b.writeln('GANHO TOTAL do dia (corridas realizadas + recompensas + taxas de deslocamento): ${brl(totalEarnings)} — é o '
+          'valor que a plataforma mostra em "Ganhos do dia". Ao falar de ganhos totais, use este valor.');
     }
     if (hasCost) {
       b.writeln('Custo operacional (realizadas): ${brl(operatingCost)} | Lucro líquido: ${brl(revenue - operatingCost)} '
           '(já calculado com o custo/km das Configurações; o motorista não precisa informar combustível)');
     }
-    b.writeln('\n[POR PLATAFORMA] plataforma;lidas;aceitas;realizadas;canceladas;aceitas_sem_inicio;faturamento_corridas(pago_ao_motorista);recompensas;ganho_total;km_realizadas;%realizadas_das_aceitas;custo_operacional;tarifas_cobradas;taxa_da_plataforma');
+    b.writeln('\n[POR PLATAFORMA] plataforma;lidas;aceitas;realizadas;canceladas;aceitas_sem_inicio;faturamento_corridas(pago_ao_motorista);recompensas;taxas_deslocamento_canceladas;ganho_total;km_realizadas;%realizadas_das_aceitas;custo_operacional;tarifas_cobradas;taxa_da_plataforma');
     for (final p in platforms) {
       bool m(OfferRecord o) => o.source.toLowerCase() == p.toLowerCase();
       final r = completed.where(m).toList();
       final acc = accepted.where(m).length;
       b.writeln('$p;${records.where(m).length};$acc;${r.length};${canceled.where(m).length};${acceptedNotStarted.where(m).length};'
-          '${r.fold(0.0, (a, o) => a + o.netPrice).toStringAsFixed(2)};${bonusOf(p).toStringAsFixed(2)};'
-          '${(r.fold(0.0, (a, o) => a + o.netPrice) + bonusOf(p)).toStringAsFixed(2)};${r.fold(0.0, (a, o) => a + o.totalKm).toStringAsFixed(1)};${_pct(r.length, acc)};'
+          '${r.fold(0.0, (a, o) => a + o.netPrice).toStringAsFixed(2)};${bonusOf(p).toStringAsFixed(2)};${cancelFeeOf(p).toStringAsFixed(2)};'
+          '${(r.fold(0.0, (a, o) => a + o.netPrice) + extrasOf(p)).toStringAsFixed(2)};${r.fold(0.0, (a, o) => a + o.totalKm).toStringAsFixed(1)};${_pct(r.length, acc)};'
           '${r.fold(0.0, (a, o) => a + (o.operatingCost ?? 0)).toStringAsFixed(2)};'
           '${r.fold(0.0, (a, o) => a + o.price).toStringAsFixed(2)};${r.fold(0.0, (a, o) => a + o.feeValue).toStringAsFixed(2)}');
     }
-    b.writeln('\n[CORRIDAS ACEITAS] plataforma;valor_pago_ao_motorista;tarifa;taxa_%;aceite;inicio;fim;km;min_previstos;situacao;embarque;destino;custo_operacional');
+    b.writeln('\n[CORRIDAS ACEITAS] plataforma;valor_pago_ao_motorista;tarifa;taxa_%;aceite;inicio;fim;km;min_previstos;situacao;embarque;destino;custo_operacional;taxa_deslocamento_paga');
     for (final o in accepted) {
       b.writeln('${o.source};${o.netPrice.toStringAsFixed(2)};${o.price.toStringAsFixed(2)};${o.feePct.toStringAsFixed(1)};${_ms(o.acceptedAt)};${_ms(o.tripStartedAt)};${_ms(o.tripEndedAt ?? o.canceledAt)};'
           '${o.totalKm.toStringAsFixed(1)};${o.totalMin};${_status(o)};${o.pickupAddress ?? '-'};${o.dropoffAddress ?? '-'};'
-          '${(o.operatingCost ?? 0).toStringAsFixed(2)}');
+          '${(o.operatingCost ?? 0).toStringAsFixed(2)};${o.isCanceled ? o.cancelFee.toStringAsFixed(2) : '0.00'}');
     }
     b.writeln('\n[SERIE_RH — R\$/h trabalhado (sem as pausas) ao fim de cada corrida realizada] horario;R\$/h');
     for (final e in perHourSeries) {
@@ -260,13 +279,13 @@ class DayReport {
         '${platforms.map((p) => '$p ${readOnly.where((o) => o.source.toLowerCase() == p.toLowerCase()).length}').join(', ')}; '
         'valor médio ${readOnly.isEmpty ? '-' : brl(readOnly.fold(0.0, (a, o) => a + o.price) / readOnly.length)}');
     if (history != null) {
-      b.writeln('\n[ÚLTIMOS 31 DIAS até ${day.day.toString().padLeft(2, '0')}/${day.month.toString().padLeft(2, '0')}] data;realizadas;faturamento_corridas;recompensas;ganho_total;Uber;99;inDrive');
+      b.writeln('\n[ÚLTIMOS 31 DIAS até ${day.day.toString().padLeft(2, '0')}/${day.month.toString().padLeft(2, '0')}] data;realizadas;faturamento_corridas;recompensas_e_taxas_deslocamento;ganho_total;Uber;99;inDrive');
       for (var i = 30; i >= 0; i--) {
         final dd = day.subtract(Duration(days: i));
         final r = DayReport.build(history, day: dd, now: now);
         final c = r.completed;
         String sum(String p) => c.where((o) => o.source.toLowerCase() == p.toLowerCase()).fold(0.0, (a, o) => a + o.netPrice).toStringAsFixed(2);
-        b.writeln('${dd.day.toString().padLeft(2, '0')}/${dd.month.toString().padLeft(2, '0')};${c.length};${r.revenue.toStringAsFixed(2)};${r.bonusTotal.toStringAsFixed(2)};${r.totalEarnings.toStringAsFixed(2)};${sum('Uber')};${sum('99')};${sum('inDrive')}');
+        b.writeln('${dd.day.toString().padLeft(2, '0')}/${dd.month.toString().padLeft(2, '0')};${c.length};${r.revenue.toStringAsFixed(2)};${r.extrasTotal.toStringAsFixed(2)};${r.totalEarnings.toStringAsFixed(2)};${sum('Uber')};${sum('99')};${sum('inDrive')}');
       }
     }
     return b.toString();
@@ -282,7 +301,10 @@ class DayReport {
           '(${journeyHours.toStringAsFixed(1)} h)')
       ..writeln('Corridas realizadas: ${completed.length} de ${accepted.length} aceitas (${_pct(completed.length, accepted.length)})')
       ..writeln('Faturamento: ${brl(revenue)}')
-      ..writeln(bonuses.isEmpty ? '' : 'Recompensas: ${brl(bonusTotal)}  |  Ganho total: ${brl(totalEarnings)}')
+      ..writeln(extrasTotal <= 0 ? '' : '${[
+          if (bonusTotal > 0) 'Recompensas: ${brl(bonusTotal)}',
+          if (cancelFeeTotal > 0) 'Taxas de deslocamento (canceladas): ${brl(cancelFeeTotal)}',
+        ].join('  |  ')}  |  Ganho total: ${brl(totalEarnings)}')
       ..writeln(pauses.isEmpty ? 'Pausas: nenhuma' : 'Pausas: ${pauses.map((p) => '${hhmm(p.start)}–${hhmm(p.end)} (${p.label})').join(', ')}')
       ..writeln('R\$/h trabalhado (sem pausas): ${workHours > 0 ? brl(revenue / workHours) : '-'}  |  R\$/h da jornada: ${journeyHours > 0 ? brl(revenue / journeyHours) : '-'}')
       ..writeln(hasCost ? 'Custo operacional: ${brl(operatingCost)}  |  Lucro líquido: ${brl(revenue - operatingCost)}' : 'Custo operacional: não configurado')
@@ -290,11 +312,11 @@ class DayReport {
       ..writeln('');
     for (final p in platforms) {
       final r = completed.where((o) => o.source.toLowerCase() == p.toLowerCase()).toList();
-      if (r.isEmpty && bonusOf(p) == 0) continue;
+      if (r.isEmpty && extrasOf(p) == 0) continue;
       final fee = r.fold(0.0, (a, o) => a + o.feeValue);
       b.writeln('$p: ${r.length} corrida(s) — ${brl(r.fold(0.0, (a, o) => a + o.netPrice))}'
           '${fee > 0.005 ? ' (tarifas ${brl(r.fold(0.0, (a, o) => a + o.price))} − taxa ${brl(fee)})' : ''}'
-          '${bonusOf(p) > 0 ? ' + recompensas ${brl(bonusOf(p))}' : ''}');
+          '${extrasOf(p) > 0 ? ' + ${extrasText(p)}' : ''}');
     }
     b.writeln('\nCorridas realizadas:');
     for (final o in completed) {
@@ -317,13 +339,13 @@ class DayReport {
   /// Resultado do dia por plataforma (texto do assistente, com ou sem IA).
   String platformSummary() {
     final d = '${day.day.toString().padLeft(2, '0')}/${day.month.toString().padLeft(2, '0')}';
-    if (completed.isEmpty && bonuses.isEmpty) return 'Nenhuma corrida realizada em $d.';
+    if (completed.isEmpty && extrasTotal <= 0) return 'Nenhuma corrida realizada em $d.';
     String km(double v) => v.toStringAsFixed(1).replaceAll('.', ',');
     final b = StringBuffer('**Resultado de $d por plataforma** (valor pago a você)\n');
     for (final p in platforms) {
       bool m(OfferRecord o) => o.source.toLowerCase() == p.toLowerCase();
       final r = completed.where(m).toList();
-      final bonus = bonusOf(p);
+      final bonus = extrasOf(p);
       if (r.isEmpty && bonus == 0) continue;
       final paid = r.fold(0.0, (a, o) => a + o.netPrice);
       final gross = r.fold(0.0, (a, o) => a + o.price);
@@ -336,7 +358,7 @@ class DayReport {
       final cost = r.fold(0.0, (a, o) => a + (o.operatingCost ?? 0));
       b.writeln('\n**$p** — ${r.length} corrida(s): **${brl(paid + bonus)}**');
       if (fee > 0.005) b.writeln('  tarifas ${brl(gross)} − taxa ${brl(fee)} = ${brl(paid)}');
-      if (bonus > 0) b.writeln('  corridas ${brl(paid)} + recompensas ${brl(bonus)}');
+      if (bonus > 0) b.writeln('  corridas ${brl(paid)} + ${extrasText(p)}');
       if (r.isNotEmpty) {
         b.writeln('  ${km(kms)} km · ${(hours * 60).round()} min em corrida'
             '${hours > 0 ? ' · ${brl(paid / hours)}/h' : ''}${kms > 0 ? ' · ${brl(paid / kms)}/km' : ''}');
@@ -344,7 +366,8 @@ class DayReport {
       }
     }
     b.writeln('\n**Total do dia: ${brl(totalEarnings)}**'
-        '${bonusTotal > 0 ? ' (corridas ${brl(revenue)} + recompensas ${brl(bonusTotal)})' : ''}');
+        '${extrasTotal > 0 ? ' (corridas ${brl(revenue)}${bonusTotal > 0 ? ' + recompensas ${brl(bonusTotal)}' : ''}'
+            '${cancelFeeTotal > 0 ? ' + taxas de deslocamento ${brl(cancelFeeTotal)}' : ''})' : ''}');
     if (journeyStart != null && journeyEnd != null) {
       b.writeln('Jornada ${hhmm(journeyStart!)}–${hhmm(journeyEnd!)} (${journeyHours.toStringAsFixed(1).replaceAll('.', ',')} h)'
           '${pauses.isEmpty ? '' : ', pausas ${pauses.map((p) => '${hhmm(p.start)}–${hhmm(p.end)} (${p.label})').join(', ')}'}');
@@ -360,7 +383,7 @@ class DayReport {
     final cats = <String>[];
     final pts = <ChartPoint>[];
     for (final p in platforms) {
-      final v = completed.where((o) => o.source.toLowerCase() == p.toLowerCase()).fold(0.0, (a, o) => a + o.netPrice) + bonusOf(p);
+      final v = completed.where((o) => o.source.toLowerCase() == p.toLowerCase()).fold(0.0, (a, o) => a + o.netPrice) + extrasOf(p);
       if (v <= 0) continue;
       cats.add(p);
       pts.add(ChartPoint(cats.length - 1.0, double.parse(v.toStringAsFixed(2)), label: p));
