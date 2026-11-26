@@ -95,7 +95,7 @@ class _ShellState extends State<Shell> {
         child: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),
-        destinations: const [
+        destinations: [
           NavigationDestination(icon: Icon(Icons.history), label: 'Histórico'),
           NavigationDestination(
             icon: Icon(Icons.traffic_outlined),
@@ -115,7 +115,8 @@ class _ShellState extends State<Shell> {
           NavigationDestination(
             icon: Icon(Icons.settings_outlined),
             selectedIcon: Icon(Icons.settings),
-            label: 'Configurações',
+            // Celular: "Configurações" não cabe em 1/5 da largura nem com letra menor
+            label: MediaQuery.of(context).size.width < 420 ? 'Config.' : 'Configurações',
           ),
         ],
       ),

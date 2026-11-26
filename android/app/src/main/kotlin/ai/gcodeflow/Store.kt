@@ -558,6 +558,53 @@ class Store(context: Context) {
             "idlePopupEnabled", "idlePopupMinutes", "idlePopupRepeat",
         )
 
+        private fun isEmptySetting(v: Any?): Boolean = when (v) {
+            null, JSONObject.NULL -> true
+            is String -> v.isBlank() || v == "null" || v == "[]" || v == "{}"
+            is JSONArray -> v.length() == 0
+            is JSONObject -> v.length() == 0
+            else -> false
+        }
+
+        /** Junta mapas (zoneMapsJson) dos dois lados, sem repetir (pelo "id", senão "name", senão o conteúdo). */
+        private fun unionMaps(local: String?, incoming: String): String {
+            val out = try { JSONArray(local ?: "[]") } catch (_: Exception) { JSONArray() }
+            fun key(o: Any?): String = (o as? JSONObject)?.let { j ->
+                j.optString("id").ifBlank { j.optString("name") }.ifBlank { j.toString() }
+            } ?: o.toString()
+            val have = (0 until out.length()).map { key(out.opt(it)) }.toMutableSet()
+            val inc = try { JSONArray(incoming) } catch (_: Exception) { return out.toString() }
+            for (i in 0 until inc.length()) if (have.add(key(inc.opt(i)))) out.put(inc.opt(i))
+            return out.toString()
+        }
+
+        /**
+         * Junta as configurações vindas do outro aparelho/backup em [local] (sem os ajustes próprios do aparelho):
+         * valor vazio nunca apaga valor preenchido (26/11: custos do veículo vazios no celular e preenchidos no tablet);
+         * locais indesejados e mapas são SOMADOS; nos demais campos, com valor dos dois lados, vale o mais recente
+         * ([incomingNewer]). Retorna true se mudou algo.
+         */
+        fun mergeSharedSettings(local: JSONObject, incoming: JSONObject, incomingNewer: Boolean): Boolean {
+            val before = local.toString()
+            for (k in incoming.keys()) {
+                if (k in DEVICE_SETTING_KEYS) continue
+                val inc = incoming.opt(k)
+                if (isEmptySetting(inc)) continue
+                val loc = local.opt(k)
+                when {
+                    k == "blacklistedAddresses" && inc is JSONArray -> {
+                        val out = (loc as? JSONArray) ?: JSONArray()
+                        val have = (0 until out.length()).map { out.optString(it).trim().lowercase() }.toMutableSet()
+                        for (i in 0 until inc.length()) inc.optString(i).trim().let { if (it.isNotEmpty() && have.add(it.lowercase())) out.put(it) }
+                        local.put(k, out)
+                    }
+                    k == "zoneMapsJson" && inc is String -> local.put(k, unionMaps(loc as? String, inc))
+                    isEmptySetting(loc) || incomingNewer -> local.put(k, inc)
+                }
+            }
+            return local.toString() != before
+        }
+
         fun retainHistory(items: List<JSONObject>): JSONArray {
             val out = JSONArray()
             var readOnly = 0
@@ -1894,15 +1941,17 @@ class Store(context: Context) {
      */
     @Synchronized
     fun applySharedSettings(incoming: JSONObject, at: Long): Boolean {
-        if (at <= sharedSettingsAt()) return false
+        val newer = at > sharedSettingsAt()
         val local = JSONObject(prefs.getString("settings_v2", null) ?: settings().toJson())
-        val before = local.toString()
-        for (k in incoming.keys()) if (k !in DEVICE_SETTING_KEYS) local.put(k, incoming.get(k))
+        val changed = mergeSharedSettings(local, incoming, newer)
+        if (!changed && !newer) return false
         val s = Settings.fromJson(local.toString())
         sharedCachedSettings = s
-        prefs.edit().putString("settings_v2", s.toJson()).putLong("shared_settings_at", at).apply()
+        prefs.edit().putString("settings_v2", s.toJson())
+            .apply { if (newer) putLong("shared_settings_at", at) }
+            .apply()
         OfferAccessibilityService.instance?.notifySettingsChanged(s)
-        return JSONObject(s.toJson()).toString() != before
+        return changed
     }
 
     /** Junta prompts salvos (sem repetir). Retorna quantos entraram. */

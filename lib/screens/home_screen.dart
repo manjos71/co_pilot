@@ -492,6 +492,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.merge_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Sincronização Sem Perder Dados (v1.5.6)',
+                  description:
+                      'Ao sincronizar ou restaurar configurações, um valor vazio nunca apaga um preenchido (ex.: custos do veículo vazios no celular não apagam os do tablet), e locais indesejados e mapas dos dois aparelhos são somados. No celular, a aba aparece como "Config." para caber numa linha.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.account_circle_rounded,
                   iconColor: Neon.lime,
                   title: 'Backup na Sua Conta Google (v1.5.5)',
