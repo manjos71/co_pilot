@@ -492,6 +492,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.no_crash_rounded,
+                  iconColor: Neon.cyan,
+                  title: '99: Taxa de Deslocamento no Card Cancelado; Recompensas Não Duplicam (v1.5.15)',
+                  description:
+                      'Cancelamento que a 99 julga justo ("Você cancelou a corrida | Taxa de Deslocamento | +R\$5,00", ou os "Detalhes" '
+                      'da corrida): o valor vai para o PRÓPRIO card da corrida cancelada e entra nos ganhos do dia. Também dá para lançar '
+                      'à mão ao editar o card cancelado. As "recompensas" da Central de ganhos não viram mais card de bônus: já estão no '
+                      'valor de cada corrida (o do card).',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.volunteer_activism_rounded,
                   iconColor: Neon.lime,
                   title: 'Extra / Gorjeta na Corrida (v1.5.12)',
@@ -2249,6 +2260,13 @@ class OfferTile extends StatelessWidget {
                 fontSize: 11.5,
                 fontWeight: FontWeight.w700,
               ),
+            ),
+          ],
+          if (offer.cancelFee > 0) ...[
+            const SizedBox(height: 2),
+            Text(
+              'Taxa de deslocamento +R\$ ${offer.cancelFee.toStringAsFixed(2).replaceAll('.', ',')} (paga no cancelamento, conta nos ganhos)',
+              style: TextStyle(color: Neon.lime, fontSize: 11.5, fontWeight: FontWeight.w700),
             ),
           ],
           if (offer.tip > 0) ...[

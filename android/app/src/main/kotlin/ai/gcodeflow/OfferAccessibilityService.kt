@@ -1731,10 +1731,11 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     val ocrLower = ocrTexts.joinToString(" | ").lowercase()
                                                     track99Finalizar(ocrTexts)
                                                     track99IniciarPin(ocrTexts, OfferParser.lastRejectReason?.startsWith("99: tela de navegação") == true)
-                                                    OfferParser.dayRewards(ocrLower)?.let { (d, mo, v) -> record99Rewards(d, mo, v) }
                                                     if (isCanceledNotice(ocrLower)) {
                                                         mainHandler.post { handleCanceled("99", ocrLower) }
                                                     }
+                                                    OfferParser.cancelFee99(ocrLower)?.let { (at, v) -> record99CancelFee(at, v, false) }
+                                                        ?: OfferParser.cancelScreenFee99(ocrLower)?.let { v -> record99CancelFee(System.currentTimeMillis(), v, true) }
                                                     if (isArrivedScreen(ocrTexts)) {
                                                         mainHandler.post { handleArrivedScreen("99") }
                                                     }
@@ -2877,23 +2878,26 @@ class OfferAccessibilityService : AccessibilityService() {
         } catch (_: Exception) { cb(emptyList()) }
     }
 
-    private var last99Rewards = ""
-    /** Recompensas do dia da 99 (central de ganhos) → card de recompensas do dia. */
-    private fun record99Rewards(day: Int?, month: Int?, value: Double) {
-        val key = "$day/$month/$value"
-        if (key == last99Rewards) return
-        last99Rewards = key
-        val cal = java.util.Calendar.getInstance()
-        if (day != null && month != null) {
-            cal.set(java.util.Calendar.MONTH, month - 1); cal.set(java.util.Calendar.DAY_OF_MONTH, day)
-            if (cal.timeInMillis > System.currentTimeMillis() + 24 * 3600_000L) cal.add(java.util.Calendar.YEAR, -1)
-        }
-        cal.set(java.util.Calendar.HOUR_OF_DAY, 12)
-        ioExecutor.execute {
-            try {
-                if (store.upsertDayRewards("99", cal.timeInMillis, value))
-                    DiagLog.log("GANHOS", "99: recompensas do dia ${day ?: "hoje"}/${month ?: ""} R$ ${"%.2f".format(value)} → card de recompensas")
-            } catch (_: Exception) {}
+    private var last99CancelFeeAt = 0L
+    /**
+     * Taxa de deslocamento paga pela 99 em cancelamento julgado justo (tela do cancelamento ou "Detalhes") → no card
+     * da corrida cancelada, que passa a contar nos ganhos. Postado no main: roda DEPOIS do handleCanceled da mesma
+     * leitura (mesmo ioExecutor de uma thread). As "recompensas" da central de ganhos NÃO viram card: já estão no
+     * valor de cada corrida (26/11).
+     */
+    private fun record99CancelFee(at: Long, value: Double, cancelScreen: Boolean) {
+        val now = System.currentTimeMillis()
+        if (now - last99CancelFeeAt < 15_000L) return
+        last99CancelFeeAt = now
+        mainHandler.post {
+            ioExecutor.execute {
+                try {
+                    store.applyCancelFee("99", at, value, cancelOpen = cancelScreen)?.let { r ->
+                        DiagLog.log("GANHOS", "99: taxa de deslocamento R$ ${"%.2f".format(value)} (${Store.formatDateTime(at)}) → " +
+                            if (r == "aplicada") "no card da corrida cancelada" else "card da corrida cancelada criado (aceite não lido)")
+                    }
+                } catch (_: Exception) {}
+            }
         }
     }
 

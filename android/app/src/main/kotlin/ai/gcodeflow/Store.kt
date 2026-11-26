@@ -911,30 +911,32 @@ class Store(context: Context) {
     }
 
     /**
-     * Card de RECOMPENSAS do dia da plataforma (lido na central de ganhos): cria ou atualiza o valor. [dayMs]: meio-dia
-     * do dia a que se refere. Retorna true se mudou algo.
+     * Taxa de deslocamento que a plataforma paga quando julga o cancelamento justo (99: "Você cancelou a corrida |
+     * Taxa de Deslocamento | +R$5,00", ou "Detalhes" da corrida). Vai no PRÓPRIO card cancelado ("cancelFee", conta nos
+     * ganhos): a aceita cancelada em até 3 h antes de [atMs]. Sem esse card (aceite não lido, 26/11 09:08), cria o card
+     * aceito e cancelado. Uma vez por corrida. Retorna "aplicada", "criada" ou null (já tinha / excluído).
      */
     @Synchronized
-    fun upsertDayRewards(source: String, dayMs: Long, value: Double): Boolean {
-        val cal = java.util.Calendar.getInstance().apply { timeInMillis = dayMs; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }
-        val start = cal.timeInMillis
-        val end = start + 24 * 3600_000L
+    fun applyCancelFee(source: String, atMs: Long, value: Double, cancelOpen: Boolean = false): String? {
+        // Tela "Você cancelou a corrida": a aceita ainda aberta é a cancelada (o aviso pode ter sido ignorado antes)
+        if (cancelOpen) markCanceled(source, atMs, "motorista")
         val arr = JSONArray(prefs.getString("history", "[]"))
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
-            val t = o.optLong("time")
-            if (t < start || t >= end || o.optString("entryType") != "bonus" || !o.optBoolean("autoRewards", false)) continue
-            if (!o.optString("source").equals(source, ignoreCase = true)) continue
-            if (kotlin.math.abs(o.optDouble("price", 0.0) - value) < 0.005) return false
-            o.put("price", value)
+            if (o.optLong("time", 0L) < atMs - 6 * 3600_000L) break
+            if (!o.optString("source", "").equals(source, ignoreCase = true) || !o.optBoolean("accepted", false)) continue
+            val c = if (o.isNull("canceledAt")) 0L else o.optLong("canceledAt", 0L)
+            if (c == 0L || c < atMs - 3 * 3600_000L || c > atMs + 10 * 60_000L) continue
+            if (o.optDouble("cancelFee", 0.0) > 0.0) return null
+            o.put("cancelFee", value)
             saveHistory(arr)
-            return true
+            return "aplicada"
         }
-        val time = minOf(end - 60_000L, maxOf(start + 23 * 3600_000L, System.currentTimeMillis()).coerceAtMost(end - 60_000L))
-        val t = addManualEntry(mapOf("type" to "bonus", "source" to source, "price" to value, "time" to time,
-            "note" to "Recompensas do dia (central de ganhos da $source)"))
-        updateFlag(t, "autoRewards", true)
-        return true
+        if (JSONObject(deletedJson()).has(atMs.toString())) return null
+        addAcceptedWithoutOffer(source, atMs, "cancelamento com taxa", "Corrida cancelada com taxa de deslocamento (aceite não lido)") { card ->
+            card.put("canceledAt", atMs).put("canceledAtText", formatDateTime(atMs)).put("canceledBy", "motorista").put("cancelFee", value)
+        }
+        return "criada"
     }
 
     @Synchronized
@@ -1325,6 +1327,7 @@ class Store(context: Context) {
                 if (m.containsKey(k)) o.put(k, (m[k] as? String)?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
             }
             if (m.containsKey("tip")) setTip(o, num("tip"))
+            if (m.containsKey("cancelFee")) num("cancelFee")?.takeIf { it > 0.0 }?.let { o.put("cancelFee", it) } ?: o.remove("cancelFee")
             for (k in listOf("acceptedAt", "arrivedAt", "tripStartedAt", "tripEndedAt")) {
                 if (!m.containsKey(k)) continue
                 val v = (m[k] as? Number)?.toLong() ?: 0L
@@ -1764,6 +1767,7 @@ class Store(context: Context) {
                 "feePct" to inDriveFeeOf(o, inDriveFee),
                 "feeFromOffer" to (o.has("feePct") && !o.isNull("feePct")),
                 "tip" to o.optDouble("tip", 0.0),
+                "cancelFee" to o.optDouble("cancelFee", 0.0),
                 // + extra/gorjeta, que não paga taxa
                 "netPrice" to o.optDouble("price", 0.0) * (1 - inDriveFeeOf(o, inDriveFee) / 100.0) + o.optDouble("tip", 0.0),
                 "pickupKm" to o.optDouble("pickupKm", 0.0),
@@ -1892,6 +1896,7 @@ class Store(context: Context) {
                             if (localEmpty && o.has(k) && !o.isNull(k)) local.put(k, o.get(k))
                         }
                         if (local.optInt("stopCount", 0) == 0 && o.optInt("stopCount", 0) > 0) local.put("stopCount", o.optInt("stopCount"))
+                        if (local.optDouble("cancelFee", 0.0) <= 0.0 && o.optDouble("cancelFee", 0.0) > 0.0) local.put("cancelFee", o.optDouble("cancelFee"))
                         // Extra/gorjeta lançado em qualquer aparelho: vale a edição mais recente (inclusive a remoção)
                         val remoteTipAt = o.optLong("tipEditedAt", 0L)
                         if (remoteTipAt > local.optLong("tipEditedAt", 0L)) {

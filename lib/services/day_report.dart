@@ -87,10 +87,14 @@ class DayReport {
   double get grossRevenue => completed.fold(0.0, (a, o) => a + o.price);
   double get platformFees => grossRevenue - revenue;
 
-  /// Recompensas/bônus do dia e ganho total (corridas realizadas + recompensas).
-  double get bonusTotal => bonuses.fold(0.0, (a, o) => a + o.price);
+  /// Recompensas/bônus do dia + taxas de deslocamento das corridas canceladas pagas pela plataforma, e ganho total
+  /// (corridas realizadas + recompensas).
+  double get bonusTotal =>
+      bonuses.fold(0.0, (a, o) => a + o.price) + canceled.fold(0.0, (a, o) => a + o.cancelFee);
   double get totalEarnings => revenue + bonusTotal;
-  double bonusOf(String p) => bonuses.where((o) => o.source.toLowerCase() == p.toLowerCase()).fold(0.0, (a, o) => a + o.price);
+  double bonusOf(String p) =>
+      bonuses.where((o) => o.source.toLowerCase() == p.toLowerCase()).fold(0.0, (a, o) => a + o.price) +
+      canceled.where((o) => o.source.toLowerCase() == p.toLowerCase()).fold(0.0, (a, o) => a + o.cancelFee);
 
   /// Custo operacional das corridas realizadas (km da corrida × custo/km das Configurações).
   double get operatingCost => completed.fold(0.0, (a, o) => a + (o.operatingCost ?? 0));

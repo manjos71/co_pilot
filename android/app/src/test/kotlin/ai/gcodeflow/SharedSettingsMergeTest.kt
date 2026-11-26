@@ -8,7 +8,17 @@ import org.junit.Test
 
 /** 26/11: celular com custos vazios e 60 locais indesejados; tablet com custos do C3 e 55 locais. */
 class SharedSettingsMergeTest {
-    private val custos = """{"vehicle":"Citroën C3","fuelPrice":5.79}"""
+    private val custos = """{"vehicle":"Citroën C3","fuelPrice":5.79,"kmPerLiter":7.2}"""
+
+    @Test fun formularioZeradoContaComoVazio() {
+        val zerado = """{"vehicle":"","fuelPrice":0.0,"kmPerLiter":0.0,"showOnOverlay":true,"ownership":"quitado"}"""
+        val tablet = JSONObject().put("costConfigJson", custos)
+        Store.mergeSharedSettings(tablet, JSONObject().put("costConfigJson", zerado), incomingNewer = true)
+        assertEquals(custos, tablet.getString("costConfigJson"))
+        val celular = JSONObject().put("costConfigJson", zerado)
+        assertTrue(Store.mergeSharedSettings(celular, JSONObject().put("costConfigJson", custos), incomingNewer = false))
+        assertEquals(custos, celular.getString("costConfigJson"))
+    }
 
     @Test fun vazioNaoApagaPreenchidoMesmoSendoMaisRecente() {
         val tablet = JSONObject().put("costConfigJson", custos).put("geminiModel", "gemini-flash-lite-latest")

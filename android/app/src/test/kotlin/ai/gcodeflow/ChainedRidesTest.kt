@@ -112,13 +112,20 @@ class ChainedRidesTest {
     }
 }
 
-class DayRewardsTest {
+class CancelFee99Test {
     @Test
-    fun centralDeGanhosDa99() {
-        val r = OfferParser.dayRewards("< central de ganhos | ganhos do dia (22 de nov) | r\$228,74 | inclui r\$44,07 em recompensas | corridas")!!
-        assertEquals(22, r.first); assertEquals(11, r.second); assertEquals(44.07, r.third, 0.001)
-        assertEquals(44.07, OfferParser.dayRewards("inclui rs44,07 em recompernsas")!!.third, 0.001)
-        assertNull(OfferParser.dayRewards("ganhos do dia r\$ 100,00"))
+    fun detalhesDaCorridaCancelada() {
+        val r = OfferParser.cancelFee99("< detalhes | pop | taxa de | desloc. | r\$ | 5,00 | 26/11/2026 09:37 | rua luiz porrio, 415")!!
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = r.first }
+        assertEquals(26, cal.get(java.util.Calendar.DAY_OF_MONTH)); assertEquals(9, cal.get(java.util.Calendar.HOUR_OF_DAY))
+        assertEquals(37, cal.get(java.util.Calendar.MINUTE)); assertEquals(5.0, r.second, 0.001)
+        // Ordem real do OCR no tablet (26/11 17:06): valor depois da data
+        val real = OfferParser.cancelFee99("< detalhes | dod | taxa de | desloc. | gps/ | 26/11/2026 09:37 | rs5,00 | uber | rua luiz porrio, 415")!!
+        assertEquals(5.0, real.second, 0.001); assertEquals(r.first, real.first)
+        assertNull(OfferParser.cancelFee99("você cancelou a corrida | taxa de deslocamento | corrida na boa"))
+        // Tela logo após o cancelamento (26/11 09:18)
+        assertEquals(5.0, OfferParser.cancelScreenFee99("você cancelou a corrida | 9 taxa de deslocamento | + corrida na boa | política de cancelamento | ajuda | confirm | +r\$5,00")!!, 0.001)
+        assertNull(OfferParser.cancelScreenFee99("você cancelou a corrida | política de cancelamento | ajuda"))
     }
 }
 

@@ -683,21 +683,38 @@ object OfferParser {
         return "${m.groupValues[1].replace(".", "")}.${m.groupValues[2]}".toDoubleOrNull()
     }
 
-    private val rewardRe = Regex("""inclui\s*r[s$]\s?(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})\s*em\s*recomp""", RegexOption.IGNORE_CASE)
-    private val earnDayRe = Regex("""ganhos\s+do\s+dia\s*\((\d{1,2})\s+de\s+([a-zç]{3})""", RegexOption.IGNORE_CASE)
-    private val months = listOf("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
+    private val cancelFeeLabelRe = Regex("""taxa\s*de\s*(?:\|\s*)?desloc""", RegexOption.IGNORE_CASE)
+    private val cancelFeeMoneyRe = Regex("""r[s$]\s*(?:\|\s*)?(\d{1,3}),(\d{2})""", RegexOption.IGNORE_CASE)
+    private val detailDateRe = Regex("""(\d{2})/(\d{2})/(\d{4})\s+(\d{2}):(\d{2})""")
+
+    /** Valor da taxa de deslocamento: o OCR não segue a ordem da tela, é o 1º R$ até 140 caracteres depois do rótulo. */
+    private fun cancelFeeValue(joined: String): Double? {
+        val label = cancelFeeLabelRe.find(joined) ?: return null
+        val m = cancelFeeMoneyRe.find(joined.substring(label.range.last + 1).take(140)) ?: return null
+        return "${m.groupValues[1]}.${m.groupValues[2]}".toDoubleOrNull()?.takeIf { it > 0.0 }
+    }
 
     /**
-     * 99 "Central de ganhos": "Ganhos do dia (22 de nov) … Inclui R$44,07 em recompensas". Retorna (dia, mês 1-12 ou
-     * null = hoje, valor) — vira o card de recompensas do dia (22/11 o assistente deu a 99 abaixo do pago).
+     * 99, logo após cancelar com motivo julgado justo: "Você cancelou a corrida | Taxa de Deslocamento | + Corrida na
+     * Boa | Política de cancelamento | Ajuda | Confirm | +R$5,00" (26/11 09:18). Retorna o valor.
      */
-    fun dayRewards(joined: String): Triple<Int?, Int?, Double>? {
-        val m = rewardRe.find(joined) ?: return null
-        val v = "${m.groupValues[1].replace(".", "")}.${m.groupValues[2]}".toDoubleOrNull() ?: return null
-        val d = earnDayRe.find(joined)
-        val day = d?.groupValues?.get(1)?.toIntOrNull()
-        val month = d?.groupValues?.get(2)?.lowercase()?.let { mo -> months.indexOf(mo).takeIf { it >= 0 }?.plus(1) }
-        return Triple(day, month, v)
+    fun cancelScreenFee99(joined: String): Double? {
+        if (!joined.contains("cancelou a corrida", ignoreCase = true)) return null
+        return cancelFeeValue(joined)
+    }
+
+    /**
+     * 99 "Detalhes" da corrida cancelada: "Taxa de Desloc. R$ 5,00" + "26/11/2026 09:37" (26/11 17:06 o OCR trouxe
+     * "Taxa de | Desloc. | GPS/ | 26/11/2026 09:37 | RS5,00"). Retorna (instante da tela, valor). Sem data, null.
+     */
+    fun cancelFee99(joined: String): Pair<Long, Double>? {
+        val v = cancelFeeValue(joined) ?: return null
+        val d = detailDateRe.find(joined) ?: return null
+        val (dd, mm, yyyy, hh, mi) = d.destructured
+        val cal = java.util.Calendar.getInstance().apply {
+            clear(); set(yyyy.toInt(), mm.toInt() - 1, dd.toInt(), hh.toInt(), mi.toInt(), 0)
+        }
+        return cal.timeInMillis to v
     }
 
     /** Nome do passageiro no pedido de PIN ("Digite o PIN de Kel" → "Kel"); null se não houver. */
