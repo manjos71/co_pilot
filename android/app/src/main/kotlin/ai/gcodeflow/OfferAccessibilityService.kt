@@ -417,6 +417,7 @@ class OfferAccessibilityService : AccessibilityService() {
             ScreenshotHelper.ensureFoldersExist(this)
             startMainThreadWatchdog()
             overlay.warmUp()
+            touchWatcher = TouchWatcher(this) { at -> onScreenTouch(at) }.also { it.start() }
             android.util.Log.i("CoPilot", "Serviço de Acessibilidade do Co-Pilot conectado com sucesso!")
         } catch (_: Exception) {}
     }
@@ -848,6 +849,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 }
             }
             if (source.equals("Uber", ignoreCase = true)) {
+                logUberTripScreen(texts)
                 OfferParser.uberDayEarnings(texts)?.let { v ->
                     if (v != lastUberEarnings) {
                         lastUberEarnings = v
@@ -1677,8 +1679,10 @@ class OfferAccessibilityService : AccessibilityService() {
                                                 if (parsedOffer == null) {
                                                     // Tela final da 99: "Valor da corrida | +R$8,40" e depois "Isenção da Taxa99 | +R$10,6" (acréscimo)
                                                     val joinedFinal = ocrTexts.joinToString(" | ")
-                                                    val finalV = Regex("""valor da corrida\s*(?:\|\s*)?\+?\s*R\$\s*(\d+[.,]\d{2})""", RegexOption.IGNORE_CASE)
-                                                        .find(joinedFinal)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
+                                                    // Corrida em dinheiro: "Cobrar do passageiro | R$21,50 | Seus ganhos" (27/11 06:37)
+                                                    val finalV = (Regex("""valor da corrida\s*(?:\|\s*)?\+?\s*R\$\s*(\d+[.,]\d{2})""", RegexOption.IGNORE_CASE).find(joinedFinal)
+                                                        ?: Regex("""cobrar do passageiro\s*(?:\|\s*)?R\$\s*(\d+[.,]\d{2})""", RegexOption.IGNORE_CASE).find(joinedFinal))
+                                                        ?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
                                                     val exemptV = Regex("""isen[cç][aã]o da taxa\s*(?:99)?\s*(?:\|\s*)?\+?\s*R\$\s*(\d+(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE)
                                                         .find(joinedFinal)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
                                                     if (finalV != null || exemptV != null) ioExecutor.execute {
@@ -1734,6 +1738,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     if (isCanceledNotice(ocrLower)) {
                                                         mainHandler.post { handleCanceled("99", ocrLower) }
                                                     }
+                                                    record99RideHistory(OfferParser.rideHistory99(ocrTexts))
                                                     OfferParser.cancelFee99(ocrLower)?.let { (at, v) -> record99CancelFee(at, v, false) }
                                                         ?: OfferParser.cancelScreenFee99(ocrLower)?.let { v -> record99CancelFee(System.currentTimeMillis(), v, true) }
                                                     if (isArrivedScreen(ocrTexts)) {
@@ -1839,8 +1844,16 @@ class OfferAccessibilityService : AccessibilityService() {
     /** Tratamento completo de clique (executa na thread de varredura: acessa nós via IPC). */
     private fun handleClick(source: String, platformKey: String, clickTexts: List<String>, event: AccessibilityEvent) {
         val clickNode = try { event.source } catch (_: Exception) { null }
+        val isUber = source.equals("Uber", ignoreCase = true)
         val isDecline = clickTexts.any { matchesDecline(it) } || (clickNode != null && checkNodeForDecline(clickNode))
-        val isAccept = !isDecline && (clickTexts.any { matchesAccept(it) } || (clickNode != null && checkNodeForAccept(clickNode)))
+        // Uber: só o toque no PRÓPRIO botão de aceitar. O clique no card/X chega com os textos do card inteiro, e o
+        // "Aceitar" do botão no meio deles virava aceite (27/11 10:04, R$ 9,02 recusada no X).
+        val isAccept = !isDecline && if (isUber) isUberAcceptButton(clickTexts, clickNode)
+            else (clickTexts.any { matchesAccept(it) } || (clickNode != null && checkNodeForAccept(clickNode)))
+        if (isUber && (isAccept || isDecline || clickTexts.any { matchesAccept(it) })) {
+            DiagLog.log("UBER-CLIQUE", "${if (isAccept) "aceite" else if (isDecline) "recusa" else "ignorado (não é o botão de aceitar)"}: " +
+                "textos=${clickTexts.joinToString(" | ").take(200)} nó=\"${clickNode?.text ?: clickNode?.contentDescription ?: ""}\"")
+        }
         if (isDecline || isAccept) {
             val actionName = if (isDecline) "Recusar" else "Aceitar"
             android.util.Log.i("CoPilot", "Toque em '$actionName' detectado em $source. Destruindo tarja imediatamente!")
@@ -1912,18 +1925,7 @@ class OfferAccessibilityService : AccessibilityService() {
             return
         }
         if (allClickTexts.any { matchesTripStart(it) }) {
-            val startedAt = System.currentTimeMillis()
-            lastTripStartHandledAt[platformKey] = startedAt
-            lastTripScreenAt[platformKey] = startedAt
-            // Toque em "Iniciar" é sinal forte: se havia corrida iniciada aberta há mais de 2 min, ela terminou
-            val r = store.markTripStartedChained(source, startedAt, "clique", strong = true, passenger = null)
-            val startedItem = r.started
-            if (r.closedPrevious != null) DiagLog.log("FIM", "$source: corrida anterior (${Store.formatDateTime(r.closedPrevious)}) encerrada — a seguinte começou (toque em iniciar)")
-            DiagLog.log("ETAPA", "$source: toque em iniciar → ${if (startedItem != null) "início registrado" else "nenhuma corrida aceita sem início"}")
-            // Reserva: a notificação sai no INÍCIO da corrida (o aceite foi registrado sem notificar)
-            if (startedItem != null && store.isReservation(startedItem)) {
-                notifyAcceptedRide(platformKey, source, startedItem)
-            }
+            onTripStartTap(source, platformKey, System.currentTimeMillis(), "clique")
             return
         }
         if (allClickTexts.any { matchesTripEnd(it) }) {
@@ -1968,6 +1970,16 @@ class OfferAccessibilityService : AccessibilityService() {
                 }
             }
         }
+    }
+
+    /** Uber: o nó tocado é o botão "Aceitar" (texto/descrição dele próprio, ou o evento traz só esse texto). */
+    private fun isUberAcceptButton(clickTexts: List<String>, node: AccessibilityNodeInfo?): Boolean {
+        fun acc(s: String?) = s?.lowercase()?.trim()?.startsWith("aceitar") == true
+        if (node != null && (acc(node.text?.toString()) || acc(node.contentDescription?.toString()))) return true
+        val resId = node?.viewIdResourceName?.lowercase() ?: ""
+        if (resId.contains("button_accept") || resId.contains("btn_accept")) return true
+        val own = clickTexts.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        return own.size == 1 && acc(own[0])
     }
 
     private fun checkNodeForAccept(node: AccessibilityNodeInfo): Boolean {
@@ -2217,6 +2229,10 @@ class OfferAccessibilityService : AccessibilityService() {
             DiagLog.log("inDrive-ACEITE", "aviso ignorado (só a tela confirma): \"${texts.joinToString(" ").trim().take(120)}\"")
             return
         }
+        if (source.equals("Uber", ignoreCase = true)) {
+            DiagLog.log("UBER-CLIQUE", "aviso ignorado (aceite só pelo botão Aceitar): \"${texts.joinToString(" ").trim().take(120)}\"")
+            return
+        }
         if (::overlay.isInitialized && overlay.isShowing(source)) overlay.hide(source)
         lastTripScreenAt[platformKey] = now
         offerDuringTrip[platformKey] = false
@@ -2343,6 +2359,20 @@ class OfferAccessibilityService : AccessibilityService() {
     private val tripTargetPattern = """(?:viagem|corrida|uber\s*\w*|comfort|black|flash|moto|x)\b"""
     private val tripStartRe = Regex("""^(?:iniciar|começar|comecar)\s+""" + tripTargetPattern, RegexOption.IGNORE_CASE)
     private val tripEndRe = Regex("""^(?:finalizar|encerrar|concluir)\s+""" + tripTargetPattern, RegexOption.IGNORE_CASE)
+
+    private fun onTripStartTap(source: String, platformKey: String, startedAt: Long, via: String) {
+        lastTripStartHandledAt[platformKey] = startedAt
+        lastTripScreenAt[platformKey] = startedAt
+        // Toque em "Iniciar" é sinal forte: se havia corrida iniciada aberta há mais de 2 min, ela terminou
+        val r = store.markTripStartedChained(source, startedAt, via, strong = true, passenger = null)
+        val startedItem = r.started
+        if (r.closedPrevious != null) DiagLog.log("FIM", "$source: corrida anterior (${Store.formatDateTime(r.closedPrevious)}) encerrada — a seguinte começou (toque em iniciar)")
+        DiagLog.log("ETAPA", "$source: toque em iniciar ($via) → ${if (startedItem != null) "início registrado" else "nenhuma corrida aceita sem início"}")
+        // Reserva: a notificação sai no INÍCIO da corrida (o aceite foi registrado sem notificar)
+        if (startedItem != null && store.isReservation(startedItem)) {
+            notifyAcceptedRide(platformKey, source, startedItem)
+        }
+    }
 
     private fun matchesTripStart(raw: String): Boolean {
         val s = raw.lowercase().trim()
@@ -2566,6 +2596,9 @@ class OfferAccessibilityService : AccessibilityService() {
             return
         }
 
+        // Uber: aceite só pelo toque no botão "Aceitar" (o último toque podia ser o X da oferta recusada)
+        if (source.equals("Uber", ignoreCase = true)) return
+
         // Transição para a tela "a caminho do embarque" logo após uma oferta = ACEITE.
         // 99: o aceite é um toque em QUALQUER região do card (sem texto "Aceitar") — o instante exato é o do
         // toque que antecedeu a navegação para o embarque.
@@ -2603,14 +2636,18 @@ class OfferAccessibilityService : AccessibilityService() {
         ioExecutor.execute {
             try {
                 if (store.hasActiveAcceptedTrip("99", now)) return@execute
-                val item = price?.let { store.markAccepted("99", it, acceptedAt, "chegue antes de", windowMs = 120_000L + (now - acceptedAt)) }
+                // Card encadeado tocado guardado vale mais que a última oferta só lida (pode ser outra, não tocada)
+                val item = price?.takeIf { store.chainedTap99() == null }?.let { store.markAccepted("99", it, acceptedAt, "chegue antes de", windowMs = 120_000L + (now - acceptedAt)) }
                 if (item != null) {
                     DiagLog.log("99-ACEITE", "\"Chegue antes de\" sem aceite registrado → oferta R$ $price aceita")
                     if (lastOfferIsReservation["99"] == true) store.markReservation(item) else notifyAcceptedRide("99", "99", item)
                     return@execute
                 }
-                store.addAcceptedWithoutOffer("99", now, "chegue antes de", "Corrida aceita sem oferta lida (\"Chegue antes de\" visto) — confira o valor")
-                DiagLog.log("99-ACEITE", "\"Chegue antes de\" sem aceite e sem oferta recente → card criado (valor pela tela final)")
+                val tapped = store.chainedTap99()?.optDouble("price", 0.0)
+                val t = store.addAcceptedWithoutOffer("99", now, "chegue antes de", "Corrida aceita sem oferta lida (\"Chegue antes de\" visto) — confira o valor")
+                if (tapped != null && tapped > 0.0) notifyAcceptedRide("99", "99", t)
+                DiagLog.log("99-ACEITE", if (tapped != null && tapped > 0.0) "\"Chegue antes de\" sem aceite → card encadeado tocado R$ $tapped aceito"
+                    else "\"Chegue antes de\" sem aceite e sem oferta recente → card criado (valor pela tela final)")
             } catch (e: Exception) {
                 android.util.Log.w("CoPilot", "Erro ao registrar aceite 99 (chegue antes de): ${e.message}")
             }
@@ -2878,6 +2915,51 @@ class OfferAccessibilityService : AccessibilityService() {
         } catch (_: Exception) { cb(emptyList()) }
     }
 
+    @Volatile private var lastUberSnapAt = 0L
+    @Volatile private var lastUberSnap = ""
+
+    /**
+     * Diagnóstico: com corrida da Uber aceita e aberta, guarda no diário os textos da tela (quando mudam, no máximo a
+     * cada 15 s). 27/11 a corrida de 08:52 (R$ 54,89, até o Terminal 2) não teve início nem fim reconhecidos e o
+     * diário não tinha o que a Uber mostrou.
+     */
+    private fun logUberTripScreen(texts: List<String>) {
+        val now = System.currentTimeMillis()
+        if (now - lastUberSnapAt < 15_000L) return
+        val snap = texts.take(40).joinToString(" | ").take(700)
+        if (snap.isBlank() || snap == lastUberSnap) return
+        lastUberSnapAt = now
+        lastUberSnap = snap
+        ioExecutor.execute {
+            try { if (store.hasOpenAccepted("Uber", now)) DiagLog.log("UBER-TELA", snap) } catch (_: Exception) {}
+        }
+    }
+
+    /** Pares (horário, valor) do "Histórico de corridas" da 99 vistos uma vez: só valem quando a 2ª leitura confirma. */
+    private val history99Seen = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun record99RideHistory(pairs: List<Pair<Long, Double>>) {
+        if (pairs.isEmpty()) return
+        val now = System.currentTimeMillis()
+        history99Seen.entries.removeIf { now - it.value > 10 * 60_000L }
+        val confirmed = pairs.filter { (at, v) ->
+            val key = "$at/$v"
+            val first = history99Seen.putIfAbsent(key, now)
+            first != null && first > 0L
+        }
+        if (confirmed.isEmpty()) return
+        ioExecutor.execute {
+            for ((at, v) in confirmed) {
+                try {
+                    store.fillPriceFromHistory99(at, v)?.let { t ->
+                        history99Seen["$at/$v"] = -1L // aplicado: não repete
+                        DiagLog.log("HISTORICO", "99: valor R$ ${"%.2f".format(v)} da corrida de ${Store.formatDateTime(at)} (Histórico de corridas da 99) → card ${Store.formatDateTime(t)} sem valor")
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
     private var last99CancelFeeAt = 0L
     /**
      * Taxa de deslocamento paga pela 99 em cancelamento julgado justo (tela do cancelamento ou "Detalhes") → no card
@@ -2978,14 +3060,23 @@ class OfferAccessibilityService : AccessibilityService() {
         mainHandler.post { handle99Finalized(seen) }
     }
 
+    /**
+     * Estado seguinte ao "Finalizar corrida". Fortes (só existem depois do fim): chegada/PIN/embarque da próxima,
+     * avaliação, agradecimento, cobrança em dinheiro. Fracos ("buscando", "solicitações", "corrida aceita"…) só valem
+     * SEM a navegação na tela: 27/11 05:58 o banner do inDrive ("…perder as melhores solicitações") entrou na leitura
+     * da 99 com a navegação ainda aberta e encerrou a corrida da Elisa 4 min antes; a encadeada herdou início e fim
+     * falsos. O "Corrida aceita" da encadeada também aparece com a corrida atual andando.
+     */
     private fun is99AfterFinalizar(texts: List<String>): Boolean {
         if (isArrivedScreen(texts) || isTripEndedScreen(texts, "99") || texts.any { OfferParser.isPinRequest(it) }) return true
         val j = texts.joinToString(" | ").lowercase()
-        return listOf(
-            "iniciar com pin", "por favor, aguarde", "agradecemos", "ótima corrida", "deixe um elogio", "você ganhou", "voce ganhou",
-            "avalie", "como foi", "chegue antes", "corrida aceita", "a caminho do embarque", "buscando", "conectar",
-            "solicitações", "solicitacoes",
-        ).any { j.contains(it) }
+        if (listOf(
+                "iniciar com pin", "por favor, aguarde", "agradecemos", "ótima corrida", "deixe um elogio", "você ganhou", "voce ganhou",
+                "avalie", "como foi", "chegue antes", "a caminho do embarque", "cobrar do passageiro",
+            ).any { j.contains(it) }) return true
+        val navigating = j.contains("km/h") || texts.any { it.trim().lowercase().let { t -> t == "a ir" || t.startsWith("a ir ") } }
+        if (navigating) return false
+        return listOf("corrida aceita", "buscando", "conectar", "solicitações", "solicitacoes").any { j.contains(it) }
     }
 
     private fun handle99Finalized(seenAt: Long) {
@@ -3415,7 +3506,102 @@ class OfferAccessibilityService : AccessibilityService() {
         dismissedUntil.clear()
     }
 
+    private var touchWatcher: TouchWatcher? = null
+    @Volatile private var lastTouch99At = 0L
+
+    /**
+     * Toque na tela (instante, sem posição) com card da 99 visível. Com corrida em andamento, o card tocado fica
+     * guardado como o aceite encadeado (ver [Store.setChainedTap99]); outro card tocado depois o substitui.
+     */
+    /**
+     * Toque na tela (sem posição): a janela que fica em FOCO depois dele diz de quem é o toque — na tela dividida o
+     * Android passa o foco à janela tocada. 99: card da oferta. Uber: botão preto de iniciar/encerrar (a Uber 4.607,
+     * de 26/11, deixou de gerar o clique nesses botões; 27/11 R$ 54,89 sem início nem fim).
+     */
+    private fun onScreenTouch(at: Long) {
+        scanHandler.post {
+            val uberBefore = try { uberTripButtons() } catch (_: Exception) { null }
+            scanHandler.postDelayed({
+                val focused = try { focusedPlatform() } catch (_: Exception) { null }
+                when (focused) {
+                    "99" -> on99Touch(at)
+                    "Uber" -> if (uberBefore != null && (uberBefore.first != null || uberBefore.second != null)) {
+                        scanHandler.postDelayed({ checkUberButtonTap(at, uberBefore) }, 2_000L)
+                    }
+                }
+            }, 350L)
+        }
+    }
+
+    /** Plataforma da janela de app em foco (ou ativa). */
+    private fun focusedPlatform(): String? {
+        val apps = windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+        val w = apps.firstOrNull { it.isFocused } ?: apps.firstOrNull { it.isActive } ?: return null
+        val pkg = w.root?.packageName?.toString() ?: return null
+        return if (isOurApp(pkg)) null else resolveSource(pkg)
+    }
+
+    /** Botões de iniciar/encerrar visíveis na janela da Uber: (início, fim). Null se a Uber não está na tela. */
+    private fun uberTripButtons(): Pair<String?, String?>? {
+        val w = windows.firstOrNull { w ->
+            w.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION &&
+                w.root?.packageName?.toString()?.let { resolveSource(it) == "Uber" } == true
+        } ?: return null
+        val texts = ArrayList<String>()
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 40 || texts.size > 400) return
+            n.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { texts.add(it) }
+            n.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { texts.add(it) }
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+        }
+        walk(w.root, 0)
+        fun slide(t: String, verb: String) = t.lowercase().let { it.startsWith("deslize") && it.contains(verb) }
+        return texts.firstOrNull { matchesTripStart(it) || slide(it, "inici") } to
+            texts.firstOrNull { matchesTripEnd(it) || slide(it, "encerr") || slide(it, "finaliz") }
+    }
+
+    /** Toque na janela da Uber com o botão na tela: se o botão sumiu, o toque foi nele. */
+    private fun checkUberButtonTap(at: Long, before: Pair<String?, String?>) {
+        val after = try { uberTripButtons() } catch (_: Exception) { null } ?: return
+        val (startBtn, endBtn) = before
+        when {
+            startBtn != null && after.first == null -> {
+                if (at - (lastTripStartHandledAt["uber"] ?: 0L) < 10_000L) return // o clique já registrou
+                DiagLog.log("UBER-TOQUE", "toque na janela da Uber com \"$startBtn\" na tela e o botão sumiu → início")
+                onTripStartTap("Uber", "uber", at, "toque")
+            }
+            endBtn != null && after.second == null -> {
+                DiagLog.log("UBER-TOQUE", "toque na janela da Uber com \"$endBtn\" na tela e o botão sumiu → fim")
+                handleTripEndedScreen("Uber", byTap = true)
+            }
+            else -> DiagLog.log("UBER-TOQUE", "toque na janela da Uber com \"${startBtn ?: endBtn}\" na tela, botão continua (não foi nele)")
+        }
+    }
+
+    private fun on99Touch(at: Long) {
+        val seenAt = lastOfferSeenAt["99"] ?: 0L
+        if (at - seenAt > 3_000L) return
+        val offer = lastOffers["99"] ?: return
+        val offerAt = lastOfferTimes["99"] ?: return
+        if (offer.price <= 0.0 || seenAt - offerAt > 90_000L) return
+        if (at - lastTouch99At < 1_500L) return
+        lastTouch99At = at
+        val duringTrip = offerDuringTrip["99"] == true
+        ioExecutor.execute {
+            try {
+                if (duringTrip || store.hasActiveAcceptedTrip("99", at)) {
+                    store.setChainedTap99(offer, offerAt, at)
+                    DiagLog.log("99-TOQUE", "toque com o card R$ ${offer.price} na tela e corrida em andamento → guardado até a próxima corrida aceita")
+                } else {
+                    DiagLog.log("99-TOQUE", "toque com o card R$ ${offer.price} na tela (sem corrida em andamento)")
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
     override fun onDestroy() {
+        touchWatcher?.stop()
+        touchWatcher = null
         watchdogRunning = false
         LinkManager.stop()
         IdleWatcher.stop()

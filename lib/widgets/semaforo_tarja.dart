@@ -17,6 +17,7 @@ class SemaforoTarjaWidget extends StatelessWidget {
     this.onTap,
     this.isBlacklisted = false,
     this.matchedBlacklist,
+    this.feePct = 0,
   });
 
   final String source;
@@ -29,17 +30,23 @@ class SemaforoTarjaWidget extends StatelessWidget {
   final bool isBlacklisted;
   final String? matchedBlacklist;
 
-  double get perKm => price / (totalKm <= 0 ? 0.1 : totalKm);
-  double get perHour => price / ((totalMin <= 0 ? 1 : totalMin) / 60.0);
+  /// Taxa de serviço do inDrive (%): R\$/km e R\$/h avaliam o que fica com o motorista, como a tarja flutuante
+  /// (DecisionEngine.evaluate). Uber e 99: 0.
+  final double feePct;
 
+  double get _keep => 1 - feePct.clamp(0, 50) / 100;
+  double get perKm => price * _keep / (totalKm <= 0 ? 0.1 : totalKm);
+  double get perHour => price * _keep / ((totalMin <= 0 ? 1 : totalMin) / 60.0);
+
+  /// Contraproposta já com a taxa: ofertando este valor, sobra ao motorista o R\$/h mínimo/ideal.
   double get minOfferPrice {
     final totalHours = (totalMin <= 0 ? 1 : totalMin) / 60.0;
-    return config.horaRuim * totalHours;
+    return config.horaRuim * totalHours / _keep;
   }
 
   double get idealOfferPrice {
     final totalHours = (totalMin <= 0 ? 1 : totalMin) / 60.0;
-    return config.horaBom * totalHours;
+    return config.horaBom * totalHours / _keep;
   }
 
   String get formattedDuration {

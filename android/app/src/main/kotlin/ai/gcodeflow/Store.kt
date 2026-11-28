@@ -546,6 +546,7 @@ class Store(context: Context) {
 
         @Volatile
         var sharedCachedSettings: Settings? = null
+        private const val KEY_CHAINED_TAP_99 = "chained_tap_99"
         private const val MAX_HISTORY = 200 // (legado) ver [retainHistory]
         private const val MAX_READ_ONLY = 300 // ofertas só lidas (não aceitas): as mais recentes
         private const val MAX_KEPT = 4000 // corridas aceitas, recompensas e cards manuais: meses de relatório
@@ -976,19 +977,13 @@ class Store(context: Context) {
             }
             // PIN repetido do mesmo passageiro (já iniciado): nada a criar
             if (isRecentStartedSame(arr, source, passenger, atMs)) return StartResult(null, closed, false)
-            // Card completo (km/min/R$ zerados, a preencher): antes faltavam esses campos e a tela do Histórico não abria
-            val offer = Offer(source = source, price = 0.0, pickupKm = 0.0, pickupMin = 0, tripKm = 0.0, tripMin = 0, rating = null)
-            val card = buildHistoryItem(offer, DecisionEngine.evaluate(offer, settings()), atMs, accepted = true)
-                .put("perHour", 0.0).put("hourStatus", "REGULAR")
-                .put("type", "ride").put("auto", true).put("entryType", "offer")
-                .put("price", 0.0).put("accepted", true).put("acceptedAt", atMs).put("acceptedAtText", formatDateTime(atMs))
-                .put("acceptedVia", "PIN sem oferta").put("tripStartedAt", atMs).put("tripStartedAtText", formatDateTime(atMs))
-                .put("tripStartedVia", via).put("passengerName", passenger)
-                .put("note", "Corrida encadeada sem oferta lida (PIN de $passenger) — preencha o valor")
-            val out = JSONArray().put(card)
-            for (i in 0 until arr.length()) out.put(arr.get(i))
-            saveHistory(out)
-            return StartResult(atMs, closed, true)
+            // Card completo (km/min/R$ zerados, a preencher; na 99, o card encadeado tocado, se guardado)
+            val t = addAcceptedWithoutOffer(source, atMs, "PIN sem oferta",
+                "Corrida encadeada sem oferta lida (PIN de $passenger) — preencha o valor") { c ->
+                c.put("tripStartedAt", atMs).put("tripStartedAtText", formatDateTime(atMs))
+                    .put("tripStartedVia", via).put("passengerName", passenger)
+            }
+            return StartResult(t, closed, true)
         }
         target.put("tripStartedAt", atMs).put("tripStartedAtText", formatDateTime(atMs)).put("tripStartedVia", via)
         if (passenger != null) target.put("passengerName", passenger)
@@ -1017,6 +1012,35 @@ class Store(context: Context) {
     }
 
     /**
+     * Valor do "Histórico de corridas" da 99 ([at] = horário da lista ≈ aceite) no card SEM valor (aceite sem oferta lida,
+     * "Solicitações seguidas" — 27/11 cinco cards ficaram com R$ 0): a corrida da 99 aceita entre 3 min antes e 15 min
+     * depois, a mais próxima. Nunca troca um valor já preenchido, e não repete um valor que já está em card próximo.
+     * Retorna o "time" do card preenchido.
+     */
+    @Synchronized
+    fun fillPriceFromHistory99(at: Long, value: Double): Long? {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        var best: JSONObject? = null
+        var bestDist = Long.MAX_VALUE
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (!o.optString("source", "").equals("99", ignoreCase = true) || !o.optBoolean("accepted", false)) continue
+            if (o.optString("entryType", "offer") == "bonus") continue
+            val acc = if (!o.isNull("acceptedAt") && o.optLong("acceptedAt", 0L) > 0L) o.optLong("acceptedAt") else o.optLong("time")
+            if (acc < at - 3 * 60_000L || acc > at + 15 * 60_000L) continue
+            if (kotlin.math.abs(o.optDouble("price", 0.0) - value) < 0.01) return null
+            if (o.optDouble("price", 0.0) > 0.0) continue
+            if (!o.isNull("canceledAt") && o.optLong("canceledAt", 0L) > 0L) continue
+            // Card com início (a corrida feita) antes do duplicado sem início (27/11 07:00 no tablet, 07:03 no celular)
+            val started = !o.isNull("tripStartedAt") && o.optLong("tripStartedAt", 0L) > 0L
+            val d = kotlin.math.abs(acc - at) + if (started) 0L else 60 * 60_000L
+            if (d < bestDist) { best = o; bestDist = d }
+        }
+        val t = best?.optLong("time") ?: return null
+        return if (updateHistoryItem(t, mapOf("price" to value))) t else null
+    }
+
+    /**
      * O "time" identifica o card (edição, cancelamento, sincronização): dois cards no mesmo instante se confundiam
      * (26/11 09:37:00, o card manual e o criado pela taxa de deslocamento — um sumiu na sincronização). Avança 1 ms.
      */
@@ -1029,11 +1053,72 @@ class Store(context: Context) {
         return x
     }
 
+    /**
+     * 99 com corrida em andamento: card da oferta encadeada tocado (aceite). Fica guardado, sem prazo, até a próxima
+     * corrida aceita sem oferta usá-lo ("Chegue antes de", PIN, "Finalizar corrida"); outro toque em card o substitui.
+     */
+    @Synchronized
+    fun setChainedTap99(offer: Offer, offerAt: Long, tapAt: Long) {
+        val o = JSONObject().put("price", offer.price).put("pickupKm", offer.pickupKm).put("pickupMin", offer.pickupMin)
+            .put("tripKm", offer.tripKm).put("tripMin", offer.tripMin).put("rating", offer.rating ?: JSONObject.NULL)
+            .put("pickupAddress", offer.pickupAddress ?: JSONObject.NULL).put("dropoffAddress", offer.dropoffAddress ?: JSONObject.NULL)
+            .put("stopCount", offer.stopCount).put("offerAt", offerAt).put("tapAt", tapAt)
+        prefs.edit().putString(KEY_CHAINED_TAP_99, o.toString()).apply()
+    }
+
+    @Synchronized
+    fun chainedTap99(): JSONObject? = prefs.getString(KEY_CHAINED_TAP_99, null)?.let { try { JSONObject(it) } catch (_: Exception) { null } }
+
+    private fun clearChainedTap99() { prefs.edit().remove(KEY_CHAINED_TAP_99).apply() }
+
+    private class TapUse(val card: JSONObject, val isNew: Boolean, val tapAt: Long)
+
+    /** Consome o card tocado guardado: o card da oferta em [arr] (lida e não aceita) ou um novo com os dados dela. */
+    private fun takeChainedTap99(arr: JSONArray): TapUse? {
+        val b = chainedTap99() ?: return null
+        clearChainedTap99()
+        val price = b.optDouble("price", 0.0)
+        if (price <= 0.0) return null
+        val offerAt = b.optLong("offerAt", 0L)
+        val tapAt = b.optLong("tapAt", 0L)
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (!o.optString("source", "").equals("99", ignoreCase = true) || o.optBoolean("accepted", false)) continue
+            if (o.optString("entryType", "offer") == "bonus") continue
+            val t = o.optLong("time", 0L)
+            if (t < offerAt - 60_000L || t > tapAt + 5_000L) continue
+            if (kotlin.math.abs(o.optDouble("price", 0.0) - price) < 0.15) return TapUse(o, false, tapAt)
+        }
+        fun str(k: String) = if (b.isNull(k)) null else b.optString(k).takeIf { it.isNotBlank() }
+        val offer = Offer(source = "99", price = price, pickupKm = b.optDouble("pickupKm", 0.0), pickupMin = b.optInt("pickupMin", 0),
+            tripKm = b.optDouble("tripKm", 0.0), tripMin = b.optInt("tripMin", 0),
+            rating = if (b.isNull("rating")) null else b.optDouble("rating"),
+            pickupAddress = str("pickupAddress"), dropoffAddress = str("dropoffAddress"), stopCount = b.optInt("stopCount", 0))
+        val card = buildHistoryItem(offer, DecisionEngine.evaluate(offer, settings()), uniqueTime(tapAt), accepted = true)
+            .put("type", "ride").put("auto", true).put("entryType", "offer")
+        return TapUse(card, true, tapAt)
+    }
+
     /** Card de corrida ACEITA cuja oferta não foi lida: valor/km zerados, a preencher (tela final da 99 ou à mão). */
     @Synchronized
     fun addAcceptedWithoutOffer(source: String, acceptedAt: Long, via: String, note: String, extra: (JSONObject) -> Unit = {}): Long {
-        val time = uniqueTime(acceptedAt)
         val arr = JSONArray(prefs.getString("history", "[]"))
+        // 99: card encadeado tocado e guardado — a corrida é ela, com o valor do card
+        val tap = if (source.equals("99", ignoreCase = true)) takeChainedTap99(arr) else null
+        if (tap != null) {
+            val c = tap.card
+            c.put("accepted", true).put("acceptedAt", tap.tapAt).put("acceptedAtText", formatDateTime(tap.tapAt))
+                .put("acceptedVia", "toque no card ($via)")
+                .put("note", "Corrida encadeada: valor do card tocado às ${formatDateTime(tap.tapAt)} ($via)")
+            extra(c)
+            if (tap.isNew) {
+                val out = JSONArray().put(c)
+                for (i in 0 until arr.length()) out.put(arr.get(i))
+                saveHistory(out)
+            } else saveHistory(arr)
+            return c.optLong("time", tap.tapAt)
+        }
+        val time = uniqueTime(acceptedAt)
         val offer = Offer(source = source, price = 0.0, pickupKm = 0.0, pickupMin = 0, tripKm = 0.0, tripMin = 0, rating = null)
         val card = buildHistoryItem(offer, DecisionEngine.evaluate(offer, settings()), time, accepted = true)
             .put("perHour", 0.0).put("hourStatus", "REGULAR")
@@ -1045,6 +1130,20 @@ class Store(context: Context) {
         for (i in 0 until arr.length()) out.put(arr.get(i))
         saveHistory(out)
         return card.optLong("time", acceptedAt)
+    }
+
+    /** A aceita mais recente da plataforma está aberta (sem fim nem cancelamento, aceita há até 3 h)? */
+    @Synchronized
+    fun hasOpenAccepted(source: String, atMs: Long): Boolean {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (!o.optString("source", "").equals(source, ignoreCase = true) || !o.optBoolean("accepted", false)) continue
+            if (o.optString("entryType", "offer") == "bonus") continue
+            val done = { k: String -> !o.isNull(k) && o.optLong(k, 0L) > 0L }
+            return !done("tripEndedAt") && !done("canceledAt") && atMs - o.optLong("time", 0L) <= 3 * 3600_000L
+        }
+        return false
     }
 
     /** Há corrida aceita em curso? Iniciada e sem fim, ou aceita há até 45 min sem início (a caminho do embarque). */
@@ -1265,7 +1364,13 @@ class Store(context: Context) {
             val o = arr.getJSONObject(i)
             if (!o.optString("source", "").equals(source, ignoreCase = true) || !o.optBoolean("accepted", false)) continue
             val ended = if (o.isNull("tripEndedAt")) 0L else o.optLong("tripEndedAt", 0L)
-            if (ended == 0L || atMs - ended > 10 * 60_000L) return null
+            // Encadeada: a próxima já está aceita (sem início) quando a tela final aparece — o valor é da ENCERRADA
+            // (27/11). Iniciada sem fim = a atual, cujo fim ainda vai ser gravado: espera a próxima leitura da tela.
+            if (ended == 0L) {
+                if (!o.isNull("tripStartedAt") && o.optLong("tripStartedAt", 0L) > 0L) return null
+                continue
+            }
+            if (atMs - ended > 10 * 60_000L) return null
             val before = o.toString()
             if (!o.has("listedPrice")) o.put("listedPrice", o.optDouble("price", 0.0))
             finalValue?.let { o.put("finalValue", it) }
@@ -1546,6 +1651,10 @@ class Store(context: Context) {
         }
         if (acceptedTime != null) {
             saveHistory(arr)
+            // O card encadeado tocado foi registrado pelo aviso/tela: não fica guardado para outra corrida
+            if (source.equals("99", ignoreCase = true)) chainedTap99()?.let { b ->
+                if (prices.isEmpty() || prices.any { kotlin.math.abs(b.optDouble("price", 0.0) - it) < 0.15 }) clearChainedTap99()
+            }
         }
         return acceptedTime
     }
@@ -1738,10 +1847,19 @@ class Store(context: Context) {
             if (kotlin.math.abs(current - agreedPrice) < 0.01) return
             if (!o.has("offerPrice") || o.isNull("offerPrice")) o.put("offerPrice", current)
             o.put("price", agreedPrice)
-            val km = o.optDouble("totalKm", 0.0)
-            val min = o.optInt("totalMin", 0)
-            if (km > 0.1) o.put("perKm", agreedPrice / km)
-            if (min > 0) o.put("perHour", agreedPrice / (min / 60.0))
+            // R$/km e R$/h do que fica com o motorista (tarifa − taxa do inDrive), como na oferta (27/11: o valor
+            // combinado era dividido cheio e o card do inDrive mostrava R$/km e R$/h acima do real)
+            val offer = Offer(
+                source = o.optString("source", ""), price = agreedPrice,
+                pickupKm = o.optDouble("pickupKm", 0.0), pickupMin = o.optInt("pickupMin", 0),
+                tripKm = o.optDouble("tripKm", 0.0), tripMin = o.optInt("tripMin", 0),
+                rating = if (o.isNull("rating")) null else o.optDouble("rating"),
+            )
+            val e = DecisionEngine.evaluate(offer, settings(), if (o.has("feePct") && !o.isNull("feePct")) o.optDouble("feePct") else null)
+            o.put("perKm", e.perKm).put("perHour", if (offer.pickupMin + offer.tripMin == 0) 0.0 else e.perHour)
+                .put("kmStatus", e.kmStatus.name).put("hourStatus", e.hourStatus.name).put("score", e.score)
+            // Sem os textos da oferta a reavaliação não vê local indesejado: o roxo fica
+            if (o.optString("overallStatus") != "PURPLE") o.put("overallStatus", e.overallStatus.name).put("verdict", e.verdict.name)
             saveHistory(arr)
             android.util.Log.i("CoPilot", "💰 Valor combinado registrado: R$ $agreedPrice (oferta original R$ $current)")
             return

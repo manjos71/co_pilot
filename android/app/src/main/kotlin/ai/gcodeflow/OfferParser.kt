@@ -476,6 +476,38 @@ object OfferParser {
         return null
     }
 
+    private val cardRateRe = Regex("""R\$\s*(\d+)(?:[.,](\d{1,2}))?\s*/\s*km""", RegexOption.IGNORE_CASE)
+
+    /**
+     * 99 (OCR): vírgula perdida no valor — 27/11 15:15 "RS2100R" (R$ 21,00) lido como R$ 210. O R$/km do próprio card
+     * ("RS305/km" = R$ 3,05) confere: se o valor não bate com ele e o valor ÷ 10 ou ÷ 100 bate, fica o que bate.
+     */
+    private fun fix99PriceByRate(price: Double, joined: String, totalKm: Double): Double {
+        if (totalKm <= 0.1) return price
+        val m = cardRateRe.find(joined) ?: return price
+        var rate = (m.groupValues[1] + if (m.groupValues[2].isNotEmpty()) "." + m.groupValues[2] else "").toDoubleOrNull() ?: return price
+        if (m.groupValues[2].isEmpty() && rate >= 20.0) rate /= 100.0
+        if (rate !in 0.5..15.0) return price
+        fun fits(p: Double) = kotlin.math.abs(p / totalKm - rate) / rate <= 0.15
+        if (fits(price)) return price
+        return listOf(price / 10.0, price / 100.0).firstOrNull { it >= 4.0 && fits(it) } ?: price
+    }
+
+    private val iconDigitTripRe = Regex("""(?<![\d,.])(\d)(\d{2,3})\s*min\s*\((\d+(?:,\d+)?)\s*(km|m)\)""", RegexOption.IGNORE_CASE)
+
+    /**
+     * 99 (OCR): o ícone do trecho vira um dígito colado ao tempo — 27/11 15:15 "917 min (6,3 km)" = 17 min, descartada
+     * como leitura absurda e a corrida ficou com R$ 0. Só tira o dígito quando o tempo sem ele fica coerente com a
+     * distância (3 a 90 km/h) e com ele não fica.
+     */
+    private fun fix99IconDigit(t: String): String = iconDigitTripRe.replace(t) { m ->
+        val (_, rest, dist, unit) = m.destructured
+        val km = (dist.replace(',', '.').toDoubleOrNull() ?: return@replace m.value) / (if (unit.equals("m", true)) 1000.0 else 1.0)
+        fun plausible(min: Int) = min > 0 && (km / (min / 60.0)) in 3.0..90.0
+        val full = (m.groupValues[1] + rest).toInt()
+        if (!plausible(full) && plausible(rest.toInt())) "$rest min ($dist $unit)" else m.value
+    }
+
     fun parse(
         texts: List<String>,
         source: String,
@@ -491,6 +523,7 @@ object OfferParser {
         // OCR (inDrive e 99) costuma ler "R$" como "RS"/"R5" (ex: "RS 10 o Preço justo", "RS7,80")
         val texts = if (source.equals("inDrive", ignoreCase = true) || source.equals("99", ignoreCase = true)) {
             texts.map { t -> t.replace(ocrCurrencyRe) { "R\$ " } }
+                .let { l -> if (source.equals("99", ignoreCase = true)) l.map(::fix99IconDigit) else l }
         } else texts
         val joined = texts.joinToString(" | ")
 
@@ -535,7 +568,7 @@ object OfferParser {
         }
 
         // 2. Extração do Preço da Corrida
-        val price = parsePrice(texts, joined, source) ?: return reject("preço não encontrado")
+        var price = parsePrice(texts, joined, source) ?: return reject("preço não encontrado")
         if (price < 4.0) return reject("preço < R$ 4")
 
         // 3. Extração da Nota do Passageiro
@@ -568,6 +601,8 @@ object OfferParser {
             android.util.Log.w("CoPilot", "Descartando leitura absurda de $source: ${dt.pickupKm}km/${dt.pickupMin}min + ${dt.tripKm}km/${dt.tripMin}min")
             return reject("leitura absurda")
         }
+
+        if (source.equals("99", ignoreCase = true)) price = fix99PriceByRate(price, joined, totalKm)
 
         // 5. Validação de Sanidade e Detecção de Leitura Parcial:
         val calcPerHour = price / (totalMin / 60.0)
@@ -686,6 +721,27 @@ object OfferParser {
     private val cancelFeeLabelRe = Regex("""taxa\s*de\s*(?:\|\s*)?desloc""", RegexOption.IGNORE_CASE)
     private val cancelFeeMoneyRe = Regex("""r[s$]\s*(?:\|\s*)?(\d{1,3}),(\d{2})""", RegexOption.IGNORE_CASE)
     private val detailDateRe = Regex("""(\d{2})/(\d{2})/(\d{4})\s+(\d{2}):(\d{2})""")
+
+    private val historyMoneyRe = Regex("""^\W*r[s$]\s?(\d{1,3}),(\d{2})\b""", RegexOption.IGNORE_CASE)
+
+    /**
+     * 99 "Histórico de corridas": "27/11/2026 06:32 | … | R$14,80 >". O OCR embaralha a ordem (27/11 11:45), então só
+     * vale a leitura com o MESMO número de datas e de valores, casados na ordem em que aparecem. Retorna (instante, valor).
+     */
+    fun rideHistory99(texts: List<String>): List<Pair<Long, Double>> {
+        if (texts.none { it.contains("histórico de corridas", true) || it.contains("historico de corridas", true) }) return emptyList()
+        val dates = texts.mapNotNull { t ->
+            detailDateRe.find(t)?.destructured?.let { (dd, mm, yyyy, hh, mi) ->
+                java.util.Calendar.getInstance().apply { clear(); set(yyyy.toInt(), mm.toInt() - 1, dd.toInt(), hh.toInt(), mi.toInt(), 0) }.timeInMillis
+            }
+        }
+        val values = texts.mapNotNull { t -> historyMoneyRe.find(t.trim())?.let { "${it.groupValues[1]}.${it.groupValues[2]}".toDoubleOrNull() } }
+            .filter { it > 0.0 }
+        if (dates.isEmpty() || dates.size != values.size) return emptyList()
+        // A lista da 99 vem da mais recente para a mais antiga: fora dessa ordem a leitura está embaralhada
+        if (dates.zipWithNext().any { (a, b) -> b >= a }) return emptyList()
+        return dates.zip(values)
+    }
 
     /** Valor da taxa de deslocamento: o OCR não segue a ordem da tela, é o 1º R$ até 140 caracteres depois do rótulo. */
     private fun cancelFeeValue(joined: String): Double? {

@@ -239,3 +239,26 @@ class OpenTripGuardTest {
         assertFalse(Store.hasOpenStartedTrip(arr, "99", min(29)))
     }
 }
+
+class RideHistory99Test {
+    private fun at(h: Int, m: Int) = java.util.Calendar.getInstance().apply { clear(); set(2026, 10, 27, h, m, 0) }.timeInMillis
+
+    @Test
+    fun leituraLimpaCasaDataEValorNaOrdem() {
+        // 27/11 11:45:09 (celular)
+        val texts = listOf("11:45 99 99 •", "Histórico de corridas", "Corridas", "921/11-27/11 v Taxas v", "27/11/2026 06:32",
+            "Entregas", "Ganhos pagos no app", "A Pop", "Taxa Fixa de 0%", "O Pago", "27/11/2026 06:16", "O Avenida André Luiz, Picanço,",
+            "\$1 Ganhos pagos em dinheiro", "GPS 2/2", "Pagamento v", "R\$14,80 >", "Uber", "R\$21,50 >", "34, Jardim Adriana, Guarulhos -")
+        assertEquals(listOf(at(6, 32) to 14.80, at(6, 16) to 21.50), OfferParser.rideHistory99(texts))
+    }
+
+    @Test
+    fun leituraEmbaralhadaNaoCasa() {
+        // 27/11 11:45:06: 1 data reconhecida e 2 valores
+        val texts = listOf("< Histórico de corridas", "27/11/2026 06:32", "2311/2026 07:45", "A Pop Expresso RS14,56", "RS34,40 >", "R\$44,00")
+        assertTrue(OfferParser.rideHistory99(texts).isEmpty())
+        // fora da ordem da lista (mais recente primeiro)
+        assertTrue(OfferParser.rideHistory99(listOf("Histórico de corridas", "27/11/2026 05:36", "27/11/2026 05:57", "R\$26,20 >", "R\$11,30 >")).isEmpty())
+        assertTrue(OfferParser.rideHistory99(listOf("Corridas", "27/11/2026 06:32", "R\$14,80 >")).isEmpty())
+    }
+}

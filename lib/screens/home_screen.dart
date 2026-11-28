@@ -492,6 +492,74 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.price_check_rounded,
+                  iconColor: Neon.lime,
+                  title: '99: Card Lido Mesmo com Ícone e Vírgula Trocados (v1.5.24)',
+                  description:
+                      'O OCR lia o ícone do relógio como um dígito ("917 min" no lugar de 17 min) e perdia a vírgula do valor '
+                      '("R\$ 2100" no lugar de R\$ 21,00). O card era descartado: sem tarja e corrida com R\$ 0 (27/11 15:15). '
+                      'Agora o tempo é conferido com a distância e o valor com o R\$/km do próprio card.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.check_circle_outline_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Uber: Aceite Só pelo Botão Aceitar (v1.5.23)',
+                  description:
+                      'A corrida da Uber só é marcada como aceita pelo toque no próprio botão "Aceitar", na parte de baixo do '
+                      'card. Fechar o card no X, tocar em outra parte dele ou a tela da Uber mudar logo depois não aceitam mais '
+                      '(27/11 10:04, R\$ 9,02 recusada e marcada como aceita). Diário: UBER-CLIQUE.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.ads_click_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Uber: Início e Fim pelo Toque no Botão Preto (v1.5.22)',
+                  description:
+                      'A Uber atualizada (4.607) deixou de avisar o toque em "Iniciar" e "Encerrar". Agora o app vê em qual '
+                      'janela foi o toque: na da Uber, com o botão preto na tela, se o botão some o início ou o fim é '
+                      'registrado. O card guardado da 99 só vale para toque dentro da janela da 99. Diário: UBER-TOQUE.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.add_location_alt_rounded,
+                  iconColor: Neon.lime,
+                  title: '99: Parada do Card Encadeado Preservada (v1.5.21)',
+                  description:
+                      'O card encadeado guardado pelo toque agora leva também o número de paradas da oferta. Assim a parada '
+                      'revelada durante a rota continua indo para a vaga dela no popup, sem trocar o destino.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.touch_app_rounded,
+                  iconColor: Neon.lime,
+                  title: '99: Card Encadeado Tocado Fica Guardado (v1.5.20)',
+                  description:
+                      'Com uma corrida da 99 em andamento, tocar no card da próxima oferta guarda o valor e os endereços dela até a '
+                      'próxima corrida aceita usar ("Chegue antes de", PIN ou "Finalizar corrida"), sem prazo. Tocar em outro card '
+                      'troca o guardado. Antes, a confirmação chegava minutos depois e o card ficava com R\$ 0. O diário registra cada '
+                      'toque visto com card da 99 na tela (99-TOQUE).',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
+                  icon: Icons.fact_check_rounded,
+                  iconColor: Neon.cyan,
+                  title: '99: Fim Sem Falso Positivo; Valor pelo Histórico de Corridas (v1.5.19)',
+                  description:
+                      'O "Finalizar corrida" não é mais dado como deslizado enquanto a navegação continua (um texto do inDrive na '
+                      'tela dividida encerrava a corrida antes e bagunçava a seguinte). Corrida em dinheiro: o valor de "Cobrar do '
+                      'passageiro" entra no card. Corridas aceitas sem oferta lida (Solicitações seguidas) ficavam com R\$ 0: abra o '
+                      '"Histórico de corridas" da 99 e o valor de cada uma é preenchido pelo horário. Encadeadas: o valor final vai '
+                      'para a corrida que terminou, não para a seguinte.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
+                  icon: Icons.format_size_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Valor Legível no Celular; R\$/km e R\$/h do inDrive com a Taxa (v1.5.18)',
+                  description:
+                      'No celular, os selos "Corrida aceita" e do semáforo ficam numa linha acima do valor, que não é mais '
+                      'encolhido. inDrive: a tarja da aba Semáforo e a do detalhe do card, e o valor combinado na contraproposta, '
+                      'calculam R\$/km, R\$/h e as ofertas mínima/ideal com o que fica com você (tarifa − taxa), como a tarja flutuante.',
+                ),
+                const SizedBox(height: 10),
+                _whatsNewItem(
                   icon: Icons.smart_toy_rounded,
                   iconColor: Neon.cyan,
                   title: 'Assistente Soma a Taxa de Deslocamento (v1.5.17)',
@@ -1282,6 +1350,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   price: rec.price,
                   rating: rec.rating,
                   config: cfg,
+                  feePct: rec.feePct,
                 ),
                 const SizedBox(height: 16),
                 Container(
@@ -1808,6 +1877,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               config: _settings.getForApp(_history.first.source),
               isBlacklisted: _history.first.overallStatus == 'PURPLE',
               matchedBlacklist: _history.first.matchedBlacklist,
+              feePct: _history.first.feePct,
             ),
             const SizedBox(height: 12),
             OfferTile(
@@ -2123,11 +2193,58 @@ class OfferTile extends StatelessWidget {
     );
   }
 
+  Widget _acceptedBadge() => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    decoration: BoxDecoration(
+      color: const Color(0xFF15803D).withValues(alpha: Neon.isLight ? 0.14 : 0.3),
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: Neon.isLight ? const Color(0xFF166534) : const Color(0xFF22C55E), width: 1.5),
+      boxShadow: [
+        BoxShadow(
+          color: const Color(0xFF22C55E).withValues(alpha: 0.25),
+          blurRadius: 6,
+          spreadRadius: 1,
+        ),
+      ],
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.check_circle_rounded, size: 13, color: Neon.okGreen),
+        SizedBox(width: 4),
+        Text(
+          'CORRIDA ACEITA',
+          style: TextStyle(
+            color: Neon.okGreen,
+            fontWeight: FontWeight.w900,
+            fontSize: 11,
+            letterSpacing: 0.5,
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _statusBadge(Color statusColor, String statusLabel) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    decoration: BoxDecoration(
+      color: statusColor.withValues(alpha: 0.15),
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: statusColor),
+    ),
+    child: Text(
+      statusLabel,
+      style: TextStyle(color: Neon.semaforoText(offer.overallStatus), fontWeight: FontWeight.w900, fontSize: 12),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final statusColor = Neon.forSemaforo(offer.overallStatus);
     final statusLabel = Neon.labelForSemaforo(offer.overallStatus);
     final timeStr = _formatTime(offer.time);
+    // Celular: os selos dividiam a linha com o valor e o FittedBox encolhia o valor (27/11)
+    final stackBadges = MediaQuery.sizeOf(context).width < 600;
 
     return GestureDetector(
       onLongPress: onLongPress,
@@ -2139,6 +2256,13 @@ class OfferTile extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (stackBadges) ...[
+              Row(children: [
+                if (offer.accepted) ...[_acceptedBadge(), const SizedBox(width: 6)],
+                _statusBadge(statusColor, statusLabel),
+              ]),
+              const SizedBox(height: 8),
+            ],
             Row(
               children: [
                 Expanded(
@@ -2190,53 +2314,11 @@ class OfferTile extends StatelessWidget {
                     ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                if (offer.accepted) ...[
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF15803D).withValues(alpha: Neon.isLight ? 0.14 : 0.3),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: Neon.isLight ? const Color(0xFF166534) : const Color(0xFF22C55E), width: 1.5),
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(0xFF22C55E).withValues(alpha: 0.25),
-                          blurRadius: 6,
-                          spreadRadius: 1,
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.check_circle_rounded, size: 13, color: Neon.okGreen),
-                        SizedBox(width: 4),
-                        Text(
-                          'CORRIDA ACEITA',
-                          style: TextStyle(
-                            color: Neon.okGreen,
-                            fontWeight: FontWeight.w900,
-                            fontSize: 11,
-                            letterSpacing: 0.5,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 6),
+                if (!stackBadges) ...[
+                  const SizedBox(width: 8),
+                  if (offer.accepted) ...[_acceptedBadge(), const SizedBox(width: 6)],
+                  _statusBadge(statusColor, statusLabel),
                 ],
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: statusColor),
-                  ),
-                  child: Text(
-                    statusLabel,
-                    style: TextStyle(color: Neon.semaforoText(offer.overallStatus), fontWeight: FontWeight.w900, fontSize: 12),
-                  ),
-                ),
               ],
             ),
           const SizedBox(height: 10),
