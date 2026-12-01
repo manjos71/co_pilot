@@ -95,6 +95,10 @@ data class Settings(
     val costConfigJson: String? = null,
     /** Ponte de GPS: envia sozinho ao celular ligado o embarque (ao aceitar) e o destino (ao iniciar). */
     val autoGpsBridge: Boolean = false,
+    /** Caminho inverso (sem Android Auto): o celular lê as corridas e o tablet navega e mostra o Street View. */
+    val phoneReadsMode: Boolean = false,
+    /** GPS/Street View abertos neste aparelho: "full" (tela cheia), "split" (tela dividida) ou "popup" (janela). */
+    val gpsWindow: String = "full",
     /** Popup "sem corridas há X min" para enviar um destino de demanda ao GPS do outro aparelho. */
     val idlePopupEnabled: Boolean = false,
     val idlePopupMinutes: Int = 5,
@@ -153,6 +157,8 @@ data class Settings(
         "mapMode" to mapMode,
         "costConfigJson" to costConfigJson,
         "autoGpsBridge" to autoGpsBridge,
+        "phoneReadsMode" to phoneReadsMode,
+        "gpsWindow" to gpsWindow,
         "idlePopupEnabled" to idlePopupEnabled,
         "idlePopupMinutes" to idlePopupMinutes,
         "idlePopupRepeat" to idlePopupRepeat,
@@ -212,6 +218,8 @@ data class Settings(
             .put("mapMode", mapMode)
             .put("costConfigJson", costConfigJson ?: JSONObject.NULL)
             .put("autoGpsBridge", autoGpsBridge)
+            .put("phoneReadsMode", phoneReadsMode)
+            .put("gpsWindow", gpsWindow)
             .put("idlePopupEnabled", idlePopupEnabled)
             .put("idlePopupMinutes", idlePopupMinutes)
             .put("idlePopupRepeat", idlePopupRepeat)
@@ -271,6 +279,8 @@ data class Settings(
                 mapMode = (m["mapMode"] as? String)?.takeIf { it == "map" } ?: "streetview",
                 costConfigJson = (m["costConfigJson"] as? String)?.takeIf { it.isNotBlank() },
                 autoGpsBridge = (m["autoGpsBridge"] as? Boolean) ?: false,
+                phoneReadsMode = (m["phoneReadsMode"] as? Boolean) ?: false,
+                gpsWindow = (m["gpsWindow"] as? String)?.takeIf { it == "split" || it == "popup" } ?: "full",
                 idlePopupEnabled = (m["idlePopupEnabled"] as? Boolean) ?: false,
                 idlePopupMinutes = ((m["idlePopupMinutes"] as? Number)?.toInt() ?: 5).coerceIn(1, 120),
                 idlePopupRepeat = (m["idlePopupRepeat"] as? Boolean) ?: true,
@@ -349,6 +359,8 @@ data class Settings(
                     mapMode = o.optString("mapMode", "streetview").takeIf { it == "map" } ?: "streetview",
                     costConfigJson = if (o.isNull("costConfigJson")) null else o.optString("costConfigJson").takeIf { it.isNotBlank() },
                     autoGpsBridge = o.optBoolean("autoGpsBridge", false),
+                    phoneReadsMode = o.optBoolean("phoneReadsMode", false),
+                    gpsWindow = o.optString("gpsWindow", "full").takeIf { it == "split" || it == "popup" } ?: "full",
                     idlePopupEnabled = o.optBoolean("idlePopupEnabled", false),
                     idlePopupMinutes = o.optInt("idlePopupMinutes", 5).coerceIn(1, 120),
                     idlePopupRepeat = o.optBoolean("idlePopupRepeat", true),
@@ -571,6 +583,7 @@ class Store(context: Context) {
         val DEVICE_SETTING_KEYS = setOf(
             "overlayEnabled", "saveScreenshots", "saveVideos", "customStorageDirUri", "customStorageDirPath",
             "syncMethod", "peerSyncIp", "tabletSplitMode", "linkTransport", "notifMapsTarget", "autoGpsBridge",
+            "phoneReadsMode", "gpsWindow",
             "idlePopupEnabled", "idlePopupMinutes", "idlePopupRepeat",
         )
 
@@ -1243,10 +1256,15 @@ class Store(context: Context) {
             val limit = if (o.optBoolean("reservation", false)) 14 * 24 * 3600_000L else 3 * 3600_000L
             if (age > limit) continue
             val done = { k: String -> o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L }
-            if (done("tripEndedAt") || done("canceledAt")) return null
+            // Uber/99: o pedido de avaliação marca o fim, e o motorista pode cancelar logo depois pela tela de motivo
+            // (28/11: R$ 14,39 ficou realizada e cancelada não contou). Cancelamento do motorista até 10 min após o fim vale.
+            val cancelAfterEnd = by == "motorista" && done("tripEndedAt") && !done("canceledAt") &&
+                atMs - o.optLong("tripEndedAt", 0L) < 10 * 60_000L
+            if (!cancelAfterEnd && (done("tripEndedAt") || done("canceledAt"))) return null
             // Aviso genérico ("ok, corrida cancelada", sem dizer quem) não cancela corrida JÁ INICIADA: 22/11 15:40
             // a 99 mostrou o aviso a 45 m do destino da corrida da Branca, que foi concluída
             if ((by == "desconhecido" || beforePickup) && done("tripStartedAt")) return null
+            if (cancelAfterEnd) o.put("tripEndedAt", JSONObject.NULL).put("tripEndedAtText", JSONObject.NULL)
             o.put("canceledAt", atMs).put("canceledAtText", formatDateTime(atMs)).put("canceledBy", by)
             saveHistory(arr)
             android.util.Log.i("CoPilot", "❌ CANCELAMENTO registrado: $source R$ ${o.optDouble("price", 0.0)} em ${formatDateTime(atMs)} (por $by)")

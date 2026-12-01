@@ -264,6 +264,18 @@ class OfferAccessibilityService : AccessibilityService() {
                 }
                 return
             }
+            if (action == "ai.gcodeflow.GPS_TEST") {
+                // Diagnóstico da janela do GPS: adb shell am broadcast -a ai.gcodeflow.GPS_TEST -p ai.gcodeflow.copilot
+                //   --es address "Av. Paulista, 1000" [--es window popup|split|full] [--es act navigate|streetview]
+                val address = intent.getStringExtra("address") ?: "Avenida Paulista, 1000, São Paulo"
+                val window = intent.getStringExtra("window")
+                val act = intent.getStringExtra("act") ?: "navigate"
+                ioExecutor.execute {
+                    val ok = LinkManager.openLocal(this@OfferAccessibilityService, act, address, window)
+                    DiagLog.log("GPS-JANELA", "teste $act \"$address\" janela=${window ?: "ajuste"} → ${if (ok) "aberto" else "falhou"}")
+                }
+                return
+            }
             if (action == "ai.gcodeflow.RIDE_TEST") {
                 // Diagnóstico: envia ao celular a corrida do histórico com "time" (ou a última com endereços);
                 // com --ez cancel true, manda apagá-la da fila.
@@ -385,6 +397,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 addAction("ai.gcodeflow.NOTIFY_ACCEPTED_ITEM")
                 addAction("ai.gcodeflow.LINK_TEST")
                 addAction("ai.gcodeflow.RIDE_TEST")
+                addAction("ai.gcodeflow.GPS_TEST")
                 addAction("ai.gcodeflow.HISTORY_FIX")
                 addAction("ai.gcodeflow.HISTORY_ADD")
                 addAction("ai.gcodeflow.HISTORY_DELETE")

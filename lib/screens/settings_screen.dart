@@ -1834,8 +1834,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const SizedBox(height: 4),
         Text(
           'Tablet e celular se falam pelo Wi-Fi (mesma rede ou tablet no roteador do celular) ou pelo Bluetooth '
-          '(aparelhos pareados). No Automático, usa o que responder. Endereços enviados abrem o GPS do celular, '
-          'que aparece no Android Auto.',
+          '(aparelhos pareados). No Automático, usa o que responder. No padrão, endereços enviados abrem o GPS do '
+          'celular, que aparece no Android Auto; sem Android Auto, use o caminho inverso (GPS no tablet).',
           style: TextStyle(color: Neon.textDim, fontSize: 12),
         ),
         const SizedBox(height: 8),
@@ -1852,11 +1852,60 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'durante a atual ficam na fila; cancelada, sai da fila. O Street View também abre no celular.',
             style: TextStyle(color: Neon.textDim, fontSize: 11.5),
           ),
-          value: _s.autoGpsBridge && _s.notifMapsTarget == 'peer',
+          value: !_s.phoneReadsMode && _s.autoGpsBridge && _s.notifMapsTarget == 'peer',
           onChanged: (v) => _updateSettings(
-            _s.copyWith(autoGpsBridge: v, notifMapsTarget: v ? 'peer' : 'auto'),
+            _s.copyWith(autoGpsBridge: v, notifMapsTarget: v ? 'peer' : 'auto', phoneReadsMode: false),
           ),
         ),
+        // Caminho inverso, para quem não tem multimídia com Android Auto: o GPS e o Street View ficam no tablet
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          activeTrackColor: Neon.lime,
+          title: Text('Celular lê → tablet navega (sem Android Auto)',
+              style: TextStyle(color: Neon.white, fontSize: 13, fontWeight: FontWeight.w800)),
+          subtitle: Text(
+            'Ligue no CELULAR e no TABLET. As corridas são lidas no celular; ao aceitar, os endereços vão ao '
+            'tablet, que abre o popup com um botão por endereço para o GPS do tablet (em janela pop-up ou tela '
+            'dividida). O Street View também abre no tablet.',
+            style: TextStyle(color: Neon.textDim, fontSize: 11.5),
+          ),
+          value: _s.phoneReadsMode,
+          onChanged: (v) {
+            final tablet = MediaQuery.of(context).size.shortestSide >= 600;
+            _updateSettings(tablet
+                ? _s.copyWith(
+                    phoneReadsMode: v,
+                    autoGpsBridge: false,
+                    notifMapsTarget: v ? 'this' : 'auto',
+                    gpsWindow: v && _s.gpsWindow == 'full' ? 'popup' : null,
+                  )
+                : _s.copyWith(phoneReadsMode: v, autoGpsBridge: v, notifMapsTarget: v ? 'peer' : 'auto'));
+          },
+        ),
+        if (MediaQuery.of(context).size.shortestSide >= 600) ...[
+          const SizedBox(height: 6),
+          Text('GPS e Street View abrem neste tablet em',
+              style: TextStyle(color: Neon.white70, fontSize: 12, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          Wrap(spacing: 8, children: [
+            ChoiceChip(
+              label: const Text('Janela pop-up'),
+              selected: _s.gpsWindow == 'popup',
+              onSelected: (_) => _updateSettings(_s.copyWith(gpsWindow: 'popup')),
+            ),
+            ChoiceChip(
+              label: const Text('Tela dividida'),
+              selected: _s.gpsWindow == 'split',
+              onSelected: (_) => _updateSettings(_s.copyWith(gpsWindow: 'split')),
+            ),
+            ChoiceChip(
+              label: const Text('Tela cheia'),
+              selected: _s.gpsWindow == 'full',
+              onSelected: (_) => _updateSettings(_s.copyWith(gpsWindow: 'full')),
+            ),
+          ]),
+        ],
         const SizedBox(height: 10),
         Text('Conexão entre os aparelhos',
             style: TextStyle(color: Neon.white70, fontSize: 12, fontWeight: FontWeight.w700)),

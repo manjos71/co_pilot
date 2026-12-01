@@ -21,8 +21,13 @@ object AddressButton {
     private var view: TextView? = null
     private var lp: WindowManager.LayoutParams? = null
 
-    fun shouldShow(service: AccessibilityService, store: Store): Boolean =
-        service.resources.configuration.smallestScreenWidthDp >= 600 && store.settings().autoGpsBridge
+    fun shouldShow(service: AccessibilityService, store: Store): Boolean {
+        val s = store.settings()
+        if (!s.autoGpsBridge) return false
+        val tablet = service.resources.configuration.smallestScreenWidthDp >= 600
+        // Caminho inverso: quem lê as corridas é o celular, então o botão fica nele (e some do tablet, que só navega)
+        return if (s.phoneReadsMode) !tablet else tablet
+    }
 
     fun sync(service: AccessibilityService, store: Store, onTap: (x: Int, y: Int) -> Unit) {
         if (shouldShow(service, store)) show(service, onTap) else hide(service)

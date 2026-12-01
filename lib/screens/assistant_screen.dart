@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../bridge.dart';
 import '../services/day_report.dart';
 import '../services/gemini_service.dart';
+import '../services/vehicle_cost.dart';
 import '../theme.dart';
 import '../widgets/chart_view.dart';
 
@@ -596,6 +597,18 @@ class _AssistantScreenState extends State<AssistantScreen> {
   }
 
   static final _varRe = RegExp(r'\{([^{}\n]{1,40})\}');
+  static const _odometroVar = 'odometro';
+
+  /// "Quanto fiz hoje" / "bruto hoje" salvos pedem a leitura do odômetro parcial antes de responder.
+  static bool _isTodayEarningsPrompt(String q) {
+    final l = q.toLowerCase();
+    return l.contains('hoje') && (l.contains('quanto fiz') || l.contains('bruto'));
+  }
+
+  static double? _odometerFrom(String q) {
+    final m = RegExp(r'od[ôo]metro parcial\D{0,3}?(\d+(?:[.,]\d+)?)', caseSensitive: false).firstMatch(q);
+    return m == null ? null : double.tryParse(m.group(1)!.replaceAll(',', '.'));
+  }
 
   /// Prompt com campos variáveis ("combustível a R$ {litro} o litro"): pergunta cada valor (preenchido com o último
   /// usado) e devolve o texto preenchido; null se o motorista cancelar. Sem campos, devolve o próprio texto.
@@ -607,7 +620,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     }
     if (names.isEmpty) return template;
     final last = await Native.getPromptVars();
-    final ctrls = {for (final n in names) n: TextEditingController(text: last[n] ?? '')};
+    final ctrls = {for (final n in names) n: TextEditingController(text: n == _odometroVar ? '' : last[n] ?? '')};
     if (!mounted) return null;
     final ok = await showDialog<bool>(
       context: context,
@@ -629,7 +642,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
                     onSubmitted: (_) {
                       if (i == names.length - 1) Navigator.pop(ctx, true);
                     },
-                    decoration: InputDecoration(labelText: names[i], isDense: true, border: const OutlineInputBorder()),
+                    decoration: InputDecoration(
+                      labelText: names[i] == _odometroVar ? 'Odômetro parcial atual (km)' : names[i],
+                      isDense: true,
+                      border: const OutlineInputBorder(),
+                    ),
                   ),
                 ),
             ],
@@ -643,20 +660,23 @@ class _AssistantScreenState extends State<AssistantScreen> {
     );
     if (ok != true) return null;
     final values = {for (final n in names) n: ctrls[n]!.text.trim()};
-    await Native.savePromptVars({...last, ...values});
+    await Native.savePromptVars({...last, ...values}..remove(_odometroVar));
     return template.replaceAllMapped(_varRe, (m) {
       final v = values[m.group(1)!.trim()];
       return (v == null || v.isEmpty) ? m.group(0)! : v;
     });
   }
 
-  Future<void> _handleSend([String? presetText]) async {
+  Future<void> _handleSend([String? presetText, bool saved = false]) async {
     final query = presetText ?? _inputController.text.trim();
     final hasAttachment = _attachedFilePath != null;
     if (query.isEmpty && !hasAttachment) return;
 
     // Campos variáveis: o favorito guarda o MODELO ({litro}); a mensagem enviada leva os valores
-    final filled = query.isEmpty ? query : await _fillTemplate(query);
+    final template = saved && _isTodayEarningsPrompt(query) && !query.contains('{')
+        ? '$query, odômetro parcial {$_odometroVar} km'
+        : query;
+    final filled = query.isEmpty ? query : await _fillTemplate(template);
     if (filled == null) return;
 
     final promptText = filled.isNotEmpty
@@ -1057,6 +1077,20 @@ class _AssistantScreenState extends State<AssistantScreen> {
           ? '$count corrida(s) ACEITA(S)'
           : 'nenhuma corrida realizada (aceita e finalizada) hoje — ofertas só lidas não contam como ganho';
       buffer.writeln('• Base: $statusDesc · ${totalKm.toStringAsFixed(1)} km · ${totalMin ~/ 60}h ${totalMin % 60}min\n');
+      final odoKm = _odometerFrom(query);
+      if (odoKm != null && odoKm > 0) {
+        final vazioKm = odoKm - totalKm;
+        buffer.writeln('🛣️ **Odômetro parcial:** ${odoKm.toStringAsFixed(1)} km · sem corrida ${vazioKm.toStringAsFixed(1)} km (${(vazioKm / odoKm * 100).toStringAsFixed(0)}%)');
+        final cost = VehicleCostConfig.fromJson(_settings.costConfigJson);
+        if (cost.perKm > 0) {
+          final custo = odoKm * cost.perKm;
+          buffer.writeln('💸 **Custo operacional:** R\$ ${custo.toStringAsFixed(2)} (${odoKm.toStringAsFixed(1)} km × R\$ ${cost.perKm.toStringAsFixed(3)}/km)');
+          buffer.writeln('✅ **Lucro líquido hoje:** R\$ ${(totalFaturado - custo).toStringAsFixed(2)}');
+        } else {
+          buffer.writeln('_Configure os custos do veículo para ver o lucro líquido._');
+        }
+        buffer.writeln();
+      }
 
       if (usingAccepted) {
         buffer.writeln('📋 **Extrato das Corridas Aceitas:**');
@@ -1261,7 +1295,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                           label: Text(p, style: TextStyle(fontSize: 11, color: Neon.white)),
                           backgroundColor: Neon.surfaceHi,
                           side: const BorderSide(color: Color(0xFF15803D)),
-                          onPressed: () => _handleSend(p),
+                          onPressed: () => _handleSend(p, true),
                           deleteIcon: Icon(Icons.close, size: 12, color: Neon.textDim),
                           onDeleted: () => _deletePrompt(p),
                         ),

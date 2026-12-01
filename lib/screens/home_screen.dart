@@ -492,6 +492,39 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.cancel_outlined,
+                  iconColor: Neon.lime,
+                  title: 'Cancelamento Depois do Fim da Corrida (v1.5.26)',
+                  description:
+                      'Quando a Uber ou a 99 registra o fim da corrida e o motorista cancela logo depois, na tela de motivo, '
+                      'o cancelamento agora é gravado e a corrida sai da realizada.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.open_in_new_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Botão Amigão Sobre Outros Apps (v1.5.26)',
+                  description:
+                      'Quando o Amigão sai da frente (ex.: o Waze ou o Maps cobriu a corrida), aparece um botão "Amigão" '
+                      'flutuante. Um toque o traz de volta à tela. Ele some quando o app já está na frente.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.speed_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Assistente: Odômetro Parcial no Quanto Fiz Hoje (v1.5.26)',
+                  description:
+                      'Os prompts salvos de "quanto fiz hoje" e "bruto hoje" perguntam a leitura atual do odômetro parcial. '
+                      'A resposta mostra os km sem corrida, o custo operacional e o lucro líquido do dia.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.tablet_android_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Celular Lê, Tablet Navega (v1.5.25)',
+                  description:
+                      'Nova opção para quem não tem multimídia com Android Auto: as corridas são lidas no celular e os endereços '
+                      'vão ao tablet, que abre o GPS e o Street View em janela pop-up ou tela dividida. Ligue em Configurações → '
+                      'Aparelho Conectado e GPS, no celular e no tablet. O modo de sempre (tablet lê, celular navega) continua o padrão.',
+                ),
+                _whatsNewItem(
                   icon: Icons.price_check_rounded,
                   iconColor: Neon.lime,
                   title: '99: Card Lido Mesmo com Ícone e Vírgula Trocados (v1.5.24)',

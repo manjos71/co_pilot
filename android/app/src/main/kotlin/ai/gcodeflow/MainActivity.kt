@@ -34,6 +34,21 @@ class MainActivity : FlutterActivity() {
         ScreenshotHelper.ensureFoldersExist(this)
     }
 
+    override fun onResume() {
+        super.onResume()
+        AmigaoBubble.refresh(this, visible = false)
+    }
+
+    override fun onPause() {
+        AmigaoBubble.refresh(this, visible = true)
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        AmigaoBubble.refresh(this, visible = false)
+        super.onDestroy()
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_CODE_PICK_IMAGE) {

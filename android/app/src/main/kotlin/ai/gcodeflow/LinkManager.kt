@@ -6,9 +6,11 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothServerSocket
 import android.bluetooth.BluetoothSocket
+import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.util.Log
@@ -193,7 +195,7 @@ object LinkManager {
                 "open" -> {
                     val action = req.optString("action", "navigate")
                     val address = req.optString("address", "")
-                    val opened = openAction(context, action, address)
+                    val opened = openAction(context, action, address, Store(context).settings().gpsWindow)
                     resp.put("ok", opened)
                     Log.i(TAG, "📲 Pedido recebido de $who: $action \"$address\" → ${if (opened) "aberto" else "falhou"}")
                     DiagLog.log("LINK", "recebido $action \"$address\" de $who: ${if (opened) "aberto" else "falhou"}")
@@ -218,8 +220,28 @@ object LinkManager {
      * Abre neste aparelho: "navigate" → GPS padrão (Waze/Google Maps) em navegação; "map" → mapa/Street View.
      * Abrir Activity a partir de segundo plano é permitido porque o app tem a permissão de sobreposição.
      */
-    fun openLocal(context: Context, action: String, address: String): Boolean =
-        openAction(context, if (action == "map") mapAction(context) else action, address)
+    fun openLocal(context: Context, action: String, address: String, window: String? = null): Boolean =
+        openAction(context, if (action == "map") mapAction(context) else action, address, window ?: Store(context).settings().gpsWindow)
+
+    /**
+     * GPS/Street View em janela (Configurações): "popup" = janela livre da Samsung no lado direito; "split" = metade
+     * da tela ao lado do que estiver aberto. Sem suporte do aparelho, o Android abre em tela cheia.
+     */
+    private fun windowOptions(context: Context, intent: Intent, window: String): android.os.Bundle? {
+        if (window != "popup" && window != "split") return null
+        val dm = context.resources.displayMetrics
+        val w = dm.widthPixels
+        val h = dm.heightPixels
+        val land = w >= h
+        val bounds = when {
+            window == "split" && land -> Rect(w / 2, 0, w, h)
+            window == "split" -> Rect(0, h / 2, w, h)
+            land -> Rect((w * 0.42).toInt(), (h * 0.07).toInt(), (w * 0.98).toInt(), (h * 0.95).toInt())
+            else -> Rect((w * 0.03).toInt(), (h * 0.40).toInt(), (w * 0.97).toInt(), (h * 0.96).toInt())
+        }
+        if (window == "split") intent.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+        return ActivityOptions.makeBasic().setLaunchBounds(bounds).toBundle()
+    }
 
     /** Tablet = menor lado da tela ≥ 600dp (configuração do app, não da janela em tela dividida). */
     fun isTablet(context: Context): Boolean =
@@ -232,8 +254,10 @@ object LinkManager {
      */
     fun openMap(context: Context, address: String): Result {
         if (address.isBlank()) return Result(false, "Endereço vazio")
-        val target = Store(context).settings().notifMapsTarget
-        val toPeer = target == "peer" || (target == "auto" && isTablet(context))
+        val s = Store(context).settings()
+        val target = s.notifMapsTarget
+        // Automático: abre no aparelho que navega — o celular no padrão, o tablet no caminho inverso
+        val toPeer = target == "peer" || (target == "auto" && isTablet(context) != s.phoneReadsMode)
         if (toPeer) {
             val r = send(context, "map", address)
             if (r.success || target == "peer") return r
@@ -265,7 +289,7 @@ object LinkManager {
         return out
     }
 
-    private fun openAction(context: Context, action: String, address: String): Boolean {
+    private fun openAction(context: Context, action: String, address: String, window: String = "full"): Boolean {
         if (address.isBlank()) return false
         val enc = Uri.encode(address)
         val gps = Store(context).settings().gpsApp
@@ -300,7 +324,9 @@ object LinkManager {
         for (intent in candidates) {
             try {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
+                val opts = windowOptions(context, intent, window)
+                context.startActivity(intent, opts)
+                if (opts != null) DiagLog.log("GPS-JANELA", "$action aberto em ${if (window == "popup") "janela pop-up" else "tela dividida"} (${intent.`package` ?: "app padrão"})")
                 return true
             } catch (e: android.content.ActivityNotFoundException) {
                 Log.w(TAG, "App não instalado para ${intent.data} (${intent.`package`})")

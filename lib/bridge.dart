@@ -100,6 +100,8 @@ class AppSettings {
     this.mapMode = 'streetview',
     this.costConfigJson,
     this.autoGpsBridge = false,
+    this.phoneReadsMode = false,
+    this.gpsWindow = 'full',
     this.idlePopupEnabled = false,
     this.idlePopupMinutes = 5,
     this.idlePopupRepeat = true,
@@ -141,6 +143,8 @@ class AppSettings {
   final String notifMapsTarget; // Botões de mapa abrem: 'auto' (tablet → celular ligado) | 'this' | 'peer'
   final String mapMode; // Botões de mapa abrem: 'streetview' (imagem da rua) | 'map' (mapa comum)
   final String? costConfigJson; // Custos do veículo (ver services/vehicle_cost.dart)
+  final bool phoneReadsMode; // Caminho inverso: celular lê as corridas, tablet navega (sem Android Auto)
+  final String gpsWindow; // GPS/Street View abrem neste aparelho: 'full' | 'split' | 'popup'
   final bool autoGpsBridge; // Ponte de GPS: envia sozinho embarque (aceite) e destino (início) ao celular ligado
   final bool idlePopupEnabled; // Popup "sem corridas há X min"
   final int idlePopupMinutes;
@@ -208,6 +212,8 @@ class AppSettings {
     String? mapMode,
     String? costConfigJson,
     bool? autoGpsBridge,
+    bool? phoneReadsMode,
+    String? gpsWindow,
     bool? idlePopupEnabled,
     int? idlePopupMinutes,
     bool? idlePopupRepeat,
@@ -249,6 +255,8 @@ class AppSettings {
       mapMode: mapMode ?? this.mapMode,
       costConfigJson: costConfigJson ?? this.costConfigJson,
       autoGpsBridge: autoGpsBridge ?? this.autoGpsBridge,
+      phoneReadsMode: phoneReadsMode ?? this.phoneReadsMode,
+      gpsWindow: gpsWindow ?? this.gpsWindow,
       idlePopupEnabled: idlePopupEnabled ?? this.idlePopupEnabled,
       idlePopupMinutes: idlePopupMinutes ?? this.idlePopupMinutes,
       idlePopupRepeat: idlePopupRepeat ?? this.idlePopupRepeat,
@@ -292,6 +300,8 @@ class AppSettings {
         'mapMode': mapMode,
         'costConfigJson': costConfigJson,
         'autoGpsBridge': autoGpsBridge,
+        'phoneReadsMode': phoneReadsMode,
+        'gpsWindow': gpsWindow,
         'idlePopupEnabled': idlePopupEnabled,
         'idlePopupMinutes': idlePopupMinutes,
         'idlePopupRepeat': idlePopupRepeat,
@@ -340,6 +350,8 @@ class AppSettings {
       mapMode: (m['mapMode'] as String?) == 'map' ? 'map' : 'streetview',
       costConfigJson: m['costConfigJson'] as String?,
       autoGpsBridge: (m['autoGpsBridge'] as bool?) ?? false,
+      phoneReadsMode: (m['phoneReadsMode'] as bool?) ?? false,
+      gpsWindow: (m['gpsWindow'] == 'split' || m['gpsWindow'] == 'popup') ? m['gpsWindow'] as String : 'full',
       idlePopupEnabled: (m['idlePopupEnabled'] as bool?) ?? false,
       idlePopupMinutes: ((m['idlePopupMinutes'] as num?)?.toInt() ?? 5).clamp(1, 120),
       idlePopupRepeat: (m['idlePopupRepeat'] as bool?) ?? true,
