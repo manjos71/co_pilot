@@ -492,6 +492,60 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.location_searching_rounded,
+                  iconColor: Neon.lilac,
+                  title: 'Tarja Roxa Reconhece Endereço Quebrado em Linhas (v1.5.31)',
+                  description:
+                      'Quando a leitura da tela parte o endereço em duas linhas ("Rua Leovergília Rodrigues da" / "Conceição, 331"), '
+                      'a rua do mapa agora é reconhecida. Também valem abreviações (R., Av., Jd.), o nome sem "Rua" na frente e uma letra trocada. '
+                      'O município da regra só barra quando a oferta cita outra cidade (o inDrive nem sempre mostra a cidade).',
+                ),
+                _whatsNewItem(
+                  icon: Icons.sync_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Mapas Sincronizados Aparecem na Hora (v1.5.30)',
+                  description:
+                      'Com a aba Mapas aberta, o que chega pelo "Sincronizar tudo" aparece em até 3 segundos (antes a tela seguia com '
+                      'os mapas antigos e podia salvá-los por cima dos sincronizados). Os mapas ficam na ordem em que foram criados, '
+                      'igual nos dois aparelhos.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.travel_explore_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Mapas: Ruas do Contorno pelo Localizador do Google (v1.5.29)',
+                  description:
+                      'O botão IA dos mapas passa o contorno ponto a ponto no localizador de endereços do próprio Android '
+                      '(dados do Google, os mesmos nomes das ofertas da 99 e da Uber) e guarda só as ruas cujos endereços ficam dentro dele. '
+                      'Não depende mais dos servidores do OpenStreetMap (que ficam só de reserva) e o Gemini não adivinha mais ruas.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.map_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Mapas: Ruas Reais do Contorno e Edições Sincronizadas (v1.5.28)',
+                  description:
+                      'O botão IA dos mapas agora lê as ruas que estão de verdade dentro do contorno, direto do OpenStreetMap, '
+                      'com o município certo (antes o Gemini adivinhava pelos números das coordenadas e trazia ruas de outro bairro). '
+                      'Sem conexão com o OpenStreetMap, a lista do Gemini aparece como estimativa para conferir. '
+                      'No "Sincronizar tudo", o mapa editado (nome, contorno ou ruas) chega ao outro aparelho — vale a edição mais recente.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.card_giftcard_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Recompensas da 99 de Volta no Total do Dia (v1.5.27)',
+                  description:
+                      'Ao abrir a Central de ganhos da 99, o "Inclui R\$ X em recompensas" volta a virar o card de recompensas do dia, '
+                      'só com o que falta para fechar o total da plataforma (sem contar duas vezes o extra que já está no valor de um card). '
+                      'O "quanto fiz hoje" do Assistente soma corridas, recompensas e taxas de deslocamento.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.content_copy_rounded,
+                  iconColor: Neon.lime,
+                  title: '99: Sem Corrida Duplicada no PIN e no Finalizar (v1.5.27)',
+                  description:
+                      'Um segundo PIN lido logo depois do início é a mesma corrida (não cria outro card), e um "Finalizar corrida" '
+                      'visto de novo até 5 min depois do fim só acerta o horário do fim (não inventa corrida com card antigo).',
+                ),
+                _whatsNewItem(
                   icon: Icons.cancel_outlined,
                   iconColor: Neon.lime,
                   title: 'Cancelamento Depois do Fim da Corrida (v1.5.26)',

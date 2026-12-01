@@ -442,6 +442,15 @@ class MainActivity : FlutterActivity() {
                     }.start()
                 }
 
+                "streetsInContour" -> {
+                    val poly = (call.argument<List<List<Number>>>("points") ?: emptyList())
+                        .filter { it.size >= 2 }.map { ContourStreets.Pt(it[0].toDouble(), it[1].toDouble()) }
+                    Thread {
+                        val r = try { ContourStreets.find(this, poly) } catch (_: Exception) { emptyList() }
+                        runOnUiThread { result.success(r) }
+                    }.start()
+                }
+
                 "updateHistoryItem" -> {
                     val time = (call.argument<Number>("time"))?.toLong() ?: 0L
                     val data = call.argument<Map<String, Any?>>("data") ?: emptyMap()

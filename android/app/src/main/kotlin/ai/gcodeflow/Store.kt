@@ -555,6 +555,64 @@ class Store(context: Context) {
             return target to null
         }
 
+        /**
+         * Corrida desta plataforma iniciada há menos de 2 min e ainda aberta: um PIN lido logo depois é dela (30/11 05:10 e
+         * 08:13, o 1º PIN veio sem nome e o 2º, com nome, criava um card encadeado duplicado). Pura, para teste.
+         */
+        fun recentOpenStart(arr: JSONArray, source: String, atMs: Long): JSONObject? {
+            fun done(o: JSONObject, k: String) = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                if (!o.optString("source", "").equals(source, ignoreCase = true) || !o.optBoolean("accepted", false)) continue
+                if (atMs - o.optLong("time", 0L) > 3 * 3600_000L) break
+                if (!done(o, "tripStartedAt") || done(o, "tripEndedAt") || done(o, "canceledAt")) continue
+                if (atMs - o.optLong("tripStartedAt") in 0 until 2 * 60_000L) return o
+            }
+            return null
+        }
+
+        /**
+         * 99 sem corrida aberta: "Finalizar corrida" até 5 min depois de um fim é a MESMA corrida finalizada de novo
+         * (30/11 08:00:50 fim falso ao sair para o WhatsApp; o fim real às 08:02:35 virou um card inventado de R$ 17,70).
+         * Retorna a corrida encerrada mais recente nessa janela. Pura, para teste.
+         */
+        fun recentlyEnded99(arr: JSONArray, atMs: Long): JSONObject? {
+            fun done(o: JSONObject, k: String) = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
+            var best: JSONObject? = null
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                if (!o.optString("source", "").equals("99", ignoreCase = true) || !o.optBoolean("accepted", false)) continue
+                if (o.optString("entryType", "offer") == "bonus" || done(o, "canceledAt") || !done(o, "tripEndedAt")) continue
+                val end = o.optLong("tripEndedAt")
+                if (atMs - end !in 0..5 * 60_000L) continue
+                if (best == null || end > best.optLong("tripEndedAt")) best = o
+            }
+            return best
+        }
+
+        /** Ganhos da 99 em [start, end) como o relatório conta: corridas realizadas + taxas de deslocamento. Pura, para teste. */
+        fun dayRides99(arr: JSONArray, start: Long, end: Long): Double {
+            fun done(o: JSONObject, k: String) = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
+            var sum = 0.0
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val t = o.optLong("time")
+                if (t < start || t >= end || !o.optString("source", "").equals("99", ignoreCase = true)) continue
+                if (o.optString("entryType", "offer") == "bonus" || !o.optBoolean("accepted", false)) continue
+                if (done(o, "canceledAt")) { sum += o.optDouble("cancelFee", 0.0); continue }
+                val realized = done(o, "tripStartedAt") || o.optBoolean("manual", false) || o.optString("acceptedVia") == "print"
+                if (done(o, "tripEndedAt") && realized) sum += o.optDouble("price", 0.0)
+            }
+            return sum
+        }
+
+        /**
+         * Recompensas que faltam no dia: as da central de ganhos, limitadas ao que falta para o total do dia (26/11 parte
+         * do extra já estava no valor final de cards — "Valor da corrida" — e o card inteiro duplicava). Pura, para teste.
+         */
+        fun missingRewards(total: Double, rewards: Double, rides: Double): Double =
+            minOf(rewards, total - rides).coerceAtLeast(0.0).let { Math.round(it * 100) / 100.0 }
+
 
         @Volatile
         var sharedCachedSettings: Settings? = null
@@ -599,22 +657,39 @@ class Store(context: Context) {
         private fun isEmptySetting(k: String, v: Any?): Boolean =
             isEmptySetting(v) || (k == "costConfigJson" && VehicleCost.perKm(v as? String) == null)
 
-        /** Junta mapas (zoneMapsJson) dos dois lados, sem repetir (pelo "id", senão "name", senão o conteúdo). */
-        private fun unionMaps(local: String?, incoming: String): String {
+        /**
+         * Junta mapas (zoneMapsJson) dos dois lados (pelo "id", senão "name", senão o conteúdo): mapa novo é somado;
+         * o mesmo mapa fica com a versão editada por último ("updatedAt"), ou, sem essa data, com a das configurações
+         * mais recentes. Antes a versão recebida era ignorada e a edição não chegava ao outro aparelho (01/12).
+         */
+        private fun unionMaps(local: String?, incoming: String, incomingNewer: Boolean): String {
             val out = try { JSONArray(local ?: "[]") } catch (_: Exception) { JSONArray() }
             fun key(o: Any?): String = (o as? JSONObject)?.let { j ->
                 j.optString("id").ifBlank { j.optString("name") }.ifBlank { j.toString() }
             } ?: o.toString()
-            val have = (0 until out.length()).map { key(out.opt(it)) }.toMutableSet()
+            val index = (0 until out.length()).associateBy { key(out.opt(it)) }.toMutableMap()
             val inc = try { JSONArray(incoming) } catch (_: Exception) { return out.toString() }
-            for (i in 0 until inc.length()) if (have.add(key(inc.opt(i)))) out.put(inc.opt(i))
+            for (i in 0 until inc.length()) {
+                val m = inc.opt(i)
+                val at = index[key(m)]
+                if (at == null) {
+                    index[key(m)] = out.length()
+                    out.put(m)
+                    continue
+                }
+                val locAt = (out.opt(at) as? JSONObject)?.optLong("updatedAt", 0L) ?: 0L
+                val incAt = (m as? JSONObject)?.optLong("updatedAt", 0L) ?: 0L
+                val take = if (locAt > 0L || incAt > 0L) incAt > locAt else incomingNewer
+                if (take) out.put(at, m)
+            }
             return out.toString()
         }
 
         /**
          * Junta as configurações vindas do outro aparelho/backup em [local] (sem os ajustes próprios do aparelho):
          * valor vazio nunca apaga valor preenchido (26/11: custos do veículo vazios no celular e preenchidos no tablet);
-         * locais indesejados e mapas são SOMADOS; nos demais campos, com valor dos dois lados, vale o mais recente
+         * locais indesejados e mapas são SOMADOS (o mesmo mapa: vale a edição mais recente, ver [unionMaps]); nos
+         * demais campos, com valor dos dois lados, vale o mais recente
          * ([incomingNewer]). Retorna true se mudou algo.
          */
         fun mergeSharedSettings(local: JSONObject, incoming: JSONObject, incomingNewer: Boolean): Boolean {
@@ -631,7 +706,7 @@ class Store(context: Context) {
                         for (i in 0 until inc.length()) inc.optString(i).trim().let { if (it.isNotEmpty() && have.add(it.lowercase())) out.put(it) }
                         local.put(k, out)
                     }
-                    k == "zoneMapsJson" && inc is String -> local.put(k, unionMaps(loc as? String, inc))
+                    k == "zoneMapsJson" && inc is String -> local.put(k, unionMaps(loc as? String, inc, incomingNewer))
                     isEmptySetting(k, loc) || incomingNewer -> local.put(k, inc)
                 }
             }
@@ -953,6 +1028,38 @@ class Store(context: Context) {
         return "criada"
     }
 
+    /**
+     * Card de RECOMPENSAS do dia da 99 (central de ganhos): cria, atualiza ou remove (nada falta). [dayMs]: um instante
+     * do dia. Retorna o valor gravado, ou null se nada mudou.
+     */
+    @Synchronized
+    fun upsertDayRewards99(dayMs: Long, total: Double, rewards: Double): Double? {
+        val cal = java.util.Calendar.getInstance().apply {
+            timeInMillis = dayMs; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val start = cal.timeInMillis
+        val end = start + 24 * 3600_000L
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        val value = missingRewards(total, rewards, dayRides99(arr, start, end))
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val t = o.optLong("time")
+            if (t < start || t >= end || o.optString("entryType") != "bonus" || !o.optBoolean("autoRewards", false)) continue
+            if (!o.optString("source").equals("99", ignoreCase = true)) continue
+            if (kotlin.math.abs(o.optDouble("price", 0.0) - value) < 0.005) return null
+            o.put("price", value)
+            saveHistory(arr)
+            return value
+        }
+        if (value <= 0.0) return null
+        val time = (end - 60_000L).coerceAtMost(maxOf(start + 12 * 3600_000L, System.currentTimeMillis()))
+        val t = addManualEntry(mapOf("type" to "bonus", "source" to "99", "price" to value, "time" to time,
+            "note" to "Recompensas do dia (central de ganhos da 99: R$ ${"%.2f".format(rewards)}, total R$ ${"%.2f".format(total)})"))
+        updateFlag(t, "autoRewards", true)
+        return value
+    }
+
     @Synchronized
     private fun updateFlag(time: Long, key: String, v: Any) {
         val arr = JSONArray(prefs.getString("history", "[]"))
@@ -990,6 +1097,10 @@ class Store(context: Context) {
             }
             // PIN repetido do mesmo passageiro (já iniciado): nada a criar
             if (isRecentStartedSame(arr, source, passenger, atMs)) return StartResult(null, closed, false)
+            recentOpenStart(arr, source, atMs)?.let { o ->
+                if (o.optString("passengerName", "").isBlank()) { o.put("passengerName", passenger); saveHistory(arr) }
+                return StartResult(null, closed, false)
+            }
             // Card completo (km/min/R$ zerados, a preencher; na 99, o card encadeado tocado, se guardado)
             val t = addAcceptedWithoutOffer(source, atMs, "PIN sem oferta",
                 "Corrida encadeada sem oferta lida (PIN de $passenger) — preencha o valor") { c ->
@@ -1014,6 +1125,14 @@ class Store(context: Context) {
     fun markFinalized99(atMs: Long, navSince: Long): String {
         if (markTripEnded("99", atMs, onlyStarted = true)) return "realizada"
         if (markTripEnded("99", atMs, onlyStarted = false)) return "inferida"
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        recentlyEnded99(arr, atMs)?.let { o ->
+            val from = if (!o.isNull("tripStartedAt") && o.optLong("tripStartedAt", 0L) > 0L) o.optLong("tripStartedAt") else o.optLong("time")
+            o.put("tripEndedAt", atMs).put("tripEndedAtText", formatDateTime(atMs))
+                .put("actualDurationMin", ((atMs - from) / 60000L).toInt().coerceAtLeast(1))
+            saveHistory(arr)
+            return "repetida"
+        }
         val from = if (navSince in 1 until atMs && atMs - navSince <= 3 * 3600_000L) navSince else atMs
         addAcceptedWithoutOffer("99", from, "inferido: Finalizar sem oferta",
             "Corrida sem oferta lida (\"Finalizar corrida\" visto) — confira o valor") { card ->

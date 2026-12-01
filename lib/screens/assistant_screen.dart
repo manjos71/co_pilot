@@ -975,6 +975,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
     final totalMin = targetList.fold<int>(0, (acc, o) => acc + o.totalMin);
     final totalKm = targetList.fold<double>(0.0, (acc, o) => acc + o.totalKm);
 
+    // Recompensas e taxas de deslocamento também são ganho do dia (como no relatório)
+    final bonusHoje = todayOffers.where((o) => o.isBonus).fold<double>(0.0, (a, o) => a + o.price);
+    final taxasHoje = todayOffers.where((o) => o.isCanceled && !o.isBonus).fold<double>(0.0, (a, o) => a + o.cancelFee);
+    final totalGeral = totalFaturado + bonusHoje + taxasHoje;
+
     final valorHora = totalMin > 0 ? (totalFaturado / (totalMin / 60.0)) : 0.0;
     final valorKm = totalKm > 0 ? (totalFaturado / totalKm) : 0.0;
 
@@ -1072,7 +1077,12 @@ class _AssistantScreenState extends State<AssistantScreen> {
 
       final buffer = StringBuffer();
       buffer.writeln('💰 **Total Faturado Hoje:**\n');
-      buffer.writeln('💵 **TOTAL GERAL: R\$ ${totalFaturado.toStringAsFixed(2)}**');
+      buffer.writeln('💵 **TOTAL GERAL: R\$ ${totalGeral.toStringAsFixed(2)}**');
+      if (bonusHoje > 0 || taxasHoje > 0) {
+        buffer.writeln('• Corridas: R\$ ${totalFaturado.toStringAsFixed(2)}'
+            '${bonusHoje > 0 ? ' · Recompensas: R\$ ${bonusHoje.toStringAsFixed(2)}' : ''}'
+            '${taxasHoje > 0 ? ' · Taxas de deslocamento: R\$ ${taxasHoje.toStringAsFixed(2)}' : ''}');
+      }
       final statusDesc = usingAccepted
           ? '$count corrida(s) ACEITA(S)'
           : 'nenhuma corrida realizada (aceita e finalizada) hoje — ofertas só lidas não contam como ganho';
@@ -1085,7 +1095,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
         if (cost.perKm > 0) {
           final custo = odoKm * cost.perKm;
           buffer.writeln('💸 **Custo operacional:** R\$ ${custo.toStringAsFixed(2)} (${odoKm.toStringAsFixed(1)} km × R\$ ${cost.perKm.toStringAsFixed(3)}/km)');
-          buffer.writeln('✅ **Lucro líquido hoje:** R\$ ${(totalFaturado - custo).toStringAsFixed(2)}');
+          buffer.writeln('✅ **Lucro líquido hoje:** R\$ ${(totalGeral - custo).toStringAsFixed(2)}');
         } else {
           buffer.writeln('_Configure os custos do veículo para ver o lucro líquido._');
         }

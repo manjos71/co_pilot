@@ -98,6 +98,29 @@ class ChainedRidesTest {
     }
 
     @Test
+    fun segundoPinComNomeLogoAposOInicioEhAMesmaCorrida() {
+        // 30/11 05:09:17 PIN sem nome (R$ 17,60); 05:10:32 PIN de Nyckolbe criava um card duplicado de R$ 17,60
+        val arr = JSONArray().put(ride(min(0), 17.6, started = min(2)))
+        val (target, open) = Store.pickTripToStart(arr, "99", min(3), strong = true, passenger = "Nyckolbe")
+        assertNull(target); assertNull(open)
+        assertEquals(17.6, Store.recentOpenStart(arr, "99", min(3))!!.getDouble("price"), 0.0)
+        // Passados 2 min, um PIN de outro nome é a encadeada (regra mantida)
+        assertNull(Store.recentOpenStart(arr, "99", min(5)))
+    }
+
+    @Test
+    fun finalizarRepetidoEhAMesmaCorrida() {
+        // 30/11 07:29 R$ 21,90: fim falso 08:00:50, fim real 08:02:35 → é a mesma (não cria card)
+        val arr = JSONArray()
+            .put(ride(min(36), 17.7, accepted = null))
+            .put(ride(min(0), 21.9, started = min(6), ended = min(31)))
+        assertEquals(21.9, Store.recentlyEnded99(arr, min(33))!!.getDouble("price"), 0.0)
+        // Muito depois do fim, ou corrida cancelada: não é repetição
+        assertNull(Store.recentlyEnded99(arr, min(37)))
+        assertNull(Store.recentlyEnded99(JSONArray().put(ride(min(0), 9.0, started = min(2), ended = min(10), canceled = min(10))), min(11)))
+    }
+
+    @Test
     fun leituras() {
         assertEquals("Kel", OfferParser.pinPassengerName("Digite o PIN de Kel"))
         assertEquals("Áurea", OfferParser.pinPassengerName("Digite o PIN de Áurea"))
@@ -126,6 +149,38 @@ class CancelFee99Test {
         // Tela logo após o cancelamento (26/11 09:18)
         assertEquals(5.0, OfferParser.cancelScreenFee99("você cancelou a corrida | 9 taxa de deslocamento | + corrida na boa | política de cancelamento | ajuda | confirm | +r\$5,00")!!, 0.001)
         assertNull(OfferParser.cancelScreenFee99("você cancelou a corrida | política de cancelamento | ajuda"))
+    }
+}
+
+class DayRewards99Test {
+    @Test
+    fun centralDeGanhosLidaPeloOcr() {
+        // 30/11 12:42 (celular)
+        val ocr = "12:42 | central de ganhos | ganhos do dia (30 de nov) | r\$302,09 | inclui r\$52,54 em recompensas | corridas | r\$302,09 > | entregas"
+        val e = OfferParser.dayEarnings99(ocr)!!
+        assertEquals(30, e.day); assertEquals(11, e.month)
+        assertEquals(302.09, e.total, 0.001); assertEquals(52.54, e.rewards, 0.001)
+        assertNull(OfferParser.dayEarnings99("central de ganhos | corridas | r\$302,09"))
+    }
+
+    @Test
+    fun recompensasSoOQueFalta() {
+        assertEquals(52.54, Store.missingRewards(302.09, 52.54, 248.99), 0.001) // extra fora dos cards: entra inteiro
+        assertEquals(17.80, Store.missingRewards(302.09, 52.54, 284.29), 0.001) // parte já nos cards: só o que falta
+        assertEquals(0.0, Store.missingRewards(302.09, 52.54, 310.0), 0.001)
+    }
+
+    @Test
+    fun somaDoDiaComoORelatorio() {
+        fun card(t: Long, p: Double) = JSONObject().put("time", t).put("source", "99").put("price", p).put("accepted", true)
+        val arr = JSONArray()
+            .put(card(10, 20.0).put("tripStartedAt", 11).put("tripEndedAt", 12))
+            .put(card(20, 15.0).put("tripEndedAt", 22)) // sem início: não realizada
+            .put(card(30, 8.5).put("canceledAt", 31).put("cancelFee", 5.0))
+            .put(card(40, 30.0).put("entryType", "bonus"))
+            .put(card(50, 9.0)) // aceita e não feita
+            .put(card(10_000, 40.0).put("tripStartedAt", 1).put("tripEndedAt", 2)) // outro dia
+        assertEquals(25.0, Store.dayRides99(arr, 0, 1000), 0.001)
     }
 }
 

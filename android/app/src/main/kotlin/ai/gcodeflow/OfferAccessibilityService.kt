@@ -1752,6 +1752,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                                         mainHandler.post { handleCanceled("99", ocrLower) }
                                                     }
                                                     record99RideHistory(OfferParser.rideHistory99(ocrTexts))
+                                                    OfferParser.dayEarnings99(ocrLower)?.let { record99Rewards(it) }
                                                     OfferParser.cancelFee99(ocrLower)?.let { (at, v) -> record99CancelFee(at, v, false) }
                                                         ?: OfferParser.cancelScreenFee99(ocrLower)?.let { v -> record99CancelFee(System.currentTimeMillis(), v, true) }
                                                     if (isArrivedScreen(ocrTexts)) {
@@ -2973,12 +2974,30 @@ class OfferAccessibilityService : AccessibilityService() {
         }
     }
 
+    private var last99RewardsAt = 0L
+    /** Central de ganhos da 99 → card de recompensas do dia com o que falta para o total da plataforma. */
+    private fun record99Rewards(e: OfferParser.DayEarnings99) {
+        val now = System.currentTimeMillis()
+        if (now - last99RewardsAt < 20_000L) return
+        last99RewardsAt = now
+        val cal = java.util.Calendar.getInstance()
+        cal.set(java.util.Calendar.MONTH, e.month - 1); cal.set(java.util.Calendar.DAY_OF_MONTH, e.day)
+        if (cal.timeInMillis > now + 24 * 3600_000L) cal.add(java.util.Calendar.YEAR, -1)
+        ioExecutor.execute {
+            try {
+                store.upsertDayRewards99(cal.timeInMillis, e.total, e.rewards)?.let { v ->
+                    DiagLog.log("GANHOS", "99: central de ganhos ${e.day}/${e.month} total R$ ${"%.2f".format(e.total)}, " +
+                        "recompensas R$ ${"%.2f".format(e.rewards)} → card de recompensas R$ ${"%.2f".format(v)} (o que falta no dia)")
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
     private var last99CancelFeeAt = 0L
     /**
      * Taxa de deslocamento paga pela 99 em cancelamento julgado justo (tela do cancelamento ou "Detalhes") → no card
      * da corrida cancelada, que passa a contar nos ganhos. Postado no main: roda DEPOIS do handleCanceled da mesma
-     * leitura (mesmo ioExecutor de uma thread). As "recompensas" da central de ganhos NÃO viram card: já estão no
-     * valor de cada corrida (26/11).
+     * leitura (mesmo ioExecutor de uma thread).
      */
     private fun record99CancelFee(at: Long, value: Double, cancelScreen: Boolean) {
         val now = System.currentTimeMillis()
@@ -3106,6 +3125,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 DiagLog.log("FIM", "99: \"Finalizar corrida\" deslizado (${Store.formatDateTime(seenAt)}) → " + when (r) {
                     "realizada" -> "corrida REALIZADA"
                     "inferida" -> "corrida aceita sem início visto → REALIZADA (início inferido)"
+                    "repetida" -> "mesma corrida finalizada de novo (fim anterior há até 5 min) → fim atualizado, nenhum card criado"
                     else -> "sem corrida aceita (oferta não lida) → card criado, aceite/início inferidos em ${Store.formatDateTime(if (navSince > 0L) navSince else seenAt)}, valor pela tela final"
                 })
             } catch (e: Exception) {

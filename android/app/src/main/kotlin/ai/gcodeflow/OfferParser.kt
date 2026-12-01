@@ -718,6 +718,27 @@ object OfferParser {
         return "${m.groupValues[1].replace(".", "")}.${m.groupValues[2]}".toDoubleOrNull()
     }
 
+    private val rewardRe = Regex("""inclui\s*r[s$]\s?(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})\s*em\s*recomp""", RegexOption.IGNORE_CASE)
+    private val earnDayRe = Regex("""ganhos\s+do\s+dia\s*\((\d{1,2})\s+de\s+([a-zç]{3})[^)]*\)\s*\|?\s*r[s$]\s?(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})""", RegexOption.IGNORE_CASE)
+    private val months = listOf("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
+
+    data class DayEarnings99(val day: Int, val month: Int, val total: Double, val rewards: Double)
+
+    /**
+     * 99 "Central de ganhos": "Ganhos do dia (30 de nov) | R$302,09 | Inclui R$52,54 em recompensas". O valor das
+     * corridas no histórico é o da oferta, sem o extra das recompensas (30/11: corridas R$ 249 + R$ 52,54 = R$ 302,09).
+     */
+    fun dayEarnings99(joined: String): DayEarnings99? {
+        val r = rewardRe.find(joined) ?: return null
+        val rewards = "${r.groupValues[1].replace(".", "")}.${r.groupValues[2]}".toDoubleOrNull() ?: return null
+        val d = earnDayRe.find(joined) ?: return null
+        val day = d.groupValues[1].toIntOrNull() ?: return null
+        val month = months.indexOf(d.groupValues[2].lowercase()).takeIf { it >= 0 }?.plus(1) ?: return null
+        val total = "${d.groupValues[3].replace(".", "")}.${d.groupValues[4]}".toDoubleOrNull() ?: return null
+        if (rewards > total) return null
+        return DayEarnings99(day, month, total, rewards)
+    }
+
     private val cancelFeeLabelRe = Regex("""taxa\s*de\s*(?:\|\s*)?desloc""", RegexOption.IGNORE_CASE)
     private val cancelFeeMoneyRe = Regex("""r[s$]\s*(?:\|\s*)?(\d{1,3}),(\d{2})""", RegexOption.IGNORE_CASE)
     private val detailDateRe = Regex("""(\d{2})/(\d{2})/(\d{4})\s+(\d{2}):(\d{2})""")

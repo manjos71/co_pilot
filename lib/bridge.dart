@@ -754,6 +754,16 @@ class Native {
   static Future<bool> openLocal(String action, String address) async =>
       (await _channel.invokeMethod<bool>('openLocal', {'action': action, 'address': address})) ?? false;
 
+  /// Ruas dentro do contorno pelo localizador de endereços do Android: lista de {street, city}.
+  static Future<List<Map<String, String>>> streetsInContour(List<List<double>> points) async {
+    final l = await _channel.invokeMethod<List<dynamic>>('streetsInContour', {'points': points}) ?? const [];
+    return l
+        .whereType<Map>()
+        .map((m) => {'street': '${m['street'] ?? ''}', 'city': '${m['city'] ?? ''}'})
+        .where((m) => m['street']!.isNotEmpty)
+        .toList();
+  }
+
   /// Edita um card do histórico (recalcula R\$/km, R\$/hora e semáforo).
   static Future<bool> updateHistoryItem(int time, Map<String, dynamic> data) async =>
       (await _channel.invokeMethod<bool>('updateHistoryItem', {'time': time, 'data': data})) ?? false;

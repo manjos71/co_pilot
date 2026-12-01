@@ -45,6 +45,42 @@ class SharedSettingsMergeTest {
         assertEquals(2, JSONArray(a.getString("zoneMapsJson")).length())
     }
 
+    private fun maps(vararg m: JSONObject) = JSONObject().put("zoneMapsJson", JSONArray().apply { m.forEach { put(it) } }.toString())
+    private fun zona(id: String, name: String, pts: Int, updatedAt: Long = 0L) = JSONObject().put("id", id).put("name", name)
+        .put("polygonPoints", JSONArray().apply { repeat(pts) { put(JSONObject().put("lat", -23.44).put("lng", -46.54)) } })
+        .apply { if (updatedAt > 0L) put("updatedAt", updatedAt) }
+    private fun mapa(s: JSONObject, i: Int) = JSONArray(s.getString("zoneMapsJson")).getJSONObject(i)
+
+    /** 01/12: o "Crepúsculo" editado no tablet continuava "Mapa 5" sem contorno no celular depois de sincronizar. */
+    @Test fun mapaEditadoChegaAoOutroAparelho() {
+        val celular = maps(zona("m5", "Mapa 5", 0), zona("m1", "Morros", 5))
+        val tablet = maps(zona("m5", "Crepúsculo", 4), zona("m1", "Morros", 5))
+        assertTrue(Store.mergeSharedSettings(celular, tablet, incomingNewer = true))
+        assertEquals("Crepúsculo", mapa(celular, 0).getString("name"))
+        assertEquals(4, mapa(celular, 0).getJSONArray("polygonPoints").length())
+        assertEquals("Morros", mapa(celular, 1).getString("name"))
+    }
+
+    @Test fun semDataDeEdicaoValeAConfiguracaoMaisRecente() {
+        val tablet = maps(zona("m5", "Crepúsculo", 4))
+        Store.mergeSharedSettings(tablet, maps(zona("m5", "Mapa 5", 0)), incomingNewer = false)
+        assertEquals("Crepúsculo", mapa(tablet, 0).getString("name"))
+    }
+
+    @Test fun mesmoMapaValeAEdicaoMaisRecente() {
+        val celular = maps(zona("m5", "Celular", 3, updatedAt = 2_000L), zona("m6", "Outro", 3, updatedAt = 1_000L))
+        val tablet = maps(zona("m5", "Tablet", 4, updatedAt = 1_000L), zona("m6", "Outro editado", 4, updatedAt = 3_000L),
+            zona("m7", "Novo", 3))
+        Store.mergeSharedSettings(celular, tablet, incomingNewer = true)
+        assertEquals("Celular", mapa(celular, 0).getString("name")) // editado por último no celular: fica
+        assertEquals("Outro editado", mapa(celular, 1).getString("name"))
+        assertEquals("Novo", mapa(celular, 2).getString("name"))
+        // Editado com a versão nova vence o antigo sem data, mesmo com configurações mais antigas
+        val antigo = maps(zona("m5", "Antigo", 0))
+        Store.mergeSharedSettings(antigo, maps(zona("m5", "Editado", 4, updatedAt = 5_000L)), incomingNewer = false)
+        assertEquals("Editado", mapa(antigo, 0).getString("name"))
+    }
+
     @Test fun ajustesDoAparelhoNaoViajam() {
         val tablet = JSONObject().put("tabletSplitMode", true).put("autoGpsBridge", true)
         Store.mergeSharedSettings(tablet, JSONObject().put("tabletSplitMode", false).put("autoGpsBridge", false), incomingNewer = true)

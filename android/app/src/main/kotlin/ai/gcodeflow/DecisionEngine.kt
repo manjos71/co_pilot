@@ -126,7 +126,7 @@ object DecisionEngine {
             // Normaliza os textos UMA vez (antes era refeito para cada regra x texto)
             val normTexts = offer.rawTexts.map { normalizeForSearch(it) }
             for (rule in activeRules) {
-                if (normTexts.any { rule.matchesNormalized(it) }) {
+                if (rule.matchesOffer(normTexts)) {
                     matchedBlacklist = rule.displayDescription()
                     break
                 }
@@ -303,51 +303,104 @@ data class AddressRule(
 
     fun matches(rawText: String): Boolean = matchesNormalized(DecisionEngine.normalizeForSearch(rawText))
 
-    fun matchesNormalized(normRaw: String): Boolean {
-        if (normStreet.length < 2) {
-            return false
-        }
-        // Pré-filtro barato antes da regex
-        if (!normRaw.contains(normStreet, ignoreCase = true)) {
-            return false
-        }
-        if (!streetPattern.containsMatchIn(normRaw)) {
-            return false
-        }
+    fun matchesNormalized(normRaw: String): Boolean = matchesOffer(listOf(normRaw))
 
-        // Se tiver município definido (&), a oferta bruta deve conter também o município
-        if (!city.isNullOrBlank()) {
-            val normCity = this.normCity ?: ""
-            if (normCity.length >= 3 && !normRaw.contains(normCity)) {
-                return false
+    /**
+     * A oferta (textos já normalizados) cai nesta regra? A rua e o número são procurados linha a linha; o município,
+     * na oferta inteira, e só reprova quando a oferta cita OUTRA cidade. Nome com abreviação (R., Av.) ou uma letra
+     * trocada também vale.
+     */
+    fun matchesOffer(normTexts: List<String>): Boolean {
+        if (normStreet.length < 2) return false
+        var hit = false
+        // O OCR quebra o endereço em linhas ("Rua Leovergília Rodrigues da" / "Conceição, 331"): procura também no
+        // texto juntado (inDrive no tablet, 01/12 — a tarja roxa não subia)
+        val lines = if (normTexts.size > 1) normTexts + normTexts.joinToString(" ") else normTexts
+        for (line in lines) {
+            val end = streetEnd(line) ?: continue
+            if (operator.isNullOrBlank() || number == null) { hit = true; break }
+            val n = numberAfterStreetRegex.find(line.substring(end))?.groupValues?.get(1)?.toIntOrNull()
+            val ok = n == null || when (operator) {
+                "<" -> n < number
+                "<=" -> n <= number
+                ">" -> n > number
+                ">=" -> n >= number
+                else -> true
             }
+            if (ok) { hit = true; break }
         }
-
-        // Se não tiver operador numérico, bloqueia todos os números do logradouro
-        if (operator.isNullOrBlank() || number == null) {
-            return true
-        }
-
-        val extractedNum = extractStreetNumber(normRaw, normStreet) ?: return true
-
-        return when (operator) {
-            "<" -> extractedNum < number
-            "<=" -> extractedNum <= number
-            ">" -> extractedNum > number
-            ">=" -> extractedNum >= number
-            else -> true
-        }
+        if (!hit) return false
+        val c = normCity
+        if (c.isNullOrBlank() || c.length < 3) return true
+        val all = normTexts.joinToString(" \n ")
+        if (all.contains(c)) return true
+        val cited = stateCityRegex.findAll(all).map { it.groupValues[1].trim() }.toList()
+        return cited.isEmpty() || cited.any { it.endsWith(c) }
     }
 
-    private fun extractStreetNumber(rawText: String, @Suppress("UNUSED_PARAMETER") streetNorm: String): Int? {
-        val match = wordPattern.find(rawText) ?: return null
-        val afterStreet = rawText.substring(match.range.last + 1)
-        // Busca padrão de número logo após a rua (ex: ", 2392" ou " 113" ou " nº 450")
-        val numMatch = numberAfterStreetRegex.find(afterStreet)
-        return numMatch?.groupValues?.get(1)?.toIntOrNull()
+    /** Onde termina o nome da rua na linha: nome exato; senão (regra "contém") com abreviação ou uma letra trocada. */
+    private fun streetEnd(line: String): Int? {
+        if (line.contains(normStreet)) streetPattern.find(line)?.let { return it.range.last + 1 }
+        if (isExact) return null
+        return fuzzyEnd(line, ruleTokens) ?: ruleTokensNoType?.let { fuzzyEnd(line, it) }
+    }
+
+    private val ruleTokens: List<String> by lazy { tokenRegex.findAll(normStreet).map { canonical(it.value) }.toList() }
+    private val ruleTokensNoType: List<String>? by lazy {
+        ruleTokens.takeIf { it.size >= 3 && it.first() in streetTypes }?.drop(1)
+    }
+
+    private fun fuzzyEnd(line: String, rule: List<String>): Int? {
+        if (rule.isEmpty()) return null
+        val toks = tokenRegex.findAll(line).toList()
+        val budget = if (rule.sumOf { it.length } >= 15) 2 else 1
+        for (i in 0..toks.size - rule.size) {
+            var edits = 0
+            var ok = true
+            for (k in rule.indices) {
+                val t = canonical(toks[i + k].value)
+                val r = rule[k]
+                if (t == r) continue
+                if (t.length >= 5 && r.length >= 5 && oneEditApart(t, r)) { edits++; if (edits > budget) { ok = false; break } }
+                else { ok = false; break }
+            }
+            if (ok) return toks[i + rule.size - 1].range.last + 1
+        }
+        return null
     }
 
     companion object {
+        private val tokenRegex = Regex("[a-z0-9]+")
+        private val stateCityRegex = Regex("""([a-z][a-z ]{2,40}?)\s*[-–,/]\s*sp\b""")
+        private val streetTypes = setOf("rua", "avenida", "travessa", "alameda", "estrada", "viela", "praca", "rodovia", "largo")
+        private val abbreviations = mapOf(
+            "r" to "rua", "av" to "avenida", "avda" to "avenida", "tv" to "travessa", "trav" to "travessa",
+            "al" to "alameda", "est" to "estrada", "estr" to "estrada", "pca" to "praca", "pc" to "praca",
+            "rod" to "rodovia", "lgo" to "largo", "dr" to "doutor", "prof" to "professor", "sta" to "santa",
+            "sto" to "santo", "pe" to "padre", "cel" to "coronel", "gen" to "general", "eng" to "engenheiro",
+            "jd" to "jardim", "jardim" to "jardim", "vl" to "vila", "pres" to "presidente", "dep" to "deputado",
+        )
+        private fun canonical(t: String) = abbreviations[t] ?: t
+
+        /** Distância de edição ≤ 1 (uma letra trocada, a mais ou a menos). */
+        fun oneEditApart(a: String, b: String): Boolean {
+            if (a == b) return true
+            if (kotlin.math.abs(a.length - b.length) > 1) return false
+            var i = 0
+            var j = 0
+            var diff = 0
+            while (i < a.length && j < b.length) {
+                if (a[i] == b[j]) { i++; j++; continue }
+                if (++diff > 1) return false
+                when {
+                    a.length > b.length -> i++
+                    a.length < b.length -> j++
+                    else -> { i++; j++ }
+                }
+            }
+            return diff + (a.length - i) + (b.length - j) <= 1
+        }
+
         private val numberAfterStreetRegex = Regex("""(?:,\s*|\s+n[ºo°]?\s*|\s+)(\d{1,5})""")
         private val exactTagRegex = Regex("""\[\s*(=|exact|igual)\s*\]""", RegexOption.IGNORE_CASE)
         private val ruleRegex = Regex("""^(.*?)(?:\s*&\s*([^\[]+?))?(?:\s*\[\s*([<>]|<=|>=)\s*(\d+)\s*\])?(?:\s*\[.*\])*$""", RegexOption.IGNORE_CASE)

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -5,7 +6,6 @@ import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
 import '../bridge.dart';
-import '../services/gemini_service.dart';
 import '../theme.dart';
 
 /// Regra de endereço indesejado baseada em:
@@ -177,6 +177,7 @@ class ZoneMap {
     this.enabled = true,
     List<AddressRule>? rules,
     List<LatLng>? polygonPoints,
+    this.updatedAt = 0,
   })  : rules = rules ?? [],
         polygonPoints = polygonPoints ?? [];
 
@@ -185,10 +186,12 @@ class ZoneMap {
   bool enabled;
   final List<AddressRule> rules;
   final List<LatLng> polygonPoints;
+  /// Última edição deste mapa (ms): na sincronização, a versão editada por último vence.
+  int updatedAt;
 
   List<String> get addresses => rules.map((r) => r.toStorageString()).toList();
 
-  Map<String, dynamic> toMap() => {
+  Map<String, dynamic> _content() => {
         'id': id,
         'name': name,
         'enabled': enabled,
@@ -197,6 +200,13 @@ class ZoneMap {
         'polygonPoints': polygonPoints
             .map((p) => {'lat': p.latitude, 'lng': p.longitude})
             .toList(),
+      };
+
+  String get signature => jsonEncode(_content());
+
+  Map<String, dynamic> toMap() => {
+        ..._content(),
+        if (updatedAt > 0) 'updatedAt': updatedAt,
       };
 
   factory ZoneMap.fromMap(Map<dynamic, dynamic> m) {
@@ -231,6 +241,7 @@ class ZoneMap {
       enabled: (m['enabled'] as bool?) ?? true,
       rules: parsedRules,
       polygonPoints: points,
+      updatedAt: (m['updatedAt'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -320,6 +331,9 @@ class _MapsScreenState extends State<MapsScreen> {
   bool _loaded = false;
   bool _isDrawingMode = true;
   bool _isAiScanning = false;
+  Map<String, String> _savedSig = {};
+  String? _loadedMapsJson;
+  Timer? _syncWatch;
   bool _isFullscreen = false;
   int? _draggingPointIndex;
 
@@ -334,6 +348,7 @@ class _MapsScreenState extends State<MapsScreen> {
   void initState() {
     super.initState();
     _load();
+    _syncWatch = Timer.periodic(const Duration(seconds: 3), (_) => _reloadIfSynced());
   }
 
   @override
@@ -346,9 +361,23 @@ class _MapsScreenState extends State<MapsScreen> {
 
   @override
   void dispose() {
+    _syncWatch?.cancel();
     _testAddressController.dispose();
     super.dispose();
   }
+
+  /// A sincronização grava os mapas por baixo da tela: com a aba aberta ela mostrava (e depois salvava por cima) a
+  /// lista antiga, e o mapa sincronizado "não chegava" (01/12).
+  Future<void> _reloadIfSynced() async {
+    if (!widget.active || !_loaded || _isAiScanning || _draggingPointIndex != null) return;
+    try {
+      final raw = (await Native.getSettings()).toMap()['zoneMapsJson'] as String?;
+      if (raw != _loadedMapsJson) await _load();
+    } catch (_) {}
+  }
+
+  /// Ordem de criação (id "map_<ms>"): a mesma nos dois aparelhos.
+  static int _createdAt(ZoneMap m) => int.tryParse(m.id.replaceFirst('map_', '')) ?? 0;
 
   Future<void> _load() async {
     try {
@@ -356,11 +385,13 @@ class _MapsScreenState extends State<MapsScreen> {
       _settings = s;
 
       final rawCustom = s.toMap()['zoneMapsJson'] as String?;
+      _loadedMapsJson = rawCustom;
       List<ZoneMap> loadedMaps = [];
       if (rawCustom != null && rawCustom.isNotEmpty) {
         try {
           final list = jsonDecode(rawCustom) as List<dynamic>;
-          loadedMaps = list.map((e) => ZoneMap.fromMap(e as Map<dynamic, dynamic>)).toList();
+          loadedMaps = list.map((e) => ZoneMap.fromMap(e as Map<dynamic, dynamic>)).toList()
+            ..sort((a, b) => _createdAt(a).compareTo(_createdAt(b)));
         } catch (_) {}
       }
 
@@ -415,9 +446,14 @@ class _MapsScreenState extends State<MapsScreen> {
         _settings = updatedSettings;
       }
 
+      _savedSig = {for (final m in loadedMaps) m.id: m.signature};
+
       if (mounted) {
+        final selectedId = _selectedMapIndex < _maps.length ? _maps[_selectedMapIndex].id : null;
         setState(() {
           _maps = loadedMaps;
+          final keep = _maps.indexWhere((m) => m.id == selectedId);
+          if (keep >= 0) _selectedMapIndex = keep;
           if (_selectedMapIndex >= _maps.length) {
             _selectedMapIndex = 0;
           }
@@ -439,6 +475,15 @@ class _MapsScreenState extends State<MapsScreen> {
       }
     }
 
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final m in _maps) {
+      final sig = m.signature;
+      if (_savedSig[m.id] != sig) {
+        m.updatedAt = now;
+        _savedSig[m.id] = sig;
+      }
+    }
+
     final zoneMapsJson = jsonEncode(_maps.map((m) => m.toMap()).toList());
 
     final updatedSettings = _settings.copyWith(
@@ -446,8 +491,9 @@ class _MapsScreenState extends State<MapsScreen> {
       zoneMapsJson: zoneMapsJson,
     );
 
+    _loadedMapsJson = zoneMapsJson;
     await Native.saveSettings(updatedSettings);
-    setState(() => _settings = updatedSettings);
+    if (mounted) setState(() => _settings = updatedSettings);
   }
 
   void _addNewMap() {
@@ -494,11 +540,11 @@ class _MapsScreenState extends State<MapsScreen> {
     _mapController.move(LatLng(cLat, cLng), 15.0);
 
     // Consulta vias reais do contorno em segundo plano
-    _fetchStreetsForPolygon(initialPoints).then((rules) {
-      if (mounted && rules.isNotEmpty) {
+    _streetsInContour(initialPoints).then((found) {
+      if (mounted && found != null && found.rules.isNotEmpty) {
         setState(() {
           newMap.rules.clear();
-          newMap.rules.addAll(rules);
+          newMap.rules.addAll(found.rules);
         });
         _saveMaps();
       }
@@ -624,92 +670,82 @@ class _MapsScreenState extends State<MapsScreen> {
     return inside;
   }
 
-  Future<List<AddressRule>> _fetchStreetsForPolygon(List<LatLng> points) async {
+  /// Ruas do contorno: primeiro o localizador de endereços do Android (dados do Google, os mesmos nomes das ofertas da
+  /// 99/Uber), depois o OpenStreetMap. null = nenhum dos dois respondeu.
+  Future<({List<AddressRule> rules, String source})?> _streetsInContour(List<LatLng> points) async {
+    try {
+      final g = await Native.streetsInContour(points.map((p) => [p.latitude, p.longitude]).toList());
+      if (g.isNotEmpty) {
+        return (
+          rules: g.map((r) => AddressRule(street: r['street']!, city: r['city']!.isEmpty ? 'Guarulhos' : r['city']!)).toList(),
+          source: 'Localizador do Google',
+        );
+      }
+    } catch (e) {
+      debugPrint('Localizador do Android falhou: $e');
+    }
+    final osm = await _fetchStreetsForPolygon(points);
+    return osm == null ? null : (rules: osm, source: 'OpenStreetMap');
+  }
+
+  static const _kIgnoredHighways = {'platform', 'bus_stop', 'construction', 'proposed', 'abandoned', 'razed'};
+
+  /// Ruas com nome que passam DENTRO do contorno, direto do OpenStreetMap (Overpass), com o município do centro
+  /// do contorno. null = nenhum servidor respondeu (sem internet / fora do ar); lista vazia = respondeu sem ruas.
+  Future<List<AddressRule>?> _fetchStreetsForPolygon(List<LatLng> points) async {
     if (points.length < 3) return [];
 
-    final discovered = <String, String>{}; // street -> city
-
-    // 1. Tenta consulta exata via Overpass API (OpenStreetMap) usando o polígono do motorista
-    try {
-      final polyStr = points.map((p) => '${p.latitude.toStringAsFixed(6)} ${p.longitude.toStringAsFixed(6)}').join(' ');
-      final query = '[out:json][timeout:10];(way["highway"]["name"](poly:"$polyStr"););out tags;';
-      final endpoints = [
-        'https://overpass-api.de/api/interpreter',
-        'https://overpass.kumi.systems/api/interpreter',
-      ];
-      for (final ep in endpoints) {
-        try {
-          final resp = await http.post(
-            Uri.parse(ep),
-            body: {'data': query},
-            headers: {'User-Agent': 'CoPilotApp/1.0'},
-          ).timeout(const Duration(seconds: 8));
-
-          if (resp.statusCode == 200) {
-            final data = jsonDecode(resp.body) as Map<String, dynamic>;
-            final elements = data['elements'] as List<dynamic>? ?? [];
-            for (final el in elements) {
-              if (el is Map) {
-                final tags = el['tags'] as Map<String, dynamic>? ?? {};
-                final name = (tags['name'] as String?)?.trim();
-                if (name != null && name.length >= 3) {
-                  discovered[name] = 'Guarulhos';
-                }
-              }
-            }
-            if (discovered.isNotEmpty) break;
-          }
-        } catch (_) {}
-      }
-    } catch (_) {}
-
-    // 2. Se a consulta poligonal falhou ou retornou vazia, tenta bounding box no Overpass
-    if (discovered.isEmpty) {
-      try {
-        double minLat = points.first.latitude;
-        double maxLat = points.first.latitude;
-        double minLng = points.first.longitude;
-        double maxLng = points.first.longitude;
-        for (final p in points) {
-          if (p.latitude < minLat) minLat = p.latitude;
-          if (p.latitude > maxLat) maxLat = p.latitude;
-          if (p.longitude < minLng) minLng = p.longitude;
-          if (p.longitude > maxLng) maxLng = p.longitude;
-        }
-
-        final bboxQuery = '[out:json][timeout:8];(way["highway"]["name"]($minLat,$minLng,$maxLat,$maxLng););out tags;';
-        final resp = await http.post(
-          Uri.parse('https://overpass-api.de/api/interpreter'),
-          body: {'data': bboxQuery},
-          headers: {'User-Agent': 'CoPilotApp/1.0'},
-        ).timeout(const Duration(seconds: 7));
-
-        if (resp.statusCode == 200) {
-          final data = jsonDecode(resp.body) as Map<String, dynamic>;
-          final elements = data['elements'] as List<dynamic>? ?? [];
-          for (final el in elements) {
-            if (el is Map) {
-              final tags = el['tags'] as Map<String, dynamic>? ?? {};
-              final name = (tags['name'] as String?)?.trim();
-              if (name != null && name.length >= 3) {
-                discovered[name] = 'Guarulhos';
-              }
-            }
-          }
-        }
-      } catch (_) {}
-    }
-
-    // 3. Fallback inteligente com a base regional calibrada para os pontos reais do polígono
-    if (discovered.isEmpty) {
-      for (final s in _kRegionalStreetsDatabase) {
-        if (_isPointInPolygon(LatLng(s.lat, s.lng), points)) {
-          discovered[s.name] = 'Guarulhos';
-        }
+    final polyStr = points.map((p) => '${p.latitude.toStringAsFixed(6)} ${p.longitude.toStringAsFixed(6)}').join(' ');
+    final c = _calculateCentroid(points);
+    final query = '[out:json][timeout:25];'
+        'way["highway"]["name"](poly:"$polyStr");out tags;'
+        'is_in(${c.latitude.toStringAsFixed(6)},${c.longitude.toStringAsFixed(6)})->.a;'
+        'area.a["admin_level"="8"]["boundary"="administrative"];out tags;';
+    final data = await _overpassFirstAnswer(query);
+    if (data == null) return null;
+    final elements = data['elements'] as List<dynamic>? ?? [];
+    final streets = <String>{};
+    String? city;
+    for (final el in elements) {
+      if (el is! Map) continue;
+      final tags = (el['tags'] as Map?) ?? const {};
+      final name = (tags['name'] as String?)?.trim();
+      if (name == null || name.isEmpty) continue;
+      if (el['type'] == 'area') {
+        city ??= name;
+      } else if (name.length >= 3 && !_kIgnoredHighways.contains(tags['highway'])) {
+        streets.add(name);
       }
     }
+    final list = streets.toList()..sort();
+    return list.map((s) => AddressRule(street: s, city: city ?? 'Guarulhos')).toList();
+  }
 
-    return discovered.entries.map((e) => AddressRule(street: e.key, city: e.value)).toList();
+  /// Pergunta aos servidores públicos do OpenStreetMap ao mesmo tempo e fica com a primeira resposta válida: em
+  /// 01/12 o principal levou 44 s (fila cheia) e o kumi não respondeu em 60 s; o do mail.ru respondeu em 23 s.
+  Future<Map<String, dynamic>?> _overpassFirstAnswer(String query) {
+    const endpoints = [
+      'https://overpass-api.de/api/interpreter',
+      'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+      'https://overpass.kumi.systems/api/interpreter',
+    ];
+    final done = Completer<Map<String, dynamic>?>();
+    var pending = endpoints.length;
+    for (final ep in endpoints) {
+      http
+          .post(Uri.parse(ep), body: {'data': query}, headers: {'User-Agent': 'CoPilotApp/1.0'})
+          .timeout(const Duration(seconds: 50))
+          .then((resp) {
+            if (resp.statusCode != 200 || done.isCompleted) return;
+            final data = jsonDecode(utf8.decode(resp.bodyBytes));
+            if (data is Map<String, dynamic> && data['elements'] is List) done.complete(data);
+          })
+          .catchError((_) {})
+          .whenComplete(() {
+            if (--pending == 0 && !done.isCompleted) done.complete(null);
+          });
+    }
+    return done.future;
   }
 
   Future<void> _runInternalAiScan(ZoneMap currentMap) async {
@@ -729,52 +765,34 @@ class _MapsScreenState extends State<MapsScreen> {
     setState(() => _isAiScanning = true);
 
     try {
-      List<AddressRule> fetchedRules = [];
+      // O Gemini só recebia coordenadas (não vê o mapa) e inventava ruas — no Crepúsculo (Vila Rio) devolveu ruas do
+      // Centro; e os servidores do OpenStreetMap não respondiam no aparelho (01/12)
+      final found = await _streetsInContour(currentMap.polygonPoints);
+      String message;
+      Color color = const Color(0xFF15803D);
 
-      // 1. PRIORIDADE MÁXIMA: Usa o Google Gemini para extrair ruas reais do contorno!
-      if (GeminiAssistantService.instance.isConfigured) {
-        try {
-          final geminiResults = await GeminiAssistantService.instance.extractStreetsInPolygon(
-            zoneName: currentMap.name,
-            polygonPoints: currentMap.polygonPoints,
-            cityHint: 'Guarulhos',
-          );
-          if (geminiResults.isNotEmpty) {
-            fetchedRules = geminiResults.map((r) => AddressRule(
-              street: r['street'] ?? '',
-              city: r['city'] ?? 'Guarulhos',
-            )).where((r) => r.street.isNotEmpty).toList();
-          }
-        } catch (geminiError) {
-          debugPrint('Falha Gemini na extração de ruas, usando OpenStreetMap: $geminiError');
-        }
-      }
-
-      // 2. Se Gemini não configurado ou falhou, usa Overpass / OpenStreetMap:
-      if (fetchedRules.isEmpty) {
-        fetchedRules = await _fetchStreetsForPolygon(currentMap.polygonPoints);
-      }
-
-      if (fetchedRules.isNotEmpty) {
-        // Remove quaisquer ruas que pertençam a regiões externas e atualiza com as vias reais do contorno!
+      if (found != null && found.rules.isNotEmpty) {
         currentMap.rules.clear();
-        currentMap.rules.addAll(fetchedRules);
+        currentMap.rules.addAll(found.rules);
+        message = '✨ ${found.source} identificou ${found.rules.length} ruas e vias dentro do contorno!';
+      } else if (found != null) {
+        message = 'Nenhuma rua com nome dentro do contorno. Aumente o contorno e toque em IA de novo.';
+        color = Neon.amber;
       } else {
         _populateAddressesForPoints(currentMap);
+        message = 'Sem internet para ler as ruas do contorno. Tente de novo em instantes.';
+        color = Neon.amber;
       }
 
       setState(() => _isAiScanning = false);
       await _saveMaps();
 
       if (mounted) {
-        final sourceName = (GeminiAssistantService.instance.isConfigured && fetchedRules.isNotEmpty)
-            ? 'Google Gemini'
-            : 'IA Geo';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('✨ $sourceName identificou ${currentMap.rules.length} ruas e vias dentro do contorno!'),
-            backgroundColor: const Color(0xFF15803D),
-            duration: const Duration(seconds: 4),
+            content: Text(message),
+            backgroundColor: color,
+            duration: const Duration(seconds: 5),
           ),
         );
       }
