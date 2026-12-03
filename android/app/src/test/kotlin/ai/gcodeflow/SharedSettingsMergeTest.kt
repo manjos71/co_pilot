@@ -82,8 +82,11 @@ class SharedSettingsMergeTest {
     }
 
     @Test fun ajustesDoAparelhoNaoViajam() {
-        val tablet = JSONObject().put("tabletSplitMode", true).put("autoGpsBridge", true)
-        Store.mergeSharedSettings(tablet, JSONObject().put("tabletSplitMode", false).put("autoGpsBridge", false), incomingNewer = true)
-        assertTrue(tablet.getBoolean("tabletSplitMode") && tablet.getBoolean("autoGpsBridge"))
+        val tablet = JSONObject().put("tabletSplitMode", true).put("gpsWindow", "popup").put("workMode", "solo")
+        Store.mergeSharedSettings(tablet, JSONObject().put("tabletSplitMode", false).put("gpsWindow", "full")
+            .put("workMode", "both_multimedia"), incomingNewer = true)
+        assertTrue(tablet.getBoolean("tabletSplitMode"))
+        assertEquals("popup", tablet.getString("gpsWindow"))
+        assertEquals("both_multimedia", tablet.getString("workMode")) // o modo de trabalho viaja
     }
 }

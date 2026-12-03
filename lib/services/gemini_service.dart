@@ -228,6 +228,8 @@ class GeminiAssistantService {
   /// vai junto em resumo para a IA poder comparar.
   static String _reportFor(String prompt, List<OfferRecord> history) {
     final now = DateTime.now();
+    final range = DayReport.rangeFromQuestion(prompt, now);
+    if (range != null) return DayReport.buildRange(history, range.from, range.to, now: now).toAiContext(history: history);
     final asked = DayReport.dateFromQuestion(prompt, now);
     final today = DayReport.build(history, now: now);
     if (asked == null || (asked.year == now.year && asked.month == now.month && asked.day == now.day)) {

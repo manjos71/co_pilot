@@ -15,18 +15,16 @@ import kotlin.math.abs
 /**
  * Tablet (método do Send_Adress): botão flutuante "📍 GPS" que o motorista arrasta para cima da janela da plataforma
  * (Uber, 99 ou inDrive na tela dividida). Um toque lê, NAQUELA janela, a linha do destino abaixo da rota e envia o
- * endereço ao popup do GPS do celular. Aparece só no tablet com celular pareado (Configurações).
+ * endereço ao popup do GPS do outro aparelho. Aparece no aparelho que envia os endereços ([DeviceRole]).
  */
 object AddressButton {
     private var view: TextView? = null
     private var lp: WindowManager.LayoutParams? = null
 
     fun shouldShow(service: AccessibilityService, store: Store): Boolean {
-        val s = store.settings()
-        if (!s.autoGpsBridge) return false
         val tablet = service.resources.configuration.smallestScreenWidthDp >= 600
-        // Caminho inverso: quem lê as corridas é o celular, então o botão fica nele (e some do tablet, que só navega)
-        return if (s.phoneReadsMode) !tablet else tablet
+        // Modo de trabalho: o botão fica no aparelho que manda os endereços ao popup do outro
+        return DeviceRole.of(store.settings().workMode, tablet).pointer
     }
 
     fun sync(service: AccessibilityService, store: Store, onTap: (x: Int, y: Int) -> Unit) {

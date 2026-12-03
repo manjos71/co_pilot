@@ -5,9 +5,15 @@ import '../widgets/chart_view.dart';
 /// que não começaram, canceladas, ofertas só lidas, jornada (início e fim) e a série de R$/h ao longo dela.
 /// É a base do contexto da IA, do resumo salvo em texto e do gráfico R$/h.
 class DayReport {
-  DayReport._(this.day, this.records, this.now, [this.bonuses = const []]);
+  DayReport._(this.day, this.records, this.now, [this.bonuses = const [], this.from, this.to]);
 
+  /// Dia do relatório; num período ("de ontem às 18h até agora"), o dia em que ele começa.
   final DateTime day;
+
+  /// Período pedido (início e fim); null = o dia inteiro.
+  final DateTime? from;
+  final DateTime? to;
+  bool get isRange => from != null;
   final List<OfferRecord> records; // do dia, sem bônus
   /// Recompensas/bônus da plataforma no dia (cards de bônus). Antes ficavam de fora e o assistente dava a 99 abaixo
   /// do que ela pagou (22/11: R\$ 44,07 de recompensas).
@@ -26,6 +32,49 @@ class DayReport {
     final bonus = history.where((o) => o.time >= start && o.time < end && o.isBonus).toList();
     return DayReport._(DateTime(d.year, d.month, d.day), recs, n, bonus);
   }
+
+  /// Relatório de um período qualquer (ex.: turno que vira a noite: de ontem às 18h até agora).
+  static DayReport buildRange(List<OfferRecord> history, DateTime from, DateTime to, {DateTime? now}) {
+    final n = now ?? DateTime.now();
+    final start = from.millisecondsSinceEpoch, end = to.millisecondsSinceEpoch;
+    final recs = history.where((o) => o.time >= start && o.time < end && !o.isBonus).toList()
+      ..sort((a, b) => a.time.compareTo(b.time));
+    final bonus = history.where((o) => o.time >= start && o.time < end && o.isBonus).toList();
+    return DayReport._(DateTime(from.year, from.month, from.day), recs, n, bonus, from, to);
+  }
+
+  /// Relatório que a pergunta pede: o período ("de ontem às 18h até agora") ou o dia citado (sem data, hoje).
+  static DayReport forQuestion(List<OfferRecord> history, String q, {DateTime? now}) {
+    final n = now ?? DateTime.now();
+    final r = rangeFromQuestion(q, n);
+    if (r != null) return buildRange(history, r.from, r.to, now: n);
+    return build(history, day: dateFromQuestion(q, n), now: n);
+  }
+
+  /// Período pedido na pergunta: "ontem às 18h até agora", "desde ontem 18:30", "de hoje a partir das 6 até o momento".
+  /// O início é ontem/hoje na hora citada; o fim é agora. Null = a pergunta não pede um período.
+  static ({DateTime from, DateTime to})? rangeFromQuestion(String q, DateTime now) {
+    final l = q.toLowerCase();
+    final m = RegExp(r'\b(anteontem|ontem|hoje)\b\D{0,25}?\b(\d{1,2})(?:\s*(?::|h)\s*(\d{2}))?(?!\s*[/\d])').firstMatch(l);
+    if (m == null) return null;
+    if (!RegExp(r'at[ée]|agora|momento|desde|a partir').hasMatch(l)) return null;
+    final h = int.parse(m.group(2)!), min = int.tryParse(m.group(3) ?? '') ?? 0;
+    if (h > 23 || min > 59) return null;
+    final back = switch (m.group(1)) { 'anteontem' => 2, 'ontem' => 1, _ => 0 };
+    final d = DateTime(now.year, now.month, now.day - back, h, min);
+    if (!d.isBefore(now)) return null;
+    return (from: d, to: now);
+  }
+
+  /// "22/11" ou, num período, "22/11 18:00 até 23/11 02:15".
+  String get periodLabel {
+    String dm(DateTime t) => '${t.day.toString().padLeft(2, '0')}/${t.month.toString().padLeft(2, '0')}';
+    if (!isRange) return dm(day);
+    return '${dm(from!)} ${hhmm(from!)} até ${dm(to!)} ${hhmm(to!)}';
+  }
+
+  /// Minutos desde a meia-noite do [day] (num período que passa da meia-noite, depois das 24h continua contando).
+  double _min(DateTime t) => t.difference(day).inMinutes.toDouble();
 
   /// Data pedida na pergunta ("ontem", "anteontem", "22/11", "22/11/2026", "dia 22", "22 de novembro", "domingo").
   /// Null = nenhuma data (vale hoje). Nunca devolve data futura.
@@ -124,7 +173,7 @@ class DayReport {
   /// Fim da jornada: último fim de corrida ou última oferta lida (agora, se há corrida em andamento).
   DateTime? get journeyEnd {
     if (records.isEmpty) return null;
-    if (inProgress.isNotEmpty && _sameDay(now)) return now;
+    if (inProgress.isNotEmpty && (isRange ? !to!.isBefore(now.subtract(const Duration(minutes: 1))) : _sameDay(now))) return now;
     final last = records
         .map((o) => [o.time, o.tripEndedAt, o.canceledAt].whereType<int>().reduce((a, b) => a > b ? a : b))
         .reduce((a, b) => a > b ? a : b);
@@ -220,7 +269,10 @@ class DayReport {
   String toAiContext({List<OfferRecord>? history}) {
     final b = StringBuffer();
     final d = '${day.day.toString().padLeft(2, '0')}/${day.month.toString().padLeft(2, '0')}/${day.year}';
-    b.writeln('[DADOS DO DIA $d — agora ${hhmm(now)}]');
+    b.writeln(isRange
+        ? '[DADOS DO PERÍODO $periodLabel — agora ${hhmm(now)}. A pergunta é sobre este período (turno), não sobre um dia '
+            'do calendário: "dia" nas linhas abaixo = este período. Faturamento = valor bruto, antes do custo operacional.]'
+        : '[DADOS DO DIA $d — agora ${hhmm(now)}]');
     b.writeln('Definição: REALIZADA = aceita, com início e fim (encerramento/pedido de avaliação), sem cancelamento. '
         'Corridas: só realizadas são ganhos; exceção: corrida CANCELADA com taxa de deslocamento paga pela plataforma — a '
         'taxa é ganho. Aceita sem início pode ter ido a outro motorista. "Só lida" = oferta vista na tela.');
@@ -295,7 +347,7 @@ class DayReport {
   String toPlainText() {
     final d = '${day.day.toString().padLeft(2, '0')}/${day.month.toString().padLeft(2, '0')}/${day.year}';
     final b = StringBuffer()
-      ..writeln('RESUMO DO DIA $d — Amigão')
+      ..writeln(isRange ? 'RESUMO DO PERÍODO $periodLabel — Amigão' : 'RESUMO DO DIA $d — Amigão')
       ..writeln('=' * 40)
       ..writeln('Jornada: ${journeyStart == null ? '-' : hhmm(journeyStart!)} às ${journeyEnd == null ? '-' : hhmm(journeyEnd!)} '
           '(${journeyHours.toStringAsFixed(1)} h)')
@@ -338,7 +390,7 @@ class DayReport {
 
   /// Resultado do dia por plataforma (texto do assistente, com ou sem IA).
   String platformSummary() {
-    final d = '${day.day.toString().padLeft(2, '0')}/${day.month.toString().padLeft(2, '0')}';
+    final d = periodLabel;
     if (completed.isEmpty && extrasTotal <= 0) return 'Nenhuma corrida realizada em $d.';
     String km(double v) => v.toStringAsFixed(1).replaceAll('.', ',');
     final b = StringBuffer('**Resultado de $d por plataforma** (valor pago a você)\n');
@@ -365,7 +417,7 @@ class DayReport {
         if (cost > 0) b.writeln('  custo ${brl(cost)} · lucro ${brl(paid - cost)}');
       }
     }
-    b.writeln('\n**Total do dia: ${brl(totalEarnings)}**'
+    b.writeln('\n**Total ${isRange ? 'bruto do período' : 'do dia'}: ${brl(totalEarnings)}**'
         '${extrasTotal > 0 ? ' (corridas ${brl(revenue)}${bonusTotal > 0 ? ' + recompensas ${brl(bonusTotal)}' : ''}'
             '${cancelFeeTotal > 0 ? ' + taxas de deslocamento ${brl(cancelFeeTotal)}' : ''})' : ''}');
     if (journeyStart != null && journeyEnd != null) {
@@ -405,20 +457,20 @@ class DayReport {
   /// Gráfico R$/h ao longo da jornada (x: horário, passo [stepMin]; y: R$/h, passo [stepY]).
   ChartSpec perHourChart({int stepMin = 30, double stepY = 5}) {
     final s = journeyStart, e = journeyEnd;
-    final pts = perHourSeries.map((p) => ChartPoint(p.key.hour * 60.0 + p.key.minute, p.value)).toList();
+    final pts = perHourSeries.map((p) => ChartPoint(_min(p.key), p.value)).toList();
     return ChartSpec(
       title: pauses.isEmpty ? 'R\$/h ao longo da jornada' : 'R\$/h trabalhado (pausas sombreadas)',
       kind: ChartKind.line,
       xLabel: 'Horário',
       yLabel: 'R\$/h',
-      xStartMin: s == null ? 0 : ((s.hour * 60 + s.minute) ~/ stepMin) * stepMin.toDouble(),
-      xEndMin: e == null ? 60 : (((e.hour * 60 + e.minute) + stepMin - 1) ~/ stepMin) * stepMin.toDouble(),
+      xStartMin: s == null ? 0 : (_min(s) ~/ stepMin) * stepMin.toDouble(),
+      xEndMin: e == null ? 60 : ((_min(e) + stepMin - 1) ~/ stepMin) * stepMin.toDouble(),
       xStepMin: stepMin.toDouble(),
       yStep: stepY,
       series: [ChartSeries(pauses.isEmpty ? 'R\$/h acumulado' : 'R\$/h trabalhado (sem as pausas)', pts)],
       bands: [
         for (final p in pauses)
-          ChartBand(p.start.hour * 60.0 + p.start.minute, p.end.hour * 60.0 + p.end.minute, 'pausa'),
+          ChartBand(_min(p.start), _min(p.end), 'pausa'),
       ],
     );
   }

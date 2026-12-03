@@ -222,8 +222,13 @@ class MainActivity : FlutterActivity() {
                 "saveSettings" -> {
                     val args = call.arguments as? Map<*, *>
                     if (args != null) {
+                        val before = store.settings()
                         val s = Settings.fromMap(args)
                         store.save(s)
+                        // Modo de trabalho, Street View/Rota e GPS padrão valem na hora no outro aparelho
+                        if (before.workMode != s.workMode || before.mapMode != s.mapMode || before.gpsApp != s.gpsApp) {
+                            LinkManager.pushRoleSettings(this, s)
+                        }
                     }
                     result.success(null)
                 }
@@ -460,7 +465,7 @@ class MainActivity : FlutterActivity() {
                 "toggleCanceled" -> {
                     val time = (call.argument<Number>("time"))?.toLong() ?: 0L
                     val canceled = store.toggleCanceled(time)
-                    if (canceled && store.settings().autoGpsBridge) RideRelay.cancelRide(this, time, null)
+                    if (canceled && DeviceRole.of(this).sendsRides) RideRelay.cancelRide(this, time, null)
                     if (canceled) {
                         sendBroadcast(Intent("ai.gcodeflow.CANCEL_NOTIFICATION").apply { setPackage(packageName) })
                     }

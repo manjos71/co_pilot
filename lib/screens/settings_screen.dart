@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../bridge.dart';
@@ -35,10 +36,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.initState();
     _peerIpController = TextEditingController();
     _load();
+    _roleWatch = Timer.periodic(const Duration(seconds: 3), (_) => _refreshRoleSettings());
+  }
+
+  Timer? _roleWatch;
+
+  /// O modo de trabalho trocado no outro aparelho chega por baixo da tela: atualiza só esses campos (sem perder
+  /// o que estiver sendo editado no Semáforo).
+  Future<void> _refreshRoleSettings() async {
+    if (!widget.active || !_loaded) return;
+    try {
+      final f = await Native.getSettings();
+      if (f.workMode == _s.workMode && f.mapMode == _s.mapMode && f.gpsApp == _s.gpsApp) return;
+      if (!mounted) return;
+      setState(() => _s = _s.copyWith(workMode: f.workMode, mapMode: f.mapMode, gpsApp: f.gpsApp));
+      _baseline = {..._baseline, 'workMode': f.workMode, 'mapMode': f.mapMode, 'gpsApp': f.gpsApp};
+    } catch (_) {}
   }
 
   @override
   void dispose() {
+    _roleWatch?.cancel();
     _peerIpController.dispose();
     super.dispose();
   }
@@ -82,6 +100,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.didUpdateWidget(old);
     // Aba voltou a ficar visível: relê (a outra aba pode ter mudado configurações)
     if (widget.active && !old.active) _load();
+    if (!widget.active && old.active) _unlockRoles = false;
   }
 
   /// Últimas configurações lidas/gravadas por esta tela: base para gravar só o que ELA mudou.
@@ -286,7 +305,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
               ),
               Divider(color: Neon.white12, height: 20),
-
               if (_selectedApp == 'Geral') ...[
                 // Seletor Deslizante Geral de R$/Hora com divisão de 1 em vez de 5
                 Container(
@@ -329,7 +347,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             child: Text(
                               _s.hourDelta == 0
                                   ? 'Padrão (0)'
-                                  : (_s.hourDelta > 0 ? '+R\$ ${_s.hourDelta.toStringAsFixed(0)}' : '-R\$ ${_s.hourDelta.abs().toStringAsFixed(0)}'),
+                                  : (_s.hourDelta > 0
+                                      ? '+R\$ ${_s.hourDelta.toStringAsFixed(0)}'
+                                      : '-R\$ ${_s.hourDelta.abs().toStringAsFixed(0)}'),
                               style: TextStyle(color: Neon.white, fontSize: 12.5, fontWeight: FontWeight.w900),
                             ),
                           ),
@@ -355,7 +375,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           min: -15.0,
                           max: 15.0,
                           divisions: 30, // Divisão de 1 em vez de 5!
-                          label: _s.hourDelta == 0 ? '0' : (_s.hourDelta > 0 ? '+${_s.hourDelta.round()}' : '${_s.hourDelta.round()}'),
+                          label: _s.hourDelta == 0
+                              ? '0'
+                              : (_s.hourDelta > 0 ? '+${_s.hourDelta.round()}' : '${_s.hourDelta.round()}'),
                           onChanged: (val) {
                             final delta = val.roundToDouble();
                             final updated = _s.copyWith(hourDelta: delta);
@@ -367,7 +389,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('-R\$ 15', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
+                          Text('-R\$ 15',
+                              style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
                           Flexible(
                             child: Text(
                               'Padrão (0)',
@@ -376,7 +399,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               style: TextStyle(color: Neon.white70, fontSize: 9.5, fontWeight: FontWeight.bold),
                             ),
                           ),
-                          Text('+R\$ 15', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
+                          Text('+R\$ 15',
+                              style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
                         ],
                       ),
                     ],
@@ -466,7 +490,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               style: TextStyle(color: Neon.white70, fontSize: 9.5, fontWeight: FontWeight.bold),
                             ),
                           ),
-                          Text('15s', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
+                          Text('15s',
+                              style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
                         ],
                       ),
                     ],
@@ -1513,7 +1538,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 child: Text(
                   '${_s.inDriveMaxPickupMin} min',
-                  style: TextStyle(color: (Neon.isLight ? const Color(0xFF92400E) : const Color(0xFFFDE68A)), fontSize: 13, fontWeight: FontWeight.w900),
+                  style: TextStyle(
+                      color: (Neon.isLight ? const Color(0xFF92400E) : const Color(0xFFFDE68A)),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w900),
                 ),
               ),
             ],
@@ -1629,7 +1657,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     child: Column(
                       children: [
-                        Icon(Icons.crop_square_rounded, color: isBorder ? const Color(0xFFF59E0B) : Neon.textDim, size: 22),
+                        Icon(Icons.crop_square_rounded,
+                            color: isBorder ? const Color(0xFFF59E0B) : Neon.textDim, size: 22),
                         const SizedBox(height: 6),
                         Text(
                           'Contorno Marrom',
@@ -1722,9 +1751,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 14),
           // Aparelho conectado (tablet ↔ celular), GPS padrão e endereços para o GPS
           _buildLinkGpsCard(),
-          const SizedBox(height: 14),
-          // Sincronização entre Aparelhos (Bluetooth / Wi-Fi Local)
-          _buildSyncCard(),
+          // Sincronização entre Aparelhos (Bluetooth / Wi-Fi Local): só com dois aparelhos
+          if (_s.workMode != 'solo') ...[
+            const SizedBox(height: 14),
+            _buildSyncCard(),
+          ],
           const SizedBox(height: 14),
           // Custos do veículo → "Custo R$ X" na tarja, no histórico e no Assistente
           VehicleCostCard(
@@ -1738,7 +1769,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: ElevatedButton.icon(
               onPressed: _isSaving ? null : () => _saveCurrent(message: 'Configurações salvas com sucesso!'),
               icon: const Icon(Icons.save_rounded),
-              label: const Text('SALVAR CONFIGURAÇÕES', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1)),
+              label:
+                  const Text('SALVAR CONFIGURAÇÕES', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1)),
               style: ElevatedButton.styleFrom(
                 backgroundColor: Neon.cyan,
                 foregroundColor: Neon.onAccent,
@@ -1826,66 +1858,225 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       );
 
+  /// Modos de trabalho (DeviceRole.kt): título e o que acontece NESTE aparelho (tablet ou celular).
+  static const _modes = <(String, IconData, String, String, String)>[
+    (
+      'solo',
+      Icons.smartphone_rounded,
+      'Só este aparelho',
+      'Sem pareamento: o GPS e o Street View/Rota abrem neste tablet.',
+      'Sem pareamento: o GPS e o Street View/Rota abrem neste celular.',
+    ),
+    (
+      'phone_to_tablet',
+      Icons.phonelink_rounded,
+      'Celular → Tablet (sem multimídia)',
+      'Corrida do tablet: o app da corrida abre o GPS aqui. Corrida do celular: os endereços chegam no popup daqui.',
+      'Corrida aceita aqui: os endereços vão ao popup do tablet (GPS lá). O ponteiro 📍 fica aqui.',
+    ),
+    (
+      'tablet_to_phone',
+      Icons.tablet_android_rounded,
+      'Tablet → Celular (com ou sem multimídia)',
+      'Os apps de corrida ficam aqui. Corrida aceita: os endereços vão ao popup do celular (GPS lá, na multimídia '
+          'se houver). O ponteiro 📍 fica aqui.',
+      'O tablet lê as corridas: aqui abrem o popup de endereços e o GPS.',
+    ),
+    (
+      'both_multimedia',
+      Icons.directions_car_rounded,
+      'Tablet + Celular + multimídia',
+      'Corrida do tablet: ponteiro 📍 aqui e endereços no popup do celular. '
+          'Corrida do celular: o app da corrida manda o GPS direto à multimídia.',
+      'Corrida do celular: o app da corrida manda o GPS direto à multimídia. '
+          'Corrida do tablet: o popup de endereços abre aqui.',
+    ),
+  ];
+
+  static String? _masterOf(String mode) => switch (mode) {
+        'tablet_to_phone' => 'tablet',
+        'phone_to_tablet' || 'both_multimedia' => 'phone',
+        _ => null,
+      };
+
+  /// No aparelho que não é o mestre, "Alterar aqui" libera a edição até a aba sair da tela.
+  bool _unlockRoles = false;
+
+  Widget _modePicker(bool tablet) {
+    final cur = _modes.firstWhere((m) => m.$1 == _s.workMode, orElse: () => _modes[2]);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      DropdownButtonFormField<String>(
+        key: ValueKey(cur.$1),
+        initialValue: cur.$1,
+        isExpanded: true,
+        dropdownColor: Neon.surfaceHi,
+        decoration: InputDecoration(
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: Neon.lime),
+          ),
+        ),
+        items: [
+          for (final m in _modes)
+            DropdownMenuItem(
+              value: m.$1,
+              child: Row(children: [
+                Icon(m.$2, color: Neon.lime, size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(m.$3,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Neon.white, fontSize: 13, fontWeight: FontWeight.w800)),
+                ),
+              ]),
+            ),
+        ],
+        onChanged: (v) {
+          if (v != null && v != _s.workMode) _updateSettings(_s.copyWith(workMode: v));
+        },
+      ),
+      const SizedBox(height: 6),
+      Text(tablet ? cur.$4 : cur.$5, style: TextStyle(color: Neon.textDim, fontSize: 11.5)),
+      if (cur.$1 != 'solo') ...[
+        const SizedBox(height: 4),
+        Text(
+          'Botão de mapa apertado neste ${tablet ? 'tablet' : 'celular'} abre o Street View/Rota no ${tablet ? 'celular' : 'tablet'} '
+          '(em tela cheia no celular e em janela pop-up no tablet).',
+          style: TextStyle(color: Neon.white70, fontSize: 11.5, fontWeight: FontWeight.w700),
+        ),
+      ],
+    ]);
+  }
+
   Widget _buildLinkGpsCard() {
+    final tablet = MediaQuery.of(context).size.shortestSide >= 600;
+    final master = _masterOf(_s.workMode);
+    final locked = master != null && master != (tablet ? 'tablet' : 'phone') && !_unlockRoles;
+    final paired = _s.workMode != 'solo';
+    Widget lock(Widget w) => Opacity(opacity: locked ? 0.45 : 1, child: IgnorePointer(ignoring: locked, child: w));
+    final shared = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Botões de mapa abrem', style: TextStyle(color: Neon.white70, fontSize: 12, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 4),
+        Wrap(spacing: 8, children: [
+          ChoiceChip(
+            label: const Text('Street View'),
+            selected: _s.mapMode != 'route',
+            onSelected: (_) => _updateSettings(_s.copyWith(mapMode: 'streetview')),
+          ),
+          ChoiceChip(
+            label: const Text('Rota até o endereço'),
+            tooltip: 'Trajeto traçado no Google Maps, sem iniciar a navegação',
+            selected: _s.mapMode == 'route',
+            onSelected: (_) => _updateSettings(_s.copyWith(mapMode: 'route')),
+          ),
+        ]),
+        const SizedBox(height: 10),
+        Text('GPS padrão', style: TextStyle(color: Neon.white70, fontSize: 12, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 4),
+        Wrap(spacing: 8, children: [
+          ChoiceChip(
+            label: const Text('Google Maps'),
+            selected: _s.gpsApp == 'gmaps',
+            onSelected: (_) => _updateSettings(_s.copyWith(gpsApp: 'gmaps')),
+          ),
+          ChoiceChip(
+            label: const Text('Waze'),
+            selected: _s.gpsApp == 'waze',
+            onSelected: (_) => _updateSettings(_s.copyWith(gpsApp: 'waze')),
+          ),
+        ]),
+      ],
+    );
     return _cardBox(
       accent: Neon.lime,
       children: [
-        _cardTitle(Icons.devices_rounded, Neon.lime, 'Aparelho Conectado e GPS'),
+        _cardTitle(Icons.devices_rounded, Neon.lime, 'Modo de Trabalho (Celular e Tablet)'),
         const SizedBox(height: 4),
         Text(
-          'Tablet e celular se falam pelo Wi-Fi (mesma rede ou tablet no roteador do celular) ou pelo Bluetooth '
-          '(aparelhos pareados). No Automático, usa o que responder. No padrão, endereços enviados abrem o GPS do '
-          'celular, que aparece no Android Auto; sem Android Auto, use o caminho inverso (GPS no tablet).',
+          'Escolha como celular e tablet trabalham juntos. O modo vale para os dois aparelhos: cada um faz a sua parte sozinho.',
           style: TextStyle(color: Neon.textDim, fontSize: 12),
         ),
-        const SizedBox(height: 8),
-        // Aparelho sem Android Auto (ex.: tablet): o celular ligado vira visor do Street View e ponte para o GPS
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          activeTrackColor: Neon.lime,
-          title: Text('Tablet + celular pareado',
-              style: TextStyle(color: Neon.white, fontSize: 13, fontWeight: FontWeight.w800)),
-          subtitle: Text(
-            'Ligue no TABLET. Ao aceitar uma corrida, os endereços (embarque, paradas, destino) vão ao celular, '
-            'que abre um popup com um botão por endereço para o GPS (multimídia do carro). Corridas aceitas '
-            'durante a atual ficam na fila; cancelada, sai da fila. O Street View também abre no celular.',
-            style: TextStyle(color: Neon.textDim, fontSize: 11.5),
+        const SizedBox(height: 10),
+        if (master != null && master != (tablet ? 'tablet' : 'phone'))
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: Neon.amber.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Neon.amber.withValues(alpha: 0.6)),
+            ),
+            child: Row(children: [
+              Icon(_unlockRoles ? Icons.lock_open_rounded : Icons.lock_rounded, color: Neon.amber, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _unlockRoles
+                      ? 'Editando aqui: a mudança vai para o ${master == 'tablet' ? 'tablet' : 'celular'}.'
+                      : 'Definido no ${master == 'tablet' ? 'TABLET' : 'CELULAR'} (mestre deste modo).',
+                  style: TextStyle(color: Neon.white, fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
+              if (!_unlockRoles)
+                TextButton(
+                  onPressed: () => setState(() => _unlockRoles = true),
+                  child: const Text('Alterar aqui'),
+                ),
+            ]),
           ),
-          value: !_s.phoneReadsMode && _s.autoGpsBridge && _s.notifMapsTarget == 'peer',
-          onChanged: (v) => _updateSettings(
-            _s.copyWith(autoGpsBridge: v, notifMapsTarget: v ? 'peer' : 'auto', phoneReadsMode: false),
-          ),
-        ),
-        // Caminho inverso, para quem não tem multimídia com Android Auto: o GPS e o Street View ficam no tablet
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          activeTrackColor: Neon.lime,
-          title: Text('Celular lê → tablet navega (sem Android Auto)',
-              style: TextStyle(color: Neon.white, fontSize: 13, fontWeight: FontWeight.w800)),
-          subtitle: Text(
-            'Ligue no CELULAR e no TABLET. As corridas são lidas no celular; ao aceitar, os endereços vão ao '
-            'tablet, que abre o popup com um botão por endereço para o GPS do tablet (em janela pop-up ou tela '
-            'dividida). O Street View também abre no tablet.',
-            style: TextStyle(color: Neon.textDim, fontSize: 11.5),
-          ),
-          value: _s.phoneReadsMode,
-          onChanged: (v) {
-            final tablet = MediaQuery.of(context).size.shortestSide >= 600;
-            _updateSettings(tablet
-                ? _s.copyWith(
-                    phoneReadsMode: v,
-                    autoGpsBridge: false,
-                    notifMapsTarget: v ? 'this' : 'auto',
-                    gpsWindow: v && _s.gpsWindow == 'full' ? 'popup' : null,
-                  )
-                : _s.copyWith(phoneReadsMode: v, autoGpsBridge: v, notifMapsTarget: v ? 'peer' : 'auto'));
-          },
-        ),
-        if (MediaQuery.of(context).size.shortestSide >= 600) ...[
-          const SizedBox(height: 6),
-          Text('GPS e Street View abrem neste tablet em',
+        lock(_modePicker(tablet)),
+        if (paired) ...[
+          const SizedBox(height: 10),
+          Text('Conexão entre os aparelhos',
+              style: TextStyle(color: Neon.white70, fontSize: 12, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          Wrap(spacing: 8, children: [
+            ChoiceChip(
+              label: const Text('Automático'),
+              selected: _s.linkTransport == 'auto',
+              onSelected: (_) => _updateSettings(_s.copyWith(linkTransport: 'auto')),
+            ),
+            ChoiceChip(
+              label: const Text('Wi-Fi'),
+              selected: _s.linkTransport == 'wifi',
+              onSelected: (_) => _updateSettings(_s.copyWith(linkTransport: 'wifi')),
+            ),
+            ChoiceChip(
+              label: const Text('Bluetooth'),
+              selected: _s.linkTransport == 'bluetooth',
+              onSelected: (_) => _updateSettings(_s.copyWith(linkTransport: 'bluetooth')),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.wifi_tethering_rounded, size: 18),
+                label: const Text('Testar conexão'),
+                onPressed: () async {
+                  final messenger = ScaffoldMessenger.of(context);
+                  messenger.showSnackBar(const SnackBar(content: Text('Procurando o outro aparelho na rede…')));
+                  final r = await Native.linkTest();
+                  messenger.hideCurrentSnackBar();
+                  messenger.showSnackBar(SnackBar(
+                    content: Text(r.message),
+                    backgroundColor: r.success ? const Color(0xFF15803D) : Neon.red,
+                  ));
+                },
+              ),
+            ),
+          ]),
+        ],
+        const SizedBox(height: 10),
+        lock(shared),
+        if (tablet) ...[
+          const SizedBox(height: 10),
+          Text(paired ? 'GPS abre neste tablet em' : 'GPS e Street View/Rota abrem neste tablet em',
               style: TextStyle(color: Neon.white70, fontSize: 12, fontWeight: FontWeight.w700)),
           const SizedBox(height: 4),
           Wrap(spacing: 8, children: [
@@ -1907,108 +2098,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ]),
         ],
         const SizedBox(height: 10),
-        Text('Conexão entre os aparelhos',
-            style: TextStyle(color: Neon.white70, fontSize: 12, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 4),
-        Wrap(spacing: 8, children: [
-          ChoiceChip(
-            label: const Text('Automático'),
-            selected: _s.linkTransport == 'auto',
-            onSelected: (_) => _updateSettings(_s.copyWith(linkTransport: 'auto')),
-          ),
-          ChoiceChip(
-            label: const Text('Wi-Fi'),
-            selected: _s.linkTransport == 'wifi',
-            onSelected: (_) => _updateSettings(_s.copyWith(linkTransport: 'wifi')),
-          ),
-          ChoiceChip(
-            label: const Text('Bluetooth'),
-            selected: _s.linkTransport == 'bluetooth',
-            onSelected: (_) => _updateSettings(_s.copyWith(linkTransport: 'bluetooth')),
-          ),
-        ]),
-        const SizedBox(height: 10),
-        Text('GPS padrão', style: TextStyle(color: Neon.white70, fontSize: 12, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 4),
-        Wrap(spacing: 8, children: [
-          ChoiceChip(
-            label: const Text('Google Maps'),
-            selected: _s.gpsApp == 'gmaps',
-            onSelected: (_) => _updateSettings(_s.copyWith(gpsApp: 'gmaps')),
-          ),
-          ChoiceChip(
-            label: const Text('Waze'),
-            selected: _s.gpsApp == 'waze',
-            onSelected: (_) => _updateSettings(_s.copyWith(gpsApp: 'waze')),
-          ),
-        ]),
-        const SizedBox(height: 10),
-        Text('Botões de mapa mostram', style: TextStyle(color: Neon.white70, fontSize: 12, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 4),
-        Wrap(spacing: 8, children: [
-          ChoiceChip(
-            label: const Text('Street View'),
-            selected: _s.mapMode != 'map',
-            onSelected: (_) => _updateSettings(_s.copyWith(mapMode: 'streetview')),
-          ),
-          ChoiceChip(
-            label: const Text('Mapa'),
-            selected: _s.mapMode == 'map',
-            onSelected: (_) => _updateSettings(_s.copyWith(mapMode: 'map')),
-          ),
-        ]),
-        const SizedBox(height: 10),
-        Text('Botões de mapa (notificações e histórico) abrem',
-            style: TextStyle(color: Neon.white70, fontSize: 12, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 4),
-        Wrap(spacing: 8, children: [
-          ChoiceChip(
-            label: const Text('Automático'),
-            tooltip: 'No tablet abre no celular ligado; sem celular, abre aqui',
-            selected: _s.notifMapsTarget == 'auto',
-            onSelected: (_) => _updateSettings(_s.copyWith(notifMapsTarget: 'auto')),
-          ),
-          ChoiceChip(
-            label: const Text('Neste aparelho'),
-            selected: _s.notifMapsTarget == 'this',
-            onSelected: (_) => _updateSettings(_s.copyWith(notifMapsTarget: 'this')),
-          ),
-          ChoiceChip(
-            label: const Text('No outro aparelho'),
-            selected: _s.notifMapsTarget == 'peer',
-            onSelected: (_) => _updateSettings(_s.copyWith(notifMapsTarget: 'peer')),
-          ),
-        ]),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          activeTrackColor: Neon.lime,
-          title: Text('Enviar endereços da corrida aceita ao outro aparelho',
-              style: TextStyle(color: Neon.white70, fontSize: 12, fontWeight: FontWeight.w700)),
-          subtitle: Text('Abre lá o popup com os botões de cada endereço para o GPS.',
-              style: TextStyle(color: Neon.textDim, fontSize: 11.5)),
-          value: _s.autoGpsBridge,
-          onChanged: (v) => _updateSettings(_s.copyWith(autoGpsBridge: v)),
-        ),
-        const SizedBox(height: 10),
         Row(children: [
-          Expanded(
-            child: OutlinedButton.icon(
-              icon: const Icon(Icons.wifi_tethering_rounded, size: 18),
-              label: const Text('Testar conexão'),
-              onPressed: () async {
-                final messenger = ScaffoldMessenger.of(context);
-                messenger.showSnackBar(const SnackBar(content: Text('Procurando o outro aparelho na rede…')));
-                final r = await Native.linkTest();
-                messenger.hideCurrentSnackBar();
-                messenger.showSnackBar(SnackBar(
-                  content: Text(r.message),
-                  backgroundColor: r.success ? const Color(0xFF15803D) : Neon.red,
-                ));
-              },
-            ),
-          ),
-          const SizedBox(width: 8),
           Expanded(
             child: FilledButton.icon(
               icon: const Icon(Icons.alt_route_rounded, size: 18),
@@ -2219,9 +2309,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       hintStyle: TextStyle(color: Neon.textDim, fontSize: 11.5),
                       filled: true,
                       fillColor: Neon.inputFill,
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: Neon.white24)),
-                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: Neon.white24)),
-                      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: Neon.cyan)),
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: Neon.white24)),
+                      enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: Neon.white24)),
+                      focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: Neon.cyan)),
                     ),
                     onChanged: (val) {
                       final updated = _s.copyWith(peerSyncIp: val.trim().isEmpty ? null : val.trim());

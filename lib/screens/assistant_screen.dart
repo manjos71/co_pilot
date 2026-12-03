@@ -59,6 +59,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     'Qual o total faturado até o momento em todas as plataformas?',
     'Quantas corridas eu aceitei hoje e qual a plataforma mais rentável?',
     'Resumo completo do meu dia de trabalho com métricas de desempenho',
+    'Quanto fiz bruto de ontem às {hora} até agora? Relatório por plataforma',
   ];
 
   @override
@@ -728,7 +729,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
         final done = await _runActions(answer);
         if (DayReport.isEarningsQuestion(promptText)) {
           // Gráficos sempre com os números do histórico (a IA às vezes não manda o bloco ou erra os valores)
-          final r = DayReport.build(_history, day: DayReport.dateFromQuestion(promptText, DateTime.now()));
+          final r = DayReport.forQuestion(_history, promptText);
           final mine = _earningsCharts(r);
           final bar = mine.where((c) => c.kind == ChartKind.bar);
           if (!done.charts.any((c) => c.kind == ChartKind.bar)) done.charts.insertAll(0, bar);
@@ -852,8 +853,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
   /// Sem IA: salvar o resumo do dia e/ou o gráfico de R$/h, lendo as escalas pedidas ("de 30 em 30 min", "R$ 5").
   Future<({String? text, List<ChartSpec> charts, List<String> notes})> _localActions(String q) async {
     final l = q.toLowerCase();
-    // Relatório do dia citado na pergunta ("ontem", "22/11", "dia 20"…); sem data, hoje
-    final report = DayReport.build(_history, day: DayReport.dateFromQuestion(q, DateTime.now()));
+    // Relatório do período ("de ontem às 18h até agora") ou do dia citado ("ontem", "22/11", "dia 20"…); sem data, hoje
+    final report = DayReport.forQuestion(_history, q);
     final charts = <ChartSpec>[];
     final notes = <String>[];
     String? text;

@@ -87,16 +87,12 @@ data class Settings(
     val gpsApp: String = "gmaps",
     /** Caminho da ligação entre aparelhos: "auto" (Wi-Fi e Bluetooth), "wifi" ou "bluetooth". */
     val linkTransport: String = "auto",
-    /** Botões de mapa abrem: "auto" (no tablet → celular ligado, com retorno a este aparelho se não houver), "this" (este aparelho) ou "peer" (sempre no outro). */
-    val notifMapsTarget: String = "auto",
-    /** Botões de mapa abrem o "streetview" (imagem da rua) ou o "map" (mapa comum) do endereço. */
+    /** Modo de trabalho dos aparelhos (igual nos dois) — ver [DeviceRole]. */
+    val workMode: String = DeviceRole.TABLET_TO_PHONE,
+    /** Botões de mapa abrem o "streetview" (imagem da rua) ou a "route" (trajeto até o endereço, sem navegar). */
     val mapMode: String = "streetview",
     /** Custos do veículo (combustível, pneus, documentação, manutenção, depreciação) em JSON — ver [VehicleCost]. */
     val costConfigJson: String? = null,
-    /** Ponte de GPS: envia sozinho ao celular ligado o embarque (ao aceitar) e o destino (ao iniciar). */
-    val autoGpsBridge: Boolean = false,
-    /** Caminho inverso (sem Android Auto): o celular lê as corridas e o tablet navega e mostra o Street View. */
-    val phoneReadsMode: Boolean = false,
     /** GPS/Street View abertos neste aparelho: "full" (tela cheia), "split" (tela dividida) ou "popup" (janela). */
     val gpsWindow: String = "full",
     /** Popup "sem corridas há X min" para enviar um destino de demanda ao GPS do outro aparelho. */
@@ -153,11 +149,9 @@ data class Settings(
         "tabletSplitMode" to tabletSplitMode,
         "gpsApp" to gpsApp,
         "linkTransport" to linkTransport,
-        "notifMapsTarget" to notifMapsTarget,
+        "workMode" to workMode,
         "mapMode" to mapMode,
         "costConfigJson" to costConfigJson,
-        "autoGpsBridge" to autoGpsBridge,
-        "phoneReadsMode" to phoneReadsMode,
         "gpsWindow" to gpsWindow,
         "idlePopupEnabled" to idlePopupEnabled,
         "idlePopupMinutes" to idlePopupMinutes,
@@ -214,11 +208,9 @@ data class Settings(
             .put("tabletSplitMode", tabletSplitMode)
             .put("gpsApp", gpsApp)
             .put("linkTransport", linkTransport)
-            .put("notifMapsTarget", notifMapsTarget)
+            .put("workMode", workMode)
             .put("mapMode", mapMode)
             .put("costConfigJson", costConfigJson ?: JSONObject.NULL)
-            .put("autoGpsBridge", autoGpsBridge)
-            .put("phoneReadsMode", phoneReadsMode)
             .put("gpsWindow", gpsWindow)
             .put("idlePopupEnabled", idlePopupEnabled)
             .put("idlePopupMinutes", idlePopupMinutes)
@@ -275,11 +267,10 @@ data class Settings(
                 tabletSplitMode = (m["tabletSplitMode"] as? Boolean) ?: false,
                 gpsApp = (m["gpsApp"] as? String)?.takeIf { it == "waze" || it == "gmaps" } ?: "gmaps",
                 linkTransport = (m["linkTransport"] as? String)?.takeIf { it == "wifi" || it == "bluetooth" } ?: "auto",
-                notifMapsTarget = (m["notifMapsTarget"] as? String)?.takeIf { it == "peer" || it == "this" } ?: "auto",
-                mapMode = (m["mapMode"] as? String)?.takeIf { it == "map" } ?: "streetview",
+                workMode = (m["workMode"] as? String)?.takeIf { it in DeviceRole.MODES }
+                    ?: DeviceRole.fromLegacy((m["phoneReadsMode"] as? Boolean) ?: false),
+                mapMode = DeviceRole.normalizeMapMode(m["mapMode"] as? String),
                 costConfigJson = (m["costConfigJson"] as? String)?.takeIf { it.isNotBlank() },
-                autoGpsBridge = (m["autoGpsBridge"] as? Boolean) ?: false,
-                phoneReadsMode = (m["phoneReadsMode"] as? Boolean) ?: false,
                 gpsWindow = (m["gpsWindow"] as? String)?.takeIf { it == "split" || it == "popup" } ?: "full",
                 idlePopupEnabled = (m["idlePopupEnabled"] as? Boolean) ?: false,
                 idlePopupMinutes = ((m["idlePopupMinutes"] as? Number)?.toInt() ?: 5).coerceIn(1, 120),
@@ -355,11 +346,10 @@ data class Settings(
                     tabletSplitMode = o.optBoolean("tabletSplitMode", false),
                     gpsApp = o.optString("gpsApp", "gmaps").takeIf { it == "waze" || it == "gmaps" } ?: "gmaps",
                     linkTransport = o.optString("linkTransport", "auto").takeIf { it == "wifi" || it == "bluetooth" } ?: "auto",
-                    notifMapsTarget = o.optString("notifMapsTarget", "auto").takeIf { it == "peer" || it == "this" } ?: "auto",
-                    mapMode = o.optString("mapMode", "streetview").takeIf { it == "map" } ?: "streetview",
+                    workMode = o.optString("workMode", "").takeIf { it in DeviceRole.MODES }
+                        ?: DeviceRole.fromLegacy(o.optBoolean("phoneReadsMode", false)),
+                    mapMode = DeviceRole.normalizeMapMode(o.optString("mapMode", "streetview")),
                     costConfigJson = if (o.isNull("costConfigJson")) null else o.optString("costConfigJson").takeIf { it.isNotBlank() },
-                    autoGpsBridge = o.optBoolean("autoGpsBridge", false),
-                    phoneReadsMode = o.optBoolean("phoneReadsMode", false),
                     gpsWindow = o.optString("gpsWindow", "full").takeIf { it == "split" || it == "popup" } ?: "full",
                     idlePopupEnabled = o.optBoolean("idlePopupEnabled", false),
                     idlePopupMinutes = o.optInt("idlePopupMinutes", 5).coerceIn(1, 120),
@@ -640,8 +630,7 @@ class Store(context: Context) {
          */
         val DEVICE_SETTING_KEYS = setOf(
             "overlayEnabled", "saveScreenshots", "saveVideos", "customStorageDirUri", "customStorageDirPath",
-            "syncMethod", "peerSyncIp", "tabletSplitMode", "linkTransport", "notifMapsTarget", "autoGpsBridge",
-            "phoneReadsMode", "gpsWindow",
+            "syncMethod", "peerSyncIp", "tabletSplitMode", "linkTransport", "gpsWindow",
             "idlePopupEnabled", "idlePopupMinutes", "idlePopupRepeat",
         )
 

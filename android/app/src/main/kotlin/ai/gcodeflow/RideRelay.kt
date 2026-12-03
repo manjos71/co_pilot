@@ -15,7 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Tablet + celular pareado.
+ * Aparelhos pareados (modo de trabalho, ver [DeviceRole]): quem envia é o aparelho com [DeviceRole.Role.sendsRides].
  *
  * TABLET: ao aceitar uma corrida, envia ao celular a plataforma, o valor e os endereços (embarque, paradas,
  * destino) e mostra "Endereços enviados". Se a corrida for cancelada, manda apagar.

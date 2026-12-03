@@ -15,20 +15,30 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
 
 /**
  * Botão "Amigão" por cima de outros apps: aparece quando o app está em segundo plano (ex.: Waze ou Maps cobriram
  * a corrida) e um toque o traz de volta à frente. Some quando o app volta a ser exibido. Pode ser arrastado.
+ * Arrasta para o canto inferior direito para fechar até o app ser aberto de novo.
  */
 object AmigaoBubble {
     private val main = Handler(Looper.getMainLooper())
-    private var view: TextView? = null
+    private var view: View? = null
+    private var closed = false
 
     fun refresh(context: Context, visible: Boolean) {
         val app = context.applicationContext
-        main.post { if (visible) show(app) else hide(app) }
+        main.post {
+            if (visible) {
+                if (!closed) show(app)
+            } else {
+                closed = false
+                hide(app)
+            }
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -37,13 +47,18 @@ object AmigaoBubble {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(app)) return
         val wm = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val d = app.resources.displayMetrics.density
-        val tv = TextView(app).apply {
+        val label = TextView(app).apply {
             text = "Amigão"
             setTextColor(Color.BLACK)
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding((12 * d).toInt(), (8 * d).toInt(), (12 * d).toInt(), (8 * d).toInt())
+            setPadding((16 * d).toInt(), (8 * d).toInt(), (16 * d).toInt(), (8 * d).toInt())
+        }
+        val tv = LinearLayout(app).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(label)
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#C1F11D"))
                 cornerRadius = 18 * d
@@ -62,6 +77,9 @@ object AmigaoBubble {
             x = (8 * d).toInt()
             y = (app.resources.displayMetrics.heightPixels * 0.2).toInt()
         }
+        val displayWidth = app.resources.displayMetrics.widthPixels
+        val displayHeight = app.resources.displayMetrics.heightPixels
+        val closeZoneThreshold = (150 * d).toInt()
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false
         tv.setOnTouchListener { _, e ->
             when (e.action) {
@@ -75,11 +93,20 @@ object AmigaoBubble {
                         try { wm.updateViewLayout(tv, lp) } catch (_: Exception) {}
                     }
                 }
-                MotionEvent.ACTION_UP -> if (!moved) {
-                    try {
-                        app.startActivity(Intent(app, MainActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-                    } catch (_: Exception) {}
+                MotionEvent.ACTION_UP -> {
+                    if (moved) {
+                        val endX = lp.x + tv.width / 2
+                        val endY = lp.y + tv.height / 2
+                        if (endX > displayWidth - closeZoneThreshold && endY > displayHeight - closeZoneThreshold) {
+                            closed = true
+                            hide(app)
+                        }
+                    } else {
+                        try {
+                            app.startActivity(Intent(app, MainActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                        } catch (_: Exception) {}
+                    }
                 }
             }
             true

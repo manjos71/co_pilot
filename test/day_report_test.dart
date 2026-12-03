@@ -165,6 +165,39 @@ void main() {
     expect(f('e a sexta'), DateTime(2026, 11, 20));
   });
 
+  test('período pedido na pergunta: de ontem a uma hora até agora', () {
+    final now = DateTime(2026, 11, 18, 2, 15);
+    ({DateTime from, DateTime to})? f(String q) => DayReport.rangeFromQuestion(q, now);
+    expect(f('Quanto fiz bruto de ontem às 18 até agora? Relatório por plataforma')?.from, DateTime(2026, 11, 17, 18));
+    expect(f('desde ontem 18:30')?.from, DateTime(2026, 11, 17, 18, 30));
+    expect(f('de ontem a partir das 19h para hoje até o momento')?.from, DateTime(2026, 11, 17, 19));
+    expect(f('de ontem às 18 até agora')?.to, now);
+    expect(f('quanto ganhei ontem?'), isNull); // dia inteiro, não período
+    expect(f('relatório de ontem 22/11 até hoje'), isNull); // data, não hora
+    expect(f('de hoje às 6 até agora'), isNull); // 06:00 de hoje ainda não chegou (agora 02:15)
+  });
+
+  test('relatório do turno que vira a noite: corridas de ontem à noite e desta madrugada', () {
+    int t(int d, int h, int m) => DateTime(2026, 11, d, h, m).millisecondsSinceEpoch;
+    final h = [
+      ride('Uber', 99, t(17, 10, 0), acc: t(17, 10, 0), start: t(17, 10, 5), end: t(17, 10, 30)), // antes do turno
+      ride('Uber', 20, t(17, 18, 10), acc: t(17, 18, 10), start: t(17, 18, 15), end: t(17, 18, 40)),
+      ride('99', 30, t(17, 23, 30), acc: t(17, 23, 30), start: t(17, 23, 40), end: t(18, 0, 20)),
+      ride('inDrive', 15, t(18, 1, 10), acc: t(18, 1, 10), start: t(18, 1, 15), end: t(18, 1, 50)),
+    ];
+    final now = DateTime(2026, 11, 18, 2, 15);
+    final r = DayReport.forQuestion(h, 'Quanto fiz bruto de ontem às 18 até agora?', now: now);
+    expect(r.isRange, isTrue);
+    expect(r.completed.length, 3);
+    expect(r.revenue, closeTo(65, 0.001));
+    expect(r.platformSummary(), contains('Total bruto do período: R\$ 65,00'));
+    expect(r.periodLabel, '17/11 18:00 até 18/11 02:15');
+    final c = r.perHourChart();
+    expect(c.xStartMin, 18 * 60);
+    expect(c.series.first.points.last.x, 24 * 60 + 110); // 01:50 da madrugada continua depois das 24h
+    expect(r.toAiContext(), contains('DADOS DO PERÍODO'));
+  });
+
   test('gráfico descrito pela IA em JSON', () {
     final spec = ChartSpec.fromJson(
         '{"titulo":"R\$/h","tipo":"linha","x":{"rotulo":"Horário","inicio":"05:40","fim":"15:10","passoMin":30},'

@@ -192,10 +192,15 @@ object LinkManager {
                     DiagLog.log("SYNC", "histórico recebido de $who: $n novo(s), total $total" +
                         "${if (gotSettings) "; configurações atualizadas" else ""}${if (gotPrompts > 0) "; $gotPrompts prompt(s)" else ""}")
                 }
+                "shared_settings" -> {
+                    // Modo de trabalho trocado no outro aparelho: vale aqui na hora
+                    val changed = req.optJSONObject("shared")?.let { Store(context).applySharedSettings(it, req.optLong("sharedAt", 0L)) } ?: false
+                    DiagLog.log("SYNC", "modo de trabalho recebido de $who: ${req.optJSONObject("shared")}${if (changed) "" else " (já igual)"}")
+                }
                 "open" -> {
                     val action = req.optString("action", "navigate")
                     val address = req.optString("address", "")
-                    val opened = openAction(context, action, address, Store(context).settings().gpsWindow)
+                    val opened = openAction(context, action, address, windowFor(context, action))
                     resp.put("ok", opened)
                     Log.i(TAG, "📲 Pedido recebido de $who: $action \"$address\" → ${if (opened) "aberto" else "falhou"}")
                     DiagLog.log("LINK", "recebido $action \"$address\" de $who: ${if (opened) "aberto" else "falhou"}")
@@ -220,8 +225,20 @@ object LinkManager {
      * Abre neste aparelho: "navigate" → GPS padrão (Waze/Google Maps) em navegação; "map" → mapa/Street View.
      * Abrir Activity a partir de segundo plano é permitido porque o app tem a permissão de sobreposição.
      */
-    fun openLocal(context: Context, action: String, address: String, window: String? = null): Boolean =
-        openAction(context, if (action == "map") mapAction(context) else action, address, window ?: Store(context).settings().gpsWindow)
+    fun openLocal(context: Context, action: String, address: String, window: String? = null): Boolean {
+        val a = if (action == "map") mapAction(context) else action
+        return openAction(context, a, address, window ?: windowFor(context, a))
+    }
+
+    /**
+     * Janela onde abrir: com aparelhos pareados, Street View/Rota abrem em tela cheia no celular e em pop-up no
+     * tablet; o GPS (e tudo no modo "Só este aparelho") segue a janela escolhida em Configurações.
+     */
+    fun windowFor(context: Context, action: String): String {
+        val s = Store(context).settings()
+        if (action == "navigate" || s.workMode == DeviceRole.SOLO) return s.gpsWindow
+        return if (isTablet(context)) "popup" else "full"
+    }
 
     /**
      * GPS/Street View em janela (Configurações): "popup" = janela livre da Samsung no lado direito; "split" = metade
@@ -248,29 +265,27 @@ object LinkManager {
         context.applicationContext.resources.configuration.smallestScreenWidthDp >= 600
 
     /**
-     * Botão de mapa: decide ONDE abrir. No Automático, o tablet manda para o celular ligado (é mais prático ver
-     * o Street View no celular) e só abre aqui se nenhum aparelho responder; o celular abre nele mesmo.
+     * Botão de mapa: decide ONDE abrir pelo modo de trabalho ([DeviceRole.Role.mapsToPeer]); se o outro aparelho
+     * não responder, abre aqui.
      * Chame fora da main thread.
      */
     fun openMap(context: Context, address: String): Result {
         if (address.isBlank()) return Result(false, "Endereço vazio")
         val s = Store(context).settings()
-        val target = s.notifMapsTarget
-        // Automático: abre no aparelho que navega — o celular no padrão, o tablet no caminho inverso
-        val toPeer = target == "peer" || (target == "auto" && isTablet(context) != s.phoneReadsMode)
-        if (toPeer) {
+        // Modo de trabalho: abre no outro aparelho quando o papel deste manda para lá; sem resposta, abre aqui
+        if (DeviceRole.of(s.workMode, isTablet(context)).mapsToPeer) {
             val r = send(context, "map", address)
-            if (r.success || target == "peer") return r
+            if (r.success) return r
             DiagLog.log("LINK", "mapa: outro aparelho não respondeu, abrindo neste")
             val ok = openLocal(context, "map", address)
-            return Result(ok, if (ok) "Celular não encontrado: aberto neste aparelho" else "Não foi possível abrir o mapa")
+            return Result(ok, if (ok) "Outro aparelho não encontrado: aberto neste" else "Não foi possível abrir o mapa")
         }
         val ok = openLocal(context, "map", address)
         return Result(ok, if (ok) "" else "Não foi possível abrir o mapa")
     }
 
-    /** Ação dos botões de mapa conforme as Settings DESTE aparelho (quem pede decide): "streetview" ou "map". */
-    fun mapAction(context: Context): String = if (Store(context).settings().mapMode == "map") "map" else "streetview"
+    /** Ação dos botões de mapa conforme as Settings DESTE aparelho (quem pede decide): "streetview" ou "route". */
+    fun mapAction(context: Context): String = if (Store(context).settings().mapMode == "route") "route" else "streetview"
 
     /** Endereço → coordenadas (o Street View só abre por coordenada). Espera no máximo 3 s. */
     private fun geocode(context: Context, address: String): Pair<Double, Double>? {
@@ -305,6 +320,13 @@ object LinkManager {
                     Intent(Intent.ACTION_VIEW, Uri.parse("https://waze.com/ul?q=$enc&navigate=yes")).setPackage("com.waze"),
                 )
             }
+        } else if (action == "route") {
+            // Trajeto até o endereço (prévia, sem iniciar a navegação); sem Google Maps, o mapa do endereço
+            listOf(
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$enc&travelmode=driving"))
+                    .setPackage("com.google.android.apps.maps"),
+                Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$enc")),
+            )
         } else {
             val mapOnly = listOf(
                 Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$enc")).setPackage("com.google.android.apps.maps"),
@@ -385,6 +407,7 @@ object LinkManager {
             Result(true, when (action) {
                 "navigate" -> "Navegação enviada ao GPS do $device (${reply.via})"
                 "streetview" -> "Street View aberto no $device (${reply.via})"
+                "route" -> "Rota aberta no $device (${reply.via})"
                 else -> "Mapa aberto no $device (${reply.via})"
             }, reply.peer, device, reply.via)
         } else {
@@ -393,6 +416,18 @@ object LinkManager {
     }
 
     /** Envia um comando JSON qualquer ao OUTRO aparelho (fora da main thread). */
+    /** Envia ao outro aparelho o modo de trabalho, o Street View/Rota e o GPS padrão (fora da main thread). */
+    fun pushRoleSettings(context: Context, s: Settings) {
+        val app = context.applicationContext
+        val shared = JSONObject().put("workMode", s.workMode).put("mapMode", s.mapMode).put("gpsApp", s.gpsApp)
+        val at = Store(app).sharedSettingsAt().coerceAtLeast(System.currentTimeMillis())
+        Thread {
+            val r = try { request(app, JSONObject().put("cmd", "shared_settings").put("shared", shared).put("sharedAt", at)) }
+            catch (e: Exception) { Result(false, e.message ?: "erro") }
+            DiagLog.log("SYNC", "modo de trabalho enviado ($shared): ${r.message}")
+        }.start()
+    }
+
     fun request(context: Context, req: JSONObject): Result {
         val pref = Store(context).settings().linkTransport
         val reply = requestPeer(context, req, pref) ?: return Result(false, notFoundMessage(pref))

@@ -122,8 +122,6 @@ class OfferAccessibilityService : AccessibilityService() {
     private var hasPending99Scan = false
     @Volatile
     private var last99OcrScanAt = 0L
-    private var last99CapturedSignature = ""
-    private var last99CaptureTime = 0L
     @Volatile
     private var isScanningInDriveOcr = false
     private var lastInDriveOcrScanAt = 0L
@@ -1306,25 +1304,6 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     offerHandler.post {
                                                         handleDetectedOffer("inDrive", parsedOffer, bounds)
                                                     }
-                                                    val settings = store.settings()
-                                                    // Um print por oferta: antes a mesma oferta parada na tela gerava um arquivo a cada ~2 s
-                                                    val samePrint = parsedOffer.signature() == lastCapturedSignature &&
-                                                        System.currentTimeMillis() - lastScreenshotTime < 90_000L
-                                                    if (settings.saveScreenshots && !samePrint) {
-                                                        try {
-                                                            val savedUri = ScreenshotHelper.saveBitmap(
-                                                                this@OfferAccessibilityService,
-                                                                softwareBitmap,
-                                                                "inDrive",
-                                                                parsedOffer
-                                                            )
-                                                            lastCapturedSignature = parsedOffer.signature()
-                                                            lastScreenshotTime = System.currentTimeMillis()
-                                                            android.util.Log.i("CoPilot", "Screenshot da oferta inDrive (OCR) salvo: $savedUri")
-                                                        } catch (e: Exception) {
-                                                            android.util.Log.w("CoPilot", "Erro ao salvar screenshot inDrive OCR: ${e.message}")
-                                                        }
-                                                    }
                                                 } else {
                                                     android.util.Log.w("CoPilot", "inDrive OCR: leitura parcial ou incompleta dos 2 pinos")
                                                     scheduleInDriveOcrRetry()
@@ -1573,8 +1552,8 @@ class OfferAccessibilityService : AccessibilityService() {
         }
 
 
-        // Salva captura de tela com delay de apenas 200ms para layout estar renderizado (exceto 99 cujo print já foi salvo diretamente pelo pipeline Print-First)!
-        if (!source.equals("99", ignoreCase = true) && settings.saveScreenshots && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        // Print só da oferta COM a tarja por cima (200 ms para a tarja estar desenhada), nas três plataformas
+        if (settings.overlayEnabled && settings.saveScreenshots && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val cropSource = if (tablet) findPlatformRegion(source) else windowBounds
             val cropRect = if (cropSource != null && !cropSource.isEmpty) Rect(cropSource) else null
             mainHandler.postDelayed({
@@ -1590,8 +1569,8 @@ class OfferAccessibilityService : AccessibilityService() {
      * 2. Lê todo o conteúdo textual via Google ML Kit Text Recognition.
      * 3. Filtra a pílula de saldo no topo da tela para evitar contaminação do valor.
      * 4. Identifica se a tela contém uma oferta válida da 99.
-     * 5. Garante a geração e salvamento do print visual em disco (Pictures/CoPilot/99/).
-     * 6. Alimenta imediatamente o overlay CoPilot a partir dos dados do print.
+     * 5. Alimenta imediatamente o overlay CoPilot a partir dos dados do print (o print salvo em disco é o da tarja
+     *    já exibida, feito em handleDetectedOffer).
      */
     private fun scan99ViaOcr(bounds: Rect?) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
@@ -1711,34 +1690,9 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     "DESCARTADA (${OfferParser.lastRejectReason}) | ${ocrTexts.take(40)}"
                                                 })
                                                 if (parsedOffer != null) {
-                                                    val now = System.currentTimeMillis()
-                                                    val sig = parsedOffer.signature()
-                                                    // ALIMENTAÇÃO DIRETA DO OVERLAY (antes de gravar o print em disco)
                                                     offerHandler.post {
                                                         handleDetectedOffer("99", parsedOffer, bounds)
                                                     }
-
-                                                    // GARANTIA DE GERAÇÃO DO PRINT:
-                                                    // Todo print de corrida da 99 é gerado e salvo como fonte primária da verdade!
-                                                    val settings = store.settings()
-                                                    if (settings.saveScreenshots && (sig != last99CapturedSignature || now - last99CaptureTime > 12000L)) {
-                                                        try {
-                                                            val savedUri = ScreenshotHelper.saveBitmap(
-                                                                this@OfferAccessibilityService,
-                                                                softwareBitmap,
-                                                                "99",
-                                                                parsedOffer
-                                                            )
-                                                            last99CapturedSignature = sig
-                                                            last99CaptureTime = now
-                                                            lastCapturedSignature = sig
-                                                            lastScreenshotTime = now
-                                                            android.util.Log.i("CoPilot", "📸 PRINT DA OFERTA 99 GARANTIDO E SALVO: $sig -> $savedUri")
-                                                        } catch (e: Exception) {
-                                                            android.util.Log.w("CoPilot", "Erro ao salvar print 99: ${e.message}")
-                                                        }
-                                                    }
-
                                                 } else {
                                                     // Se não é oferta, verifica se é corrida ativa (a caminho / embarque)
                                                     if (System.currentTimeMillis() - (lastUserClickAt["99"] ?: 0L) < 20_000L) {
@@ -1771,30 +1725,6 @@ class OfferAccessibilityService : AccessibilityService() {
                                                         val tripTexts = ArrayList(ocrTexts)
                                                         mainHandler.post { handleTripActiveScreen("99", tripTexts) }
                                                     } else {
-                                                        // GARANTIA DE PRINT RESIDUAL DA 99:
-                                                        // Se o parser ainda não extraiu todos os campos (ex: animação parcial do card ou OCR truncado),
-                                                        // mas a tela contém indícios explícitos de corrida da 99, SALVA O PRINT IMEDIATAMENTE!
-                                                        val nowFallback = System.currentTimeMillis()
-                                                        val settingsFallback = store.settings()
-                                                        val joined = ocrTexts.joinToString(" ").lowercase()
-                                                        val has99OfferClues = (joined.contains("r$") || joined.contains("99") || joined.contains("corrida") || joined.contains("pop") || joined.contains("plus") || joined.contains("negocia")) &&
-                                                                (joined.contains("km") || joined.contains("min") || joined.contains("aceitar") || joined.contains("recusar") || joined.contains("desconto"))
-                                                        if (has99OfferClues && settingsFallback.saveScreenshots && (nowFallback - last99CaptureTime > 6000L)) {
-                                                            try {
-                                                                val savedUri = ScreenshotHelper.saveBitmap(
-                                                                    this@OfferAccessibilityService,
-                                                                    softwareBitmap,
-                                                                    "99",
-                                                                    null
-                                                                )
-                                                                last99CaptureTime = nowFallback
-                                                                lastScreenshotTime = nowFallback
-                                                                android.util.Log.i("CoPilot", "📸 PRINT 99 SALVO (Card detectado por OCR, parsing parcial): $savedUri | Linhas OCR: $ocrTexts")
-                                                            } catch (e: Exception) {
-                                                                android.util.Log.w("CoPilot", "Erro ao salvar print diagnóstico 99: ${e.message}")
-                                                            }
-                                                        }
-
                                                         val count = (nullScansCount["99"] ?: 0) + 1
                                                         nullScansCount["99"] = count
                                                         if (count >= 3 && ::overlay.isInitialized && overlay.isShowing("99")) {
@@ -2223,7 +2153,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 val canceledTime = store.markCanceled(source, now, by, beforePickup = lowerText.contains("antes de chegar"))
                 DiagLog.log("CANCELAMENTO", "$source: ${if (canceledTime != null) "corrida cancelada ($by)" else "sem corrida aceita para cancelar"}: \"${lowerText.trim().take(100)}\"")
                 // Tablet + celular: a corrida sai da fila do celular (o histórico mantém os endereços)
-                if (canceledTime != null && store.settings().autoGpsBridge) RideRelay.cancelRide(this, canceledTime, source)
+                if (canceledTime != null && DeviceRole.of(this).sendsRides) RideRelay.cancelRide(this, canceledTime, source)
             } catch (_: Exception) {}
         }
     }
@@ -2453,7 +2383,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 try {
                     store.confirmNavAddress(source, address)?.let { (t, k) ->
                         DiagLog.log("ENDERECO", "$source: ${if (k == "pickupAddress") "embarque" else "destino"} corrigido pela navegação → $address")
-                        if (store.settings().autoGpsBridge) store.history().firstOrNull { (it["time"] as? Long) == t }?.let { RideRelay.sendRide(this, it) }
+                        if (DeviceRole.of(this).sendsRides) store.history().firstOrNull { (it["time"] as? Long) == t }?.let { RideRelay.sendRide(this, it) }
                     }
                 } catch (_: Exception) {}
             }
@@ -2464,7 +2394,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 val time = store.setStopAddress(source, found.first, found.second)
                 DiagLog.log("PARADA", "$source topo da navegação: \"$address\" → ${if (time != null) "parada registrada" else "não é parada (embarque/destino/sem vaga)"}")
                 if (time == null) return@execute
-                if (store.settings().autoGpsBridge) {
+                if (DeviceRole.of(this).sendsRides) {
                     store.history().firstOrNull { (it["time"] as? Long) == time }?.let { RideRelay.sendRide(this, it) }
                 }
             } catch (e: Exception) {
@@ -2474,13 +2404,13 @@ class OfferAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Tablet + celular pareado (Settings): a corrida aceita vai ao celular com plataforma, valor e endereços;
+     * Modo de trabalho que envia daqui ([DeviceRole]): a corrida aceita vai ao outro aparelho com plataforma, valor e endereços;
      * lá abre o popup com um botão por endereço para o GPS (multimídia). Reserva chega aqui no início.
      */
     private fun sendRideToPhone(itemTime: Long) {
         ioExecutor.execute {
             try {
-                if (!store.settings().autoGpsBridge) return@execute
+                if (!DeviceRole.of(this).sendsRides) return@execute
                 if (!sentToPhone.add(itemTime)) return@execute
                 val item = store.history().firstOrNull { (it["time"] as? Long) == itemTime } ?: return@execute
                 RideRelay.sendRide(this, item)
@@ -3537,6 +3467,7 @@ class OfferAccessibilityService : AccessibilityService() {
         dismissedSignatures.clear()
         dismissedPrices.clear()
         dismissedUntil.clear()
+        syncAddressButton() // modo de trabalho trocado: o ponteiro 📍 aparece/some na hora
     }
 
     private var touchWatcher: TouchWatcher? = null

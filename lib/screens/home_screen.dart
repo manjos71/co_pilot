@@ -492,6 +492,35 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.pan_tool_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Fechar o Amigão Arrastando para o Canto (v1.5.34)',
+                  description:
+                      'Arraste o botão flutuante Amigão para o canto inferior direito da tela para fechá-lo. Ele só volta quando você sair do app de novo.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.photo_camera_outlined,
+                  iconColor: Neon.lime,
+                  title: 'Prints Só da Oferta com a Tarja, Relatório do Turno e Fechar o Amigão (v1.5.33)',
+                  description:
+                      'Os prints voltam a ser só do momento da oferta: o card com a tarja do Amigão por cima, nas três '
+                      'plataformas. Telas de rota e navegação da 99 não geram mais print. No Assistente, a sugestão "Quanto '
+                      'fiz bruto de ontem às {hora} até agora?" pergunta a hora e traz o relatório do turno que vira a noite, '
+                      'por plataforma. O botão flutuante Amigão ganhou um ✕: fechado, só volta na próxima vez que você sair do app.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.devices_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Modo de Trabalho: Um Ajuste para Celular e Tablet (v1.5.32)',
+                  description:
+                      'Em Configurações, escolha na lista como os aparelhos trabalham: Só este aparelho; Celular → Tablet '
+                      '(sem multimídia); Tablet → Celular (com ou sem multimídia); ou Tablet + Celular + multimídia. Cada aparelho '
+                      'sabe sozinho se manda os endereços, se mostra o ponteiro 📍 e onde abre o Street View. O modo vai na hora '
+                      'para o outro aparelho, e no que não é o mestre as opções aparecem acinzentadas (com "Alterar aqui"). '
+                      'Os botões de mapa abrem o Street View ou a Rota até o endereço — pareados, sempre no outro aparelho (tela cheia no celular, pop-up no tablet). No modo "Só este aparelho", as '
+                      'opções de conexão e a sincronização ficam escondidas.',
+                ),
+                _whatsNewItem(
                   icon: Icons.location_searching_rounded,
                   iconColor: Neon.lilac,
                   title: 'Tarja Roxa Reconhece Endereço Quebrado em Linhas (v1.5.31)',
@@ -2176,8 +2205,8 @@ class OfferTile extends StatelessWidget {
     }
   }
 
-  /// Botão de mapa do card: abre o endereço no mapa deste aparelho — ou no OUTRO aparelho, se assim estiver
-  /// configurado em Settings (Botões de mapa das notificações). O ícone ao lado envia sempre ao outro aparelho.
+  /// Botão de mapa do card: o modo de trabalho deste aparelho decide onde abre o Street View/Rota (aqui ou no
+  /// outro aparelho). O ícone ao lado envia sempre ao outro aparelho.
   Widget _mapButton(BuildContext context, String label, String address, Color color) {
     final messenger = ScaffoldMessenger.of(context);
     Future<void> toPeer() async {
