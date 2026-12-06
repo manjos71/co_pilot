@@ -1,6 +1,7 @@
 package ai.gcodeflow
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -24,7 +25,7 @@ import kotlin.math.abs
  * Arrasta para o canto inferior direito para fechar até o app ser aberto de novo.
  */
 object AmigaoBubble {
-    private const val SIZE_OF_SHORT_SIDE = 0.1506f
+    private const val SIZE_OF_LAUNCHER_ICON = 0.95f
     private val main = Handler(Looper.getMainLooper())
     private var view: View? = null
     private var closed = false
@@ -49,10 +50,10 @@ object AmigaoBubble {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(app)) return
         val wm = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val d = app.resources.displayMetrics.density
-        // Proporcional à tela: no celular de referência (lado menor 1080 px) o botão tem 51 dp ≈ 15% do lado menor
-        val shortSide = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) wm.maximumWindowMetrics.bounds.let { minOf(it.width(), it.height()) }
-            else minOf(app.resources.displayMetrics.widthPixels, app.resources.displayMetrics.heightPixels)
-        val size = (shortSide * SIZE_OF_SHORT_SIDE).toInt()
+        // 5% menor que o ícone de aplicativo do aparelho (o tablet usa ícones maiores que o celular)
+        val am = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val size = (am.launcherLargeIconSize * SIZE_OF_LAUNCHER_ICON).toInt()
+        android.util.Log.i("amigão", "AmigaoBubble: ícone do aparelho=${am.launcherLargeIconSize}px, botão=${size}px")
         val ring = (size * 0.06f).toInt().coerceAtLeast(2)
         val tv = FrameLayout(app).apply {
             background = GradientDrawable().apply {

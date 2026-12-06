@@ -492,6 +492,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.bubble_chart_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Botão Flutuante do Tamanho do Ícone (v1.5.53)',
+                  description:
+                      'O botão redondo do Amigão agora fica 5% menor que o ícone de aplicativo do próprio aparelho. '
+                      'No tablet, que usa ícones maiores, ele deixa de ficar gigante.',
+                ),
+                _whatsNewItem(
                   icon: Icons.cleaning_services_rounded,
                   iconColor: Neon.cyan,
                   title: 'Histórico Mais Enxuto (v1.5.52)',
