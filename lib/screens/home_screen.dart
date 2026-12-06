@@ -492,6 +492,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.cleaning_services_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Histórico Mais Enxuto (v1.5.52)',
+                  description:
+                      'Limpeza do código da tela de Histórico: sai a rotina de sincronização que já não era usada '
+                      '(a sincronização fica em Configurações). Os botões de adicionar card e de backup aparecem sempre.',
+                ),
+                _whatsNewItem(
                   icon: Icons.warning_amber_rounded,
                   iconColor: Neon.purple,
                   title: 'Área de Risco com Contorno na Cor da Corrida e Botão Redondo (v1.5.51)',
