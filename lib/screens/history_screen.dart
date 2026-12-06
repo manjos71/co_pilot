@@ -21,7 +21,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
   List<OfferRecord> _items = const [];
   final Set<String> _selectedPlatforms = {}; // vazio = todos os apps
   final Set<String> _selectedStatuses = {}; // vazio = todos os status
-  bool _isSyncing = false;
   String _version = ''; // ex.: v1.5.1 (121) — ao lado do título
   Timer? _timer;
 
@@ -34,7 +33,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     });
     // Com a aba aberta, o histórico se atualiza sozinho: a oferta lida agora aparece sem sair e voltar da tela
     _timer = Timer.periodic(const Duration(seconds: 4), (_) {
-      if (widget.active && !_isSyncing) _load();
+      if (widget.active) _load();
     });
   }
 
@@ -129,38 +128,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
       backgroundColor: res['success'] == true ? const Color(0xFF15803D) : Neon.red,
       duration: const Duration(seconds: 5),
     ));
-  }
-
-  Future<void> _syncHistory() async {
-    setState(() => _isSyncing = true);
-    try {
-      final s = await Native.getSettings();
-      final res =
-          await Native.syncHistory(method: s.syncMethod, peerIp: s.peerSyncIp);
-      final ok = (res['success'] as bool?) ?? false;
-      final msg = (res['message'] as String?) ??
-          (ok ? 'Sincronizado!' : 'Falha na sincronização.');
-      await _load();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(msg),
-            backgroundColor: ok ? const Color(0xFF15803D) : Neon.red,
-            duration: const Duration(seconds: 4),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Erro ao sincronizar: $e'),
-              backgroundColor: Neon.red),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isSyncing = false);
-    }
   }
 
   bool _matchesPlatform(OfferRecord o) {
@@ -798,31 +765,19 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   ],
                 ),
               ),
-              if (_isSyncing)
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 10),
-                  child: SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2, color: Neon.cyan),
-                  ),
-                )
-              else
-                IconButton(
-                  onPressed: _addManualEntry,
-                  tooltip: 'Adicionar card (corrida ou bônus)',
-                  icon: Icon(Icons.add_circle_outline_rounded,
-                      color: Neon.lime, size: 24),
-                ),
-              if (!_isSyncing)
-                IconButton(
-                  // Sincronizar tudo agora fica em Configurações; aqui, o backup do histórico (Google Drive)
-                  onPressed: _backupHistory,
-                  tooltip: 'Backup do histórico (salvar no Google Drive)',
-                  icon: Icon(Icons.cloud_upload_rounded,
-                      color: Neon.cyan, size: 22),
-                ),
+              IconButton(
+                onPressed: _addManualEntry,
+                tooltip: 'Adicionar card (corrida ou bônus)',
+                icon: Icon(Icons.add_circle_outline_rounded,
+                    color: Neon.lime, size: 24),
+              ),
+              IconButton(
+                // Sincronizar tudo agora fica em Configurações; aqui, o backup do histórico (Google Drive)
+                onPressed: _backupHistory,
+                tooltip: 'Backup do histórico (salvar no Google Drive)',
+                icon: Icon(Icons.cloud_upload_rounded,
+                    color: Neon.cyan, size: 22),
+              ),
               if (_items.isNotEmpty) const SizedBox(width: 18),
               if (_items.isNotEmpty)
                 IconButton(
