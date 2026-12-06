@@ -69,6 +69,7 @@ object ContourStreets {
         val pts = grid(poly)
         val geocoder = Geocoder(context, Locale("pt", "BR"))
         val found = ConcurrentHashMap<String, Pair<String, String?>>() // chave → (nome, cidade)
+        val hoods = ConcurrentHashMap<String, String>() // rua → bairro (subLocality)
         val ok = AtomicInteger(); val fail = AtomicInteger()
         val pool = Executors.newFixedThreadPool(6)
         for (p in pts) pool.execute {
@@ -82,6 +83,7 @@ object ContourStreets {
                     if (a.hasLatitude() && a.hasLongitude() && !inside(Pt(a.latitude, a.longitude), poly)) continue
                     val city = a.subAdminArea?.takeIf { it.isNotBlank() } ?: a.locality?.takeIf { it.isNotBlank() }
                     found.putIfAbsent(key(street!!), street to city)
+                    a.subLocality?.trim()?.takeIf { it.length >= 3 }?.let { hoods.putIfAbsent(key(street), it) }
                 }
             } catch (_: Exception) {
                 fail.incrementAndGet()
@@ -91,9 +93,11 @@ object ContourStreets {
         try { pool.awaitTermination(45, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
         pool.shutdownNow()
         val city = found.values.mapNotNull { it.second }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: "Guarulhos"
-        val out = found.values.map { (s, c) -> mapOf("street" to s, "city" to (c ?: city)) }.sortedBy { key(it["street"]!!) }
+        val out = found.map { (k, v) -> mapOf("street" to v.first, "city" to (v.second ?: city), "neighborhood" to (hoods[k] ?: "")) }
+            .sortedBy { key(it["street"]!!) }
         DiagLog.log("MAPAS", "ruas do contorno pelo localizador do Android: ${pts.size} ponto(s), ${ok.get()} resposta(s), " +
-            "${fail.get()} falha(s) → ${out.size} rua(s): ${out.joinToString(", ") { it["street"]!! }}")
+            "${fail.get()} falha(s) → ${out.size} rua(s): ${out.joinToString(", ") { it["street"]!! }}; bairros: " +
+            hoods.values.toSortedSet().joinToString(", "))
         return out
     }
 }

@@ -98,15 +98,15 @@ class OfferAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     // Thread dedicada às varreduras da árvore de acessibilidade (cada getChild()/getRoot() é IPC com o app
     // da plataforma e pode levar segundos quando ele está ocupado). Nunca na main thread: lá trava a tarja.
-    private val scanThread = android.os.HandlerThread("CoPilot-Scan").apply { start() }
+    private val scanThread = android.os.HandlerThread("amigão-Scan").apply { start() }
     private val scanHandler = Handler(scanThread.looper)
     private val scanInFlight = ConcurrentHashMap<String, Boolean>()
     // Ofertas lidas por OCR (inDrive/99) são decididas aqui, sem esperar varreduras lentas na fila do scanHandler
-    private val offerThread = android.os.HandlerThread("CoPilot-Offer").apply { start() }
+    private val offerThread = android.os.HandlerThread("amigão-Offer").apply { start() }
     private val offerHandler = Handler(offerThread.looper)
     // 99 (Print-First): fila e thread de OCR exclusivas — antes dividia fila com as varreduras lentas da
     // Uber/inDrive e a thread de OCR com o inDrive e a gravação de prints (tarja atrasava ~4,6s)
-    private val ocr99Thread = android.os.HandlerThread("CoPilot-OCR99").apply { start() }
+    private val ocr99Thread = android.os.HandlerThread("amigão-OCR99").apply { start() }
     private val ocr99Handler = Handler(ocr99Thread.looper)
     private val ocr99Executor = Executors.newSingleThreadExecutor()
     private val ioExecutor = Executors.newSingleThreadExecutor()
@@ -142,6 +142,28 @@ class OfferAccessibilityService : AccessibilityService() {
     private var uberPendingScanRunnable: Runnable? = null
     @Volatile
     private var lastUberPartialScanAt = 0L
+    @Volatile
+    private var lastUberInventoryAt = 0L
+
+    /** Uber sem nenhum texto em nenhum nível: registra TODAS as janelas (sem filtro), para achar onde está o card. */
+    private fun logUberWindowInventory(now: Long) {
+        if (now - lastUberInventoryAt < 5_000L) return
+        lastUberInventoryAt = now
+        val parts = ArrayList<String>()
+        try {
+            for (w in windows) {
+                val r = Rect()
+                w.getBoundsInScreen(r)
+                val root = w.root
+                val n = ArrayList<String>()
+                if (root != null) collect(root, n, 0)
+                parts.add("#${w.id} tipo=${w.type} camada=${w.layer} \"${w.title}\" ${root?.packageName} filhos=${root?.childCount} $r textos=${n.size} ${n.take(8)}")
+            }
+        } catch (e: Exception) {
+            parts.add("erro: ${e.message}")
+        }
+        DiagLog.log("UBER-JANELAS", "Uber sem texto em nenhum nível | " + parts.joinToString(" || "))
+    }
 
     private val testReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -152,7 +174,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 val transport = intent.getStringExtra("transport")
                 Thread {
                     val r = LinkManager.test(this@OfferAccessibilityService, transport)
-                    android.util.Log.i("CoPilot", "🔗 Teste de ligação (${transport ?: "preferência"}): ${if (r.success) "OK" else "FALHOU"} — ${r.message}")
+                    android.util.Log.i("amigão", "🔗 Teste de ligação (${transport ?: "preferência"}): ${if (r.success) "OK" else "FALHOU"} — ${r.message}")
                     DiagLog.log("LINK", "teste ${transport ?: "preferência"}: ${r.message}")
                 }.start()
                 return
@@ -381,6 +403,9 @@ class OfferAccessibilityService : AccessibilityService() {
         DiagLog.init(this)
         // Ligação permanente com o outro aparelho (mapas/GPS enviados do tablet ao celular e vice-versa)
         LinkManager.start(this)
+        if (LinkManager.isTablet(this)) NavRelay.start(this)
+        // App fechado ou morto pelo sistema: o botão Amigão aparece mesmo sem a tela ter sido aberta
+        if (!AmigaoBubble.uiVisible) AmigaoBubble.refresh(this, visible = true)
         IdleWatcher.start(this, store)
         overlay = OverlayController(this)
         notificationController = OfferNotificationController(this)
@@ -411,7 +436,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 registerReceiver(testReceiver, filter)
             }
         } catch (e: Exception) {
-            android.util.Log.w("CoPilot", "Erro ao registrar testReceiver: ${e.message}")
+            android.util.Log.w("amigão", "Erro ao registrar testReceiver: ${e.message}")
         }
 
         try {
@@ -429,7 +454,7 @@ class OfferAccessibilityService : AccessibilityService() {
             startMainThreadWatchdog()
             overlay.warmUp()
             touchWatcher = TouchWatcher(this) { at -> onScreenTouch(at) }.also { it.start() }
-            android.util.Log.i("CoPilot", "Serviço de Acessibilidade do Co-Pilot conectado com sucesso!")
+            android.util.Log.i("amigão", "Serviço de Acessibilidade do amigão conectado com sucesso!")
         } catch (_: Exception) {}
     }
 
@@ -448,7 +473,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 dismissedSignatures[platformKey] = sig
                 dismissedPrices[platformKey] = offer.price
                 dismissedUntil[platformKey] = dismissTime + 15000L
-                android.util.Log.i("CoPilot", "Tarja de teste destruída ao toque do usuário.")
+                android.util.Log.i("amigão", "Tarja de teste destruída ao toque do usuário.")
             }
             if (settings.saveScreenshots && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 captureScreenshot(offer.source, offer)
@@ -462,6 +487,9 @@ class OfferAccessibilityService : AccessibilityService() {
         if (System.currentTimeMillis() - lastButtonSyncAt > 15_000L) syncAddressButton()
         val pkg = event.packageName?.toString() ?: ""
         if (isOurApp(pkg)) return
+        // GPS entrou em foco: o app da corrida pode tê-lo aberto com a coordenada (Android 13+, ver NavRelay)
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            (pkg.startsWith("com.google.android.apps.maps") || pkg.startsWith("com.waze"))) NavRelay.poke(this)
 
         val settings = store.settings()
         tabletModeActive = settings.tabletSplitMode
@@ -478,7 +506,7 @@ class OfferAccessibilityService : AccessibilityService() {
         val source = resolveSource(pkg)
         if (source != null && event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
             // Diagnóstico de aceite/início/fim: textos de cada toque nas plataformas
-            android.util.Log.d("CoPilot", "🖱 Toque em $source: ${event.text} desc=${event.contentDescription}")
+            android.util.Log.d("amigão", "🖱 Toque em $source: ${event.text} desc=${event.contentDescription}")
         }
         if (source == null) {
             // Se o usuário foi para a tela inicial (Launcher), fecha todas as tarjas ativas
@@ -491,9 +519,15 @@ class OfferAccessibilityService : AccessibilityService() {
         }
 
         // Verifica se a respectiva plataforma está ativada nas configurações
-        if (source.equals("99", ignoreCase = true) && !settings.app99Enabled) return
-        if (source.equals("Uber", ignoreCase = true) && !settings.uberEnabled) return
-        if (source.equals("inDrive", ignoreCase = true) && !settings.inDriveEnabled) return
+        if (source.equals("99", ignoreCase = true) && !settings.app99Enabled) {
+            return
+        }
+        if (source.equals("Uber", ignoreCase = true) && !settings.uberEnabled) {
+            return
+        }
+        if (source.equals("inDrive", ignoreCase = true) && !settings.inDriveEnabled) {
+            return
+        }
 
         val platformKey = source.lowercase().trim()
 
@@ -540,11 +574,11 @@ class OfferAccessibilityService : AccessibilityService() {
             event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             val evText = (event.text.joinToString(" ") + " " + (event.contentDescription ?: "")).lowercase()
             if (isCanceledNotice(evText)) {
-                android.util.Log.i("CoPilot", "📣 Aviso de cancelamento em $source: \"${evText.trim().take(80)}\"")
+                android.util.Log.i("amigão", "📣 Aviso de cancelamento em $source: \"${evText.trim().take(80)}\"")
                 val t = evText
                 scanHandler.post { handleCanceled(source, t) }
             } else if (isAcceptedNotice(evText)) {
-                android.util.Log.i("CoPilot", "📣 Aviso de aceite em $source: \"${evText.trim().take(80)}\"")
+                android.util.Log.i("amigão", "📣 Aviso de aceite em $source: \"${evText.trim().take(80)}\"")
                 val noticeTexts = listOf(evText)
                 scanHandler.post { handleAcceptedNotice(source, noticeTexts) }
             }
@@ -577,7 +611,9 @@ class OfferAccessibilityService : AccessibilityService() {
                     }
                 } else if (isScanning99Ocr) {
                     hasPending99Scan = true
+                } else {
                 }
+            } else {
             }
             return
         }
@@ -607,7 +643,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 val eventNode = try { eventCopy.source } catch (_: Exception) { null }
                 performScan(source, pkg, eventNode)
             } catch (e: Exception) {
-                android.util.Log.w("CoPilot", "Erro na varredura de $source: ${e.message}")
+                android.util.Log.w("amigão", "Erro na varredura de $source: ${e.message}")
             } finally {
                 scanInFlight[platformKey] = false
             }
@@ -625,7 +661,7 @@ class OfferAccessibilityService : AccessibilityService() {
             try {
                 performScan(source, pkg, null)
             } catch (e: Exception) {
-                android.util.Log.w("CoPilot", "Erro na varredura agendada de $source: ${e.message}")
+                android.util.Log.w("amigão", "Erro na varredura agendada de $source: ${e.message}")
             } finally {
                 scanInFlight[platformKey] = false
             }
@@ -668,8 +704,12 @@ class OfferAccessibilityService : AccessibilityService() {
                         }
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+            }
         }
+
+        // Textos do nó do evento: preservados se as janelas vierem vazias (card da Uber em transição)
+        var eventTexts = if (offer == null) ArrayList(texts) else ArrayList()
 
         // Nível 2: Se o nó do evento não continha a oferta completa, busca na janela ativa (<2ms)
         if (offer == null) {
@@ -680,6 +720,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 if (isValidPkg && !isOurApp(rootPkg)) {
                     texts.clear()
                     collect(activeRoot, texts, 0)
+                    if (texts.size > eventTexts.size) eventTexts = ArrayList(texts)
                     if (texts.isNotEmpty()) {
                         offer = OfferParser.parse(texts, source)
                         if (offer != null) {
@@ -746,8 +787,12 @@ class OfferAccessibilityService : AccessibilityService() {
                     }
                 }
             } catch (e: Exception) {
-                android.util.Log.w("CoPilot", "Erro no Nível 3 (windows): ${e.message}")
+                android.util.Log.w("amigão", "Erro no Nível 3 (windows): ${e.message}")
             }
+            if (texts.isEmpty() && eventTexts.isNotEmpty()) {
+                texts.addAll(eventTexts)
+            }
+            if (texts.isEmpty() && platformKey == "uber") logUberWindowInventory(now)
         }
 
         // Lista do Descubra da Uber (reservas agendadas) visível
@@ -761,7 +806,7 @@ class OfferAccessibilityService : AccessibilityService() {
         if (offer == null && isReservaScreen(texts)) {
             if (now - lastDebugLogAt > 2000L) {
                 lastDebugLogAt = now
-                android.util.Log.i("CoPilot", "Tela de corrida agendada/reserva detectada em $source. Ignorando.")
+                android.util.Log.i("amigão", "Tela de corrida agendada/reserva detectada em $source. Ignorando.")
             }
             if (::overlay.isInitialized && overlay.isShowing(source)) {
                 overlay.hide(source)
@@ -782,11 +827,11 @@ class OfferAccessibilityService : AccessibilityService() {
                     // Nova seleção (inclusive reabrir a mesma corrida): novas tentativas de OCR recomeçam do zero
                     inDriveOcrRetryKey = null
                     inDriveOcrRetries = 0
-                    android.util.Log.i("CoPilot", "Nova corrida inDrive selecionada ($inDriveKey). Aguardando 3s para ajuste do zoom...")
+                    android.util.Log.i("amigão", "Nova corrida inDrive selecionada ($inDriveKey). Aguardando 3s para ajuste do zoom...")
 
                     inDrivePendingScanRunnable?.let { scanHandler.removeCallbacks(it) }
                     val runnable = Runnable {
-                        android.util.Log.i("CoPilot", "3s decorridos após seleção da corrida no inDrive. Escaneando com pinos estabilizados...")
+                        android.util.Log.i("amigão", "3s decorridos após seleção da corrida no inDrive. Escaneando com pinos estabilizados...")
                         inDrivePendingScanRunnable = null
                         scanInDriveNow()
                     }
@@ -813,13 +858,18 @@ class OfferAccessibilityService : AccessibilityService() {
 
         // Log de diagnóstico detalhado para monitoramento live via Logcat
         if (offer != null) {
-            android.util.Log.i("CoPilot", "✅ Oferta detectada em $source: R$ ${offer.price}, ${(offer.tripKm + offer.pickupKm)}km, ${(offer.tripMin + offer.pickupMin)}min, rating=${offer.rating}")
+            android.util.Log.i("amigão", "✅ Oferta detectada em $source: R$ ${offer.price}, ${(offer.tripKm + offer.pickupKm)}km, ${(offer.tripMin + offer.pickupMin)}min, rating=${offer.rating}")
         } else if (texts.isNotEmpty() && (now - lastDebugLogAt > 1000L) &&
             lastScanLogSig[platformKey] != texts.take(12).hashCode()) {
             // Só registra quando o conteúdo muda (o buffer de 5 MB do logcat se esgotava em menos de 1h)
             lastDebugLogAt = now
             lastScanLogSig[platformKey] = texts.take(12).hashCode()
-            android.util.Log.i("CoPilot", "🔍 Scan $source (${texts.size} textos): ${texts.take(12)}")
+            android.util.Log.i("amigão", "🔍 Scan $source (${texts.size} textos): ${texts.take(12)}")
+            val joined = texts.joinToString(" ")
+            if (platformKey == "uber" && joined.contains("R$") && joined.contains(Regex("""\bkm\b""", RegexOption.IGNORE_CASE)) &&
+                joined.contains(Regex("""\d+\s*min""", RegexOption.IGNORE_CASE))) {
+                DiagLog.log("UBER-LEITURA", "DESCARTADA (${OfferParser.lastRejectReason ?: "sem motivo"}) | ${texts.take(40)}")
+            }
         }
 
         // Se após todos os níveis nenhuma oferta foi identificada:
@@ -867,7 +917,7 @@ class OfferAccessibilityService : AccessibilityService() {
                         ioExecutor.execute {
                             try {
                                 store.onDayEarnings("Uber", v)?.let { (delta, t) ->
-                                    DiagLog.log("GANHOS", "Uber: ganhos de hoje R$ ${"%.2f".format(v)} (+R$ ${"%.2f".format(delta)}) → ${if (t != null) "corrida ${Store.formatDateTime(t)} confirmada REALIZADA (paga)" else "nenhuma corrida aceita com esse valor (gorjeta/ajuste?)"}")
+                                    DiagLog.log("GANHOS", "Uber: ganhos de hoje R$ ${"%.2f".format(v)} (+R$ ${"%.2f".format(delta)}) → ${if (t != null) "corrida ${Store.formatDateTime(t)} confirmada CONCLUÍDA (paga)" else "nenhuma corrida aceita com esse valor (gorjeta/ajuste?)"}")
                                 }
                             } catch (_: Exception) {}
                         }
@@ -968,10 +1018,10 @@ class OfferAccessibilityService : AccessibilityService() {
         }
 
         if (offer != null) {
-            android.util.Log.i("CoPilot", "✅ Oferta inDrive lida após os 3s de zoom: R$ ${offer.price}, ${(offer.pickupKm + offer.tripKm)}km, ${(offer.pickupMin + offer.tripMin)}min")
+            android.util.Log.i("amigão", "✅ Oferta inDrive lida após os 3s de zoom: R$ ${offer.price}, ${(offer.pickupKm + offer.tripKm)}km, ${(offer.pickupMin + offer.tripMin)}min")
             handleDetectedOffer("inDrive", offer, detectedBounds)
         } else {
-            android.util.Log.i("CoPilot", "Pinos do inDrive desenhados no canvas do mapa. Acionando OCR na tela...")
+            android.util.Log.i("amigão", "Pinos do inDrive desenhados no canvas do mapa. Acionando OCR na tela...")
             scanInDriveViaOcr(if (tabletModeActive) ocrBoundsFor("inDrive") else (detectedBounds ?: findPlatformWindowBounds("inDrive")))
         }
     }
@@ -985,7 +1035,7 @@ class OfferAccessibilityService : AccessibilityService() {
             val now = System.currentTimeMillis()
             if (now - lastUberPartialScanAt > 800L) {
                 lastUberPartialScanAt = now
-                android.util.Log.i("CoPilot", "Card Uber em animação/leitura parcial detectado (${texts.size} textos). Agendando varredura rápida em 150ms...")
+                android.util.Log.i("amigão", "Card Uber em animação/leitura parcial detectado (${texts.size} textos). Agendando varredura rápida em 150ms...")
                 uberPendingScanRunnable?.let { scanHandler.removeCallbacks(it) }
                 val runnable = Runnable {
                     uberPendingScanRunnable = null
@@ -1064,7 +1114,7 @@ class OfferAccessibilityService : AccessibilityService() {
         }
 
         if (offer != null) {
-            android.util.Log.i("CoPilot", "✅ Oferta Uber detectada via varredura pós-animação (+150ms): R$ ${offer.price}, ${(offer.pickupKm + offer.tripKm)}km, ${(offer.pickupMin + offer.tripMin)}min")
+            android.util.Log.i("amigão", "✅ Oferta Uber detectada via varredura pós-animação (+150ms): R$ ${offer.price}, ${(offer.pickupKm + offer.tripKm)}km, ${(offer.pickupMin + offer.tripMin)}min")
             handleDetectedOffer("Uber", offer, detectedBounds)
         }
     }
@@ -1221,7 +1271,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     }
                                                 }
                                             } catch (e: Exception) {
-                                                android.util.Log.w("CoPilot", "Pareamento dos balões inDrive falhou: ${e.message}")
+                                                android.util.Log.w("amigão", "Pareamento dos balões inDrive falhou: ${e.message}")
                                             }
 
                                             if (blueLeg == null || limeLeg == null) for (block in visionText.textBlocks) {
@@ -1265,16 +1315,16 @@ class OfferAccessibilityService : AccessibilityService() {
                                                 OfferParser.assignInDriveBubbleLegs(bubbleLegs, ocrTexts.joinToString(" | "))?.let { (p, t) ->
                                                     blueLeg = p
                                                     limeLeg = t
-                                                    android.util.Log.i("CoPilot", "📍 Pinos inDrive pareados por bloco: embarque ${p.first}km/${p.second}min, viagem ${t.first}km/${t.second}min")
+                                                    android.util.Log.i("amigão", "📍 Pinos inDrive pareados por bloco: embarque ${p.first}km/${p.second}min, viagem ${t.first}km/${t.second}min")
                                                 }
                                             }
 
                                             if (blueLeg != null && limeLeg != null) {
-                                                android.util.Log.i("CoPilot", "🎨 Balões do mapa inDrive detectados: Azul (Embarque A)=${blueLeg.first}km/${blueLeg.second}min | Verde-Limão (Viagem B)=${limeLeg.first}km/${limeLeg.second}min")
+                                                android.util.Log.i("amigão", "🎨 Balões do mapa inDrive detectados: Azul (Embarque A)=${blueLeg.first}km/${blueLeg.second}min | Verde-Limão (Viagem B)=${limeLeg.first}km/${limeLeg.second}min")
                                             }
 
                                             if (ocrTexts.isNotEmpty()) {
-                                                android.util.Log.i("CoPilot", "🔍 inDrive OCR (${ocrTexts.size} textos): ${ocrTexts.take(15)}")
+                                                android.util.Log.i("amigão", "🔍 inDrive OCR (${ocrTexts.size} textos): ${ocrTexts.take(15)}")
                                                 var parsedOffer = OfferParser.parse(
                                                     texts = ocrTexts,
                                                     source = "inDrive",
@@ -1299,13 +1349,13 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     DiagLog.log("inDrive-OCR", "$diagLine | ${ocrTexts.take(40)}")
                                                 }
                                                 if (parsedOffer != null) {
-                                                    android.util.Log.i("CoPilot", "✅ Oferta inDrive lida via OCR com sucesso: R$ ${parsedOffer.price}, ${(parsedOffer.pickupKm + parsedOffer.tripKm)}km, ${(parsedOffer.pickupMin + parsedOffer.tripMin)}min")
+                                                    android.util.Log.i("amigão", "✅ Oferta inDrive lida via OCR com sucesso: R$ ${parsedOffer.price}, ${(parsedOffer.pickupKm + parsedOffer.tripKm)}km, ${(parsedOffer.pickupMin + parsedOffer.tripMin)}min")
                                                     // Tarja primeiro; o print em disco vem depois
                                                     offerHandler.post {
                                                         handleDetectedOffer("inDrive", parsedOffer, bounds)
                                                     }
                                                 } else {
-                                                    android.util.Log.w("CoPilot", "inDrive OCR: leitura parcial ou incompleta dos 2 pinos")
+                                                    android.util.Log.w("amigão", "inDrive OCR: leitura parcial ou incompleta dos 2 pinos")
                                                     scheduleInDriveOcrRetry()
                                                 }
                                             }
@@ -1330,13 +1380,13 @@ class OfferAccessibilityService : AccessibilityService() {
 
                     override fun onFailure(errorCode: Int) {
                         isScanningInDriveOcr = false
-                        android.util.Log.w("CoPilot", "Falha no takeScreenshot do inDrive (código $errorCode)")
+                        android.util.Log.w("amigão", "Falha no takeScreenshot do inDrive (código $errorCode)")
                     }
                 }
             )
         } catch (e: Exception) {
             isScanningInDriveOcr = false
-            android.util.Log.w("CoPilot", "Falha na chamada takeScreenshot para inDrive: ${e.message}")
+            android.util.Log.w("amigão", "Falha na chamada takeScreenshot para inDrive: ${e.message}")
         }
     }
 
@@ -1375,7 +1425,7 @@ class OfferAccessibilityService : AccessibilityService() {
             if (System.currentTimeMillis() < (dismissedUntil["indrive"] ?: 0L)) return@postDelayed
             if (::overlay.isInitialized && overlay.isShowing("inDrive")) return@postDelayed
             if (isScanningInDriveOcr) return@postDelayed
-            android.util.Log.i("CoPilot", "inDrive OCR: nova tentativa $attempt/$INDRIVE_OCR_MAX_RETRIES")
+            android.util.Log.i("amigão", "inDrive OCR: nova tentativa $attempt/$INDRIVE_OCR_MAX_RETRIES")
             lastInDriveOcrScanAt = System.currentTimeMillis()
             scanInDriveViaOcr(if (tabletModeActive) ocrBoundsFor("inDrive") else findPlatformWindowBounds("inDrive"))
         }, INDRIVE_OCR_RETRY_MS)
@@ -1402,9 +1452,9 @@ class OfferAccessibilityService : AccessibilityService() {
                     "pickupKm" to pickupKm, "tripKm" to tripKm, "rating" to pending.rating,
                     "pickupAddress" to pending.pickupAddress, "dropoffAddress" to pending.dropoffAddress,
                 ))
-                android.util.Log.i("CoPilot", "📝 Oferta inDrive gravada a partir do card (OCR incompleto): R$ ${pending.price}")
+                android.util.Log.i("amigão", "📝 Oferta inDrive gravada a partir do card (OCR incompleto): R$ ${pending.price}")
             } catch (e: Exception) {
-                android.util.Log.w("CoPilot", "Erro ao gravar oferta inDrive do card: ${e.message}")
+                android.util.Log.w("amigão", "Erro ao gravar oferta inDrive do card: ${e.message}")
             }
         }
     }
@@ -1468,7 +1518,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 val prevTotalKm = prevOffer.pickupKm + prevOffer.tripKm
                 val curTotalKm = offer.pickupKm + offer.tripKm
                 if (curTotalKm < prevTotalKm * 0.7) {
-                    android.util.Log.w("CoPilot", "Ignorando leitura parcial/degradada de $source: ${curTotalKm}km vs anterior ${prevTotalKm}km")
+                    android.util.Log.w("amigão", "Ignorando leitura parcial/degradada de $source: ${curTotalKm}km vs anterior ${prevTotalKm}km")
                     if (source == "99") DiagLog.log("99-OFERTA", "ignorada: leitura degradada ${curTotalKm}km vs ${prevTotalKm}km")
                     return
                 }
@@ -1493,7 +1543,7 @@ class OfferAccessibilityService : AccessibilityService() {
         val reservation = isReservationOffer(source, offer, now)
         lastOfferIsReservation[platformKey] = reservation
         if (reservation) {
-            android.util.Log.i("CoPilot", "📅 Oferta de $source identificada como RESERVA: R$ ${offer.price}")
+            android.util.Log.i("amigão", "📅 Oferta de $source identificada como RESERVA: R$ ${offer.price}")
         }
         logOfferTextsOnce(source, sig, offer)
 
@@ -1521,14 +1571,14 @@ class OfferAccessibilityService : AccessibilityService() {
         }
         // Sem painel da plataforma na tela, a tarja não pode se espalhar pela tela inteira
         if (tablet && (windowBounds == null || windowBounds.isEmpty)) {
-            android.util.Log.w("CoPilot", "Painel de $source não visível: tarja não exibida")
+            android.util.Log.w("amigão", "Painel de $source não visível: tarja não exibida")
             DiagLog.log("TARJA", "$source R$ ${offer.price}: NÃO exibida (painel da plataforma não visível)")
             lastSignatures.remove(platformKey)
             return
         }
 
         val tBounds = android.os.SystemClock.elapsedRealtime()
-        android.util.Log.i("CoPilot", "⏱ handleDetectedOffer $source: evaluate=${tEval - t0}ms, bounds=${tBounds - tEval}ms")
+        android.util.Log.i("amigão", "⏱ handleDetectedOffer $source: evaluate=${tEval - t0}ms, bounds=${tBounds - tEval}ms")
 
         // 4. SOBE A TARJA IMEDIATAMENTE (0ms) no thread principal
         DiagLog.log("TARJA", if (settings.overlayEnabled) "$source R$ ${offer.price}: exibida" else "$source R$ ${offer.price}: NÃO exibida (tarja desativada)")
@@ -1569,13 +1619,15 @@ class OfferAccessibilityService : AccessibilityService() {
      * 2. Lê todo o conteúdo textual via Google ML Kit Text Recognition.
      * 3. Filtra a pílula de saldo no topo da tela para evitar contaminação do valor.
      * 4. Identifica se a tela contém uma oferta válida da 99.
-     * 5. Alimenta imediatamente o overlay CoPilot a partir dos dados do print (o print salvo em disco é o da tarja
+     * 5. Alimenta imediatamente o overlay amigão a partir dos dados do print (o print salvo em disco é o da tarja
      *    já exibida, feito em handleDetectedOffer).
      */
     private fun scan99ViaOcr(bounds: Rect?) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         // 99 fora da tela/coberta: NÃO lê a tela inteira (antes lia até o histórico do próprio Amigão como oferta)
-        if (bounds == null || bounds.isEmpty) return
+        if (bounds == null || bounds.isEmpty) {
+            return
+        }
         if (isScanning99Ocr) {
             hasPending99Scan = true
             return
@@ -1636,13 +1688,21 @@ class OfferAccessibilityService : AccessibilityService() {
                                             }
 
                                             if (ocrTexts.isNotEmpty()) {
+                                                val allBoxes = visionText.textBlocks.flatMap { it.lines }.mapNotNull { ln ->
+                                                    val b = ln.boundingBox ?: return@mapNotNull null
+                                                    OfferParser.OcrWord(ln.text.trim(), b.left, b.top, b.right, b.bottom)
+                                                }.filter { it.text.isNotEmpty() && !isOwnOverlayText(it.text) &&
+                                                    !(it.top < bitmapHeight * 0.12 && it.text.startsWith("R$")) } // saldo no topo
+                                                // Lista "Solicitações" (botões Escolher): só o card inteiro, do valor ao Escolher
+                                                val listCard = OfferParser.crop99RequestList(allBoxes)
+                                                val offerTexts = listCard?.map { it.text } ?: ocrTexts
                                                 // Endereços pela posição (logo abaixo de cada "N min (X km)"), não pela ordem do OCR
-                                                val parsedOffer: Offer? = OfferParser.parse(ocrTexts, "99")?.let { po ->
+                                                val parsedOffer: Offer? = OfferParser.parse(offerTexts, "99")?.let { po ->
                                                     try {
-                                                        val lineBoxes = visionText.textBlocks.flatMap { it.lines }.mapNotNull { ln ->
-                                                            val b = ln.boundingBox ?: return@mapNotNull null
-                                                            OfferParser.OcrWord(ln.text, b.left, b.top, b.right, b.bottom)
-                                                        }
+                                                        // Sem as linhas do card da Uber que estiver por cima da 99 (endereços dela)
+                                                        val uberIdx = OfferParser.uberCardIndices(offerTexts)
+                                                        val uberTexts = offerTexts.filterIndexed { i, _ -> i in uberIdx }.map { it.trim() }.toSet()
+                                                        val lineBoxes = (listCard ?: allBoxes).filter { it.text.trim() !in uberTexts }
                                                         OfferParser.extract99AddressesByGeometry(lineBoxes)?.let { (pa, da) ->
                                                             po.copy(pickupAddress = pa ?: po.pickupAddress, dropoffAddress = da ?: po.dropoffAddress)
                                                         } ?: po
@@ -1671,9 +1731,10 @@ class OfferAccessibilityService : AccessibilityService() {
                                                 if (parsedOffer == null) {
                                                     // Tela final da 99: "Valor da corrida | +R$8,40" e depois "Isenção da Taxa99 | +R$10,6" (acréscimo)
                                                     val joinedFinal = ocrTexts.joinToString(" | ")
-                                                    // Corrida em dinheiro: "Cobrar do passageiro | R$21,50 | Seus ganhos" (27/11 06:37)
+                                                    // Corrida em dinheiro: "Cobrar do passageiro | R$ 26,00 | Seus ganhos | … | R$16,50" — o que
+                                                    // se cobra inclui a parte da 99; o valor do motorista é o de "Seus ganhos" (03/12 07:49)
                                                     val finalV = (Regex("""valor da corrida\s*(?:\|\s*)?\+?\s*R\$\s*(\d+[.,]\d{2})""", RegexOption.IGNORE_CASE).find(joinedFinal)
-                                                        ?: Regex("""cobrar do passageiro\s*(?:\|\s*)?R\$\s*(\d+[.,]\d{2})""", RegexOption.IGNORE_CASE).find(joinedFinal))
+                                                        ?: Regex("""cobrar do passageiro.*?seus ganhos.{0,80}?R\$\s*(\d+[.,]\d{2})""", RegexOption.IGNORE_CASE).find(joinedFinal))
                                                         ?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
                                                     val exemptV = Regex("""isen[cç][aã]o da taxa\s*(?:99)?\s*(?:\|\s*)?\+?\s*R\$\s*(\d+(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE)
                                                         .find(joinedFinal)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
@@ -1697,7 +1758,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     // Se não é oferta, verifica se é corrida ativa (a caminho / embarque)
                                                     if (System.currentTimeMillis() - (lastUserClickAt["99"] ?: 0L) < 20_000L) {
                                                         // Diagnóstico: o que a 99 mostra logo após um toque (aceite = toque no card)
-                                                        android.util.Log.d("CoPilot", "📋 99 após toque: ${ocrTexts.take(40)}")
+                                                        android.util.Log.d("amigão", "📋 99 após toque: ${ocrTexts.take(40)}")
                                                     }
                                                     val ocrLower = ocrTexts.joinToString(" | ").lowercase()
                                                     track99Finalizar(ocrTexts)
@@ -1800,7 +1861,7 @@ class OfferAccessibilityService : AccessibilityService() {
         }
         if (isDecline || isAccept) {
             val actionName = if (isDecline) "Recusar" else "Aceitar"
-            android.util.Log.i("CoPilot", "Toque em '$actionName' detectado em $source. Destruindo tarja imediatamente!")
+            android.util.Log.i("amigão", "Toque em '$actionName' detectado em $source. Destruindo tarja imediatamente!")
             if (isAccept && source.equals("inDrive", ignoreCase = true)) {
                 // inDrive: "Aceitar por R$ X" só ENVIA a proposta — o passageiro ainda escolhe o motorista. O aceite
                 // é registrado pela tela ("Cancelar viagem" + contador / "Estou aqui").
@@ -1812,7 +1873,7 @@ class OfferAccessibilityService : AccessibilityService() {
                     val acceptedAt = System.currentTimeMillis()
                     val acceptedItem = store.markAccepted(source, lastPrices[platformKey], acceptedAt, "clique")
                     if (acceptedItem != null) store.markReservation(acceptedItem)
-                    android.util.Log.i("CoPilot", "📅 RESERVA aceita registrada no histórico (sem notificação): $source R$ ${lastPrices[platformKey]}")
+                    android.util.Log.i("amigão", "📅 RESERVA aceita registrada no histórico (sem notificação): $source R$ ${lastPrices[platformKey]}")
                 } else {
                     val acceptedAt = System.currentTimeMillis()
                     val acceptedItem = store.markAccepted(source, lastPrices[platformKey], acceptedAt, "clique")
@@ -1895,7 +1956,7 @@ class OfferAccessibilityService : AccessibilityService() {
         if (source.equals("inDrive", ignoreCase = true) && clickTexts.size >= 5) {
             parseInDriveCardTap(clickTexts)?.let {
                 pendingInDriveRide = it
-                android.util.Log.i("CoPilot", "📌 Corrida inDrive tocada: R$ ${it.price}, embarque ~${it.pickupKm} km, ${it.pickupAddress} → ${it.dropoffAddress}")
+                android.util.Log.i("amigão", "📌 Corrida inDrive tocada: R$ ${it.price}, embarque ~${it.pickupKm} km, ${it.pickupAddress} → ${it.dropoffAddress}")
             }
         }
 
@@ -1909,7 +1970,7 @@ class OfferAccessibilityService : AccessibilityService() {
                     val bidVal = m.groupValues[1].replace(',', '.').toDoubleOrNull()
                     if (bidVal != null && bidVal > 0.0) {
                         lastPrices[platformKey] = bidVal
-                        android.util.Log.i("CoPilot", "Contra-oferta inDrive registrada pelo motorista: R$ $bidVal")
+                        android.util.Log.i("amigão", "Contra-oferta inDrive registrada pelo motorista: R$ $bidVal")
                     }
                 }
             }
@@ -2120,14 +2181,14 @@ class OfferAccessibilityService : AccessibilityService() {
         // cancelado — não é a corrida aceita.
         val tripSeenAt = lastTripScreenAt[platformKey] ?: 0L
         if (now - tripSeenAt > 20 * 60_000L) {
-            android.util.Log.i("CoPilot", "Aviso de cancelamento em $source ignorado: nenhuma corrida em andamento")
+            android.util.Log.i("amigão", "Aviso de cancelamento em $source ignorado: nenhuma corrida em andamento")
             return
         }
         if (now - (lastCanceledHandledAt[platformKey] ?: 0L) < 30_000L) return
         val explicitDriver = lowerText.contains("você cancelou") || lowerText.contains("voce cancelou")
         // Oferta/pedido lido há pouco na mesma plataforma durante a corrida: o "cancelado" é desse PEDIDO (lista do
         // inDrive, oferta encadeada da 99), não da corrida em andamento (17/11: 99 07:57 e 08:11, inDrive 12:40 —
-        // as três foram realizadas e avaliadas segundos depois)
+        // as três foram concluídas e avaliadas segundos depois)
         val offerAt = lastOfferTimes[platformKey] ?: 0L
         if (!explicitDriver && now - offerAt < 90_000L) {
             DiagLog.log("CANCELAMENTO", "$source: ignorado — oferta lida há ${(now - offerAt) / 1000}s (o aviso é do pedido): \"${lowerText.trim().take(100)}\"")
@@ -2183,7 +2244,7 @@ class OfferAccessibilityService : AccessibilityService() {
         val lastPrice = lastPrices[platformKey]
         val offerTime = lastOfferTimes[platformKey] ?: 0L
         if (lastPrice == null || lastPrice <= 0.0 || now - offerTime > 120_000L) {
-            android.util.Log.w("CoPilot", "Aviso de aceite em $source sem oferta recente para registrar")
+            android.util.Log.w("amigão", "Aviso de aceite em $source sem oferta recente para registrar")
             return
         }
         ioExecutor.execute {
@@ -2197,7 +2258,7 @@ class OfferAccessibilityService : AccessibilityService() {
                     }
                 }
             } catch (e: Exception) {
-                android.util.Log.w("CoPilot", "Erro ao registrar aceite (aviso) de $source: ${e.message}")
+                android.util.Log.w("amigão", "Erro ao registrar aceite (aviso) de $source: ${e.message}")
             }
         }
     }
@@ -2264,7 +2325,7 @@ class OfferAccessibilityService : AccessibilityService() {
 
     /**
      * FIM da corrida = a plataforma PEDE A AVALIAÇÃO DO PASSAGEIRO. É o único sinal definitivo de corrida
-     * realizada (regra do motorista): "Finalizar viagem", "Viagem concluída", recibo, ganhos ou sair da tela
+     * concluída (regra do motorista): "Finalizar viagem", "Viagem concluída", recibo, ganhos ou sair da tela
      * da corrida NÃO contam — podem acontecer sem a corrida ter sido feita.
      */
     private fun isTripEndedScreen(texts: List<String>, source: String = ""): Boolean =
@@ -2398,7 +2459,7 @@ class OfferAccessibilityService : AccessibilityService() {
                     store.history().firstOrNull { (it["time"] as? Long) == time }?.let { RideRelay.sendRide(this, it) }
                 }
             } catch (e: Exception) {
-                android.util.Log.w("CoPilot", "Parada não registrada: ${e.message}")
+                android.util.Log.w("amigão", "Parada não registrada: ${e.message}")
             }
         }
     }
@@ -2415,7 +2476,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 val item = store.history().firstOrNull { (it["time"] as? Long) == itemTime } ?: return@execute
                 RideRelay.sendRide(this, item)
             } catch (e: Exception) {
-                android.util.Log.w("CoPilot", "Envio da corrida ao celular falhou: ${e.message}")
+                android.util.Log.w("amigão", "Envio da corrida ao celular falhou: ${e.message}")
             }
         }
     }
@@ -2559,7 +2620,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 // Notificação SOMENTE quando um aceite novo foi de fato registrado
                 if (acceptedItem != null) notifyAcceptedRide(platformKey, source, acceptedItem)
             } catch (e: Exception) {
-                android.util.Log.w("CoPilot", "Erro ao registrar aceite de corrida $source: ${e.message}")
+                android.util.Log.w("amigão", "Erro ao registrar aceite de corrida $source: ${e.message}")
             }
         }
     }
@@ -2593,7 +2654,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 DiagLog.log("99-ACEITE", if (tapped != null && tapped > 0.0) "\"Chegue antes de\" sem aceite → card encadeado tocado R$ $tapped aceito"
                     else "\"Chegue antes de\" sem aceite e sem oferta recente → card criado (valor pela tela final)")
             } catch (e: Exception) {
-                android.util.Log.w("CoPilot", "Erro ao registrar aceite 99 (chegue antes de): ${e.message}")
+                android.util.Log.w("amigão", "Erro ao registrar aceite 99 (chegue antes de): ${e.message}")
             }
         }
     }
@@ -2612,7 +2673,7 @@ class OfferAccessibilityService : AccessibilityService() {
         if (prices.isEmpty()) {
             // Sem nenhum valor de referência (ex: app reiniciado com a corrida já em andamento):
             // não arrisca marcar outra oferta como aceita
-            android.util.Log.w("CoPilot", "Corrida inDrive aceita, mas sem valor de referência para identificar a oferta")
+            android.util.Log.w("amigão", "Corrida inDrive aceita, mas sem valor de referência para identificar a oferta")
             return
         }
         ioExecutor.execute {
@@ -2650,7 +2711,7 @@ class OfferAccessibilityService : AccessibilityService() {
                         "pickupAddress" to pending.pickupAddress, "dropoffAddress" to pending.dropoffAddress,
                         "acceptedAt" to now, "acceptedVia" to "tela",
                     ))
-                    android.util.Log.i("CoPilot", "✅ ACEITE da corrida registrado: inDrive R$ ${pending.price} (criado do card tocado) em ${Store.formatDateTime(now)} (via tela)")
+                    android.util.Log.i("amigão", "✅ ACEITE da corrida registrado: inDrive R$ ${pending.price} (criado do card tocado) em ${Store.formatDateTime(now)} (via tela)")
                 }
                 if (item == null && screenPrice != null) {
                     // Oferta não lida (17/11 08:12, R$ 27): cria o card a partir da tela de corrida aceita — valor
@@ -2680,7 +2741,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 lastOffers.remove("indrive") // notificação usa os dados do histórico (valor combinado)
                 notifyAcceptedRide("indrive", "inDrive", item)
             } catch (e: Exception) {
-                android.util.Log.w("CoPilot", "Erro ao registrar aceite inDrive: ${e.message}")
+                android.util.Log.w("amigão", "Erro ao registrar aceite inDrive: ${e.message}")
             }
         }
     }
@@ -2748,7 +2809,7 @@ class OfferAccessibilityService : AccessibilityService() {
                     notifyAcceptedRide(platformKey, source, startedItem)
                 }
             } catch (e: Exception) {
-                android.util.Log.w("CoPilot", "Erro ao registrar início de corrida $source: ${e.message}")
+                android.util.Log.w("amigão", "Erro ao registrar início de corrida $source: ${e.message}")
             }
         }
     }
@@ -3010,7 +3071,9 @@ class OfferAccessibilityService : AccessibilityService() {
      */
     private fun track99Finalizar(texts: List<String>) {
         val now = System.currentTimeMillis()
-        if (texts.any { it.lowercase().contains("finalizar corrida") }) {
+        // Corrida em dinheiro: o botão de deslizar é "Cobrar pagamento" no lugar de "Finalizar corrida" (03/12 07:48 —
+        // a corrida de R$ 16,50 não fechou sozinha)
+        if (texts.any { it.lowercase().let { t -> t.contains("finalizar corrida") || t.contains("cobrar pagamento") } }) {
             finalizar99SeenAt = now
             return
         }
@@ -3053,13 +3116,13 @@ class OfferAccessibilityService : AccessibilityService() {
             try {
                 val r = store.markFinalized99(seenAt, navSince)
                 DiagLog.log("FIM", "99: \"Finalizar corrida\" deslizado (${Store.formatDateTime(seenAt)}) → " + when (r) {
-                    "realizada" -> "corrida REALIZADA"
-                    "inferida" -> "corrida aceita sem início visto → REALIZADA (início inferido)"
+                    "realizada" -> "corrida CONCLUÍDA"
+                    "inferida" -> "corrida aceita sem início visto → CONCLUÍDA (início inferido)"
                     "repetida" -> "mesma corrida finalizada de novo (fim anterior há até 5 min) → fim atualizado, nenhum card criado"
                     else -> "sem corrida aceita (oferta não lida) → card criado, aceite/início inferidos em ${Store.formatDateTime(if (navSince > 0L) navSince else seenAt)}, valor pela tela final"
                 })
             } catch (e: Exception) {
-                android.util.Log.w("CoPilot", "Erro ao registrar fim 99: ${e.message}")
+                android.util.Log.w("amigão", "Erro ao registrar fim 99: ${e.message}")
             }
         }
     }
@@ -3088,9 +3151,9 @@ class OfferAccessibilityService : AccessibilityService() {
             try {
                 val ok = store.markTripEnded(source, now, onlyStarted = byTap)
                 if (ok && !byTap) lastRatingEndAt[platformKey] = now
-                DiagLog.log("FIM", "$source: ${if (byTap) "toque em Encerrar" else "pedido de avaliação do passageiro"} → ${if (ok) "corrida REALIZADA" else "nenhuma corrida ${if (byTap) "iniciada" else "aceita em andamento"} para encerrar"}")
+                DiagLog.log("FIM", "$source: ${if (byTap) "toque em Encerrar" else "pedido de avaliação do passageiro"} → ${if (ok) "corrida CONCLUÍDA" else "nenhuma corrida ${if (byTap) "iniciada" else "aceita em andamento"} para encerrar"}")
             } catch (e: Exception) {
-                android.util.Log.w("CoPilot", "Erro ao registrar fim de corrida $source: ${e.message}")
+                android.util.Log.w("amigão", "Erro ao registrar fim de corrida $source: ${e.message}")
             }
         }
         if (::notificationController.isInitialized) {
@@ -3130,15 +3193,15 @@ class OfferAccessibilityService : AccessibilityService() {
                         if (idle) continue
                         reported = true
                         val stack = trace.take(25).joinToString("\n    at ")
-                        android.util.Log.w("CoPilot", "🐢 MAIN THREAD BLOQUEADA >700ms. Pilha:\n    at $stack")
+                        android.util.Log.w("amigão", "🐢 MAIN THREAD BLOQUEADA >700ms. Pilha:\n    at $stack")
                     }
                 }
                 if (reported) {
-                    android.util.Log.w("CoPilot", "🐢 Main thread liberada após ${android.os.SystemClock.uptimeMillis() - pingAt}ms")
+                    android.util.Log.w("amigão", "🐢 Main thread liberada após ${android.os.SystemClock.uptimeMillis() - pingAt}ms")
                 }
                 try { Thread.sleep(250) } catch (_: InterruptedException) { return@Thread }
             }
-        }, "CoPilot-Watchdog").apply { isDaemon = true }.start()
+        }, "amigão-Watchdog").apply { isDaemon = true }.start()
     }
 
     private fun isUberDescubraList(texts: List<String>): Boolean {
@@ -3162,7 +3225,7 @@ class OfferAccessibilityService : AccessibilityService() {
     private fun logOfferTextsOnce(source: String, sig: String, offer: Offer) {
         val debuggable = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
         if (!debuggable || !loggedOfferTextSigs.add(sig)) return
-        android.util.Log.d("CoPilot", "📋 Textos da oferta $source R$ ${offer.price}: ${offer.rawTexts.take(60)}")
+        android.util.Log.d("amigão", "📋 Textos da oferta $source R$ ${offer.price}: ${offer.rawTexts.take(60)}")
     }
 
     /** Pinta de preto as tarjas do próprio app no print (coordenadas de tela → recorte [cropBounds]). */
@@ -3217,7 +3280,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 region.union(r)
             }
         } catch (e: Exception) {
-            android.util.Log.w("CoPilot", "Erro ao obter região de $source: ${e.message}")
+            android.util.Log.w("amigão", "Erro ao obter região de $source: ${e.message}")
         }
         return region
     }
@@ -3261,7 +3324,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 .maxByOrNull { it.r.width() * it.r.height() }
             if (best != null) bounds.set(best.r)
         } catch (e: Exception) {
-            android.util.Log.w("CoPilot", "Erro ao obter bounds da janela de $source: ${e.message}")
+            android.util.Log.w("amigão", "Erro ao obter bounds da janela de $source: ${e.message}")
         }
         if (!bounds.isEmpty) {
             windowBoundsCache[platformKey] = Rect(bounds)
@@ -3371,19 +3434,19 @@ class OfferAccessibilityService : AccessibilityService() {
                                     source,
                                     offer
                                 )
-                                android.util.Log.i("CoPilot", "Screenshot da oferta $source salvo com sucesso (recorte=${cropBounds != null}): $savedUri")
+                                android.util.Log.i("amigão", "Screenshot da oferta $source salvo com sucesso (recorte=${cropBounds != null}): $savedUri")
                             } else {
-                                android.util.Log.w("CoPilot", "Bitmap nulo ao capturar screenshot")
+                                android.util.Log.w("amigão", "Bitmap nulo ao capturar screenshot")
                             }
                             hwBuffer.close()
                         } catch (e: Exception) {
-                            android.util.Log.w("CoPilot", "Erro ao processar screenshot: ${e.message}")
+                            android.util.Log.w("amigão", "Erro ao processar screenshot: ${e.message}")
                         }
                     }
 
                     override fun onFailure(errorCode: Int) {
                         isCapturingScreenshot = false
-                        android.util.Log.w("CoPilot", "Falha ao capturar screenshot automático (código $errorCode)")
+                        android.util.Log.w("amigão", "Falha ao capturar screenshot automático (código $errorCode)")
                         // Se erro for intervalo muito curto (código 3), tenta novamente após 1s
                         if (errorCode == 3) {
                             mainHandler.postDelayed({
@@ -3398,7 +3461,7 @@ class OfferAccessibilityService : AccessibilityService() {
             )
         } catch (e: Exception) {
             isCapturingScreenshot = false
-            android.util.Log.w("CoPilot", "Falha na chamada takeScreenshot: ${e.message}")
+            android.util.Log.w("amigão", "Falha na chamada takeScreenshot: ${e.message}")
         }
     }
 
@@ -3407,8 +3470,8 @@ class OfferAccessibilityService : AccessibilityService() {
         val nodePkg = node.packageName?.toString() ?: ""
         if (isOurApp(nodePkg)) return
 
-        val txt = node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-        val desc = node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        val txt = node.text?.toString()?.let(OfferParser::normalizeSpaces)?.trim()?.takeIf { it.isNotEmpty() }
+        val desc = node.contentDescription?.toString()?.let(OfferParser::normalizeSpaces)?.trim()?.takeIf { it.isNotEmpty() }
 
         // Filtra a pílula de saldo diário da Uber/99 no topo da tela (ex: "R$ 25,96" na barra superior)
         // O card de corrida NUNCA fica no topo da tela (y < 100dp); apenas o saldo diário do motorista fica lá.
@@ -3462,7 +3525,7 @@ class OfferAccessibilityService : AccessibilityService() {
     }
 
     fun notifySettingsChanged(newSettings: Settings) {
-        android.util.Log.i("CoPilot", "Configurações atualizadas no serviço: ${newSettings.blacklistedAddresses.size} endereços indesejados")
+        android.util.Log.i("amigão", "Configurações atualizadas no serviço: ${newSettings.blacklistedAddresses.size} endereços de área de risco")
         lastSignatures.clear()
         dismissedSignatures.clear()
         dismissedPrices.clear()
@@ -3483,6 +3546,9 @@ class OfferAccessibilityService : AccessibilityService() {
      * de 26/11, deixou de gerar o clique nesses botões; 27/11 R$ 54,89 sem início nem fim).
      */
     private fun onScreenTouch(at: Long) {
+        // Toque em "Navegar" (a 99 nem avisa o clique): o registro do sistema diz se um app de corrida abriu o GPS
+        NavRelay.poke(this, 600L)
+        NavRelay.poke(this, 2_000L)
         scanHandler.post {
             val uberBefore = try { uberTripButtons() } catch (_: Exception) { null }
             scanHandler.postDelayed({
@@ -3568,6 +3634,7 @@ class OfferAccessibilityService : AccessibilityService() {
         touchWatcher = null
         watchdogRunning = false
         LinkManager.stop()
+        NavRelay.stop()
         IdleWatcher.stop()
         try {
             unregisterReceiver(testReceiver)

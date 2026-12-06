@@ -18,14 +18,14 @@ import java.util.Locale
 /**
  * Utilitário para salvar e organizar capturas de tela e vídeos separados por plataforma:
  * - Se configurada pasta personalizada pelo usuário: <PastaPersonalizada>/<Platform>/
- * - Padrão: Pictures/CoPilot/<Platform>/ (Galeria do Android)
+ * - Padrão: Pictures/amigão/<Platform>/ (Galeria do Android)
  */
 object ScreenshotHelper {
     private val dateFormat = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
 
     /**
      * Garante a criação prévia de pastas para cada plataforma (Uber, 99, inDrive)
-     * tanto no armazenamento padrão (Pictures/CoPilot/ e Movies/CoPilot/)
+     * tanto no armazenamento padrão (Pictures/amigão/ e Movies/amigão/)
      * quanto na pasta personalizada (se configurada pelo usuário).
      */
     fun ensureFoldersExist(context: Context) {
@@ -35,14 +35,14 @@ object ScreenshotHelper {
             val moviesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
 
             for (p in platforms) {
-                val pDir = File(picturesDir, "CoPilot/$p")
+                val pDir = File(picturesDir, "amigão/$p")
                 if (!pDir.exists()) pDir.mkdirs()
 
-                val mDir = File(moviesDir, "CoPilot/$p")
+                val mDir = File(moviesDir, "amigão/$p")
                 if (!mDir.exists()) mDir.mkdirs()
             }
         } catch (e: Exception) {
-            android.util.Log.w("CoPilot", "Erro ao criar pastas padrão do CoPilot: ${e.message}")
+            android.util.Log.w("amigão", "Erro ao criar pastas padrão do amigão: ${e.message}")
         }
 
         val store = Store(context)
@@ -59,7 +59,7 @@ object ScreenshotHelper {
                     }
                 }
             } catch (e: Exception) {
-                android.util.Log.w("CoPilot", "Erro ao criar pastas personalizadas do CoPilot: ${e.message}")
+                android.util.Log.w("amigão", "Erro ao criar pastas personalizadas do amigão: ${e.message}")
             }
         }
     }
@@ -89,16 +89,16 @@ object ScreenshotHelper {
                         context.contentResolver.openOutputStream(newFile.uri)?.use { out ->
                             bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
                         }
-                        android.util.Log.i("CoPilot", "Screenshot salvo na pasta personalizada: ${newFile.uri}")
+                        android.util.Log.i("amigão", "Screenshot salvo na pasta personalizada: ${newFile.uri}")
                         return newFile.uri
                     }
                 }
             } catch (e: Exception) {
-                android.util.Log.w("CoPilot", "Falha ao gravar na pasta personalizada, usando padrão: ${e.message}")
+                android.util.Log.w("amigão", "Falha ao gravar na pasta personalizada, usando padrão: ${e.message}")
             }
         }
 
-        // 2. Fallback padrão: Pictures/CoPilot/<Platform>/ via MediaStore (Galeria)
+        // 2. Fallback padrão: Pictures/amigão/<Platform>/ via MediaStore (Galeria)
         return saveToDefaultMediaStore(context, bitmap, platformFolder, fileName)
     }
 
@@ -121,12 +121,12 @@ object ScreenshotHelper {
                     val targetDir = rootDir.findFile(platformFolder) ?: rootDir.createDirectory(platformFolder) ?: rootDir
                     val newFile = targetDir.createFile("video/mp4", fileName)
                     if (newFile != null) {
-                        android.util.Log.i("CoPilot", "Arquivo de vídeo criado na pasta personalizada: ${newFile.uri}")
+                        android.util.Log.i("amigão", "Arquivo de vídeo criado na pasta personalizada: ${newFile.uri}")
                         return newFile.uri
                     }
                 }
             } catch (e: Exception) {
-                android.util.Log.w("CoPilot", "Falha ao criar arquivo de vídeo na pasta personalizada: ${e.message}")
+                android.util.Log.w("amigão", "Falha ao criar arquivo de vídeo na pasta personalizada: ${e.message}")
             }
         }
 
@@ -148,7 +148,7 @@ object ScreenshotHelper {
                     put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
                     put(
                         MediaStore.Images.Media.RELATIVE_PATH,
-                        "${Environment.DIRECTORY_PICTURES}/CoPilot/$platformFolder"
+                        "${Environment.DIRECTORY_PICTURES}/amigão/$platformFolder"
                     )
                     put(MediaStore.Images.Media.IS_PENDING, 1)
                 }
@@ -161,13 +161,13 @@ object ScreenshotHelper {
                     contentValues.clear()
                     contentValues.put(MediaStore.Images.Media.IS_PENDING, 0)
                     resolver.update(imageUri, contentValues, null, null)
-                    android.util.Log.i("CoPilot", "Screenshot salvo no MediaStore padrão: Pictures/CoPilot/$platformFolder/$fileName")
+                    android.util.Log.i("amigão", "Screenshot salvo no MediaStore padrão: Pictures/amigão/$platformFolder/$fileName")
                     imageUri
                 } else null
             } else {
                 val dir = File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
-                    "CoPilot/$platformFolder"
+                    "amigão/$platformFolder"
                 )
                 if (!dir.exists()) dir.mkdirs()
                 val file = File(dir, fileName)
@@ -182,7 +182,7 @@ object ScreenshotHelper {
                 resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
             }
         } catch (e: Exception) {
-            android.util.Log.e("CoPilot", "Erro no MediaStore padrão para $platformFolder: ${e.message}", e)
+            android.util.Log.e("amigão", "Erro no MediaStore padrão para $platformFolder: ${e.message}", e)
             null
         }
     }
@@ -200,14 +200,14 @@ object ScreenshotHelper {
                     put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
                     put(
                         MediaStore.Video.Media.RELATIVE_PATH,
-                        "${Environment.DIRECTORY_MOVIES}/CoPilot/$platformFolder"
+                        "${Environment.DIRECTORY_MOVIES}/amigão/$platformFolder"
                     )
                 }
                 resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, contentValues)
             } else {
                 val dir = File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
-                    "CoPilot/$platformFolder"
+                    "amigão/$platformFolder"
                 )
                 if (!dir.exists()) dir.mkdirs()
                 val file = File(dir, fileName)
@@ -219,7 +219,7 @@ object ScreenshotHelper {
                 resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, contentValues)
             }
         } catch (e: Exception) {
-            android.util.Log.e("CoPilot", "Erro ao criar vídeo padrão para $platformFolder: ${e.message}", e)
+            android.util.Log.e("amigão", "Erro ao criar vídeo padrão para $platformFolder: ${e.message}", e)
             null
         }
     }
@@ -237,7 +237,7 @@ object ScreenshotHelper {
                 } else null
             }
         } catch (e: Exception) {
-            android.util.Log.e("CoPilot", "Erro ao copiar print selecionado: ${e.message}", e)
+            android.util.Log.e("amigão", "Erro ao copiar print selecionado: ${e.message}", e)
             null
         }
     }

@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
@@ -15,19 +14,22 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import android.widget.LinearLayout
-import android.widget.TextView
+import android.widget.FrameLayout
+import android.widget.ImageView
 import kotlin.math.abs
 
 /**
- * Botão "Amigão" por cima de outros apps: aparece quando o app está em segundo plano (ex.: Waze ou Maps cobriram
+ * Botão redondo com o rosto do Amigão por cima de outros apps: aparece quando o app está em segundo plano (ex.: Waze ou Maps cobriram
  * a corrida) e um toque o traz de volta à frente. Some quando o app volta a ser exibido. Pode ser arrastado.
  * Arrasta para o canto inferior direito para fechar até o app ser aberto de novo.
  */
 object AmigaoBubble {
+    private const val SIZE_OF_SHORT_SIDE = 0.1506f
     private val main = Handler(Looper.getMainLooper())
     private var view: View? = null
     private var closed = false
+    /** Tela do Amigão visível (MainActivity entre onStart e onStop). */
+    @Volatile var uiVisible = false
 
     fun refresh(context: Context, visible: Boolean) {
         val app = context.applicationContext
@@ -47,29 +49,27 @@ object AmigaoBubble {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(app)) return
         val wm = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val d = app.resources.displayMetrics.density
-        val label = TextView(app).apply {
-            text = "Amigão"
-            setTextColor(Color.BLACK)
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setPadding((16 * d).toInt(), (8 * d).toInt(), (16 * d).toInt(), (8 * d).toInt())
-        }
-        val tv = LinearLayout(app).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(label)
+        // Proporcional à tela: no celular de referência (lado menor 1080 px) o botão tem 51 dp ≈ 15% do lado menor
+        val shortSide = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) wm.maximumWindowMetrics.bounds.let { minOf(it.width(), it.height()) }
+            else minOf(app.resources.displayMetrics.widthPixels, app.resources.displayMetrics.heightPixels)
+        val size = (shortSide * SIZE_OF_SHORT_SIDE).toInt()
+        val ring = (size * 0.06f).toInt().coerceAtLeast(2)
+        val tv = FrameLayout(app).apply {
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#C1F11D"))
-                cornerRadius = 18 * d
-                setStroke((2 * d).toInt(), Color.BLACK)
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1E3A8A"))
+                setStroke(ring, Color.parseColor("#C1F11D"))
             }
-            elevation = 8 * d
+            setPadding(ring, ring, ring, ring)
+            addView(ImageView(app).apply {
+                setImageResource(R.drawable.amigao_bubble)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
         val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, type,
+            size, size, type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply {
@@ -77,9 +77,7 @@ object AmigaoBubble {
             x = (8 * d).toInt()
             y = (app.resources.displayMetrics.heightPixels * 0.2).toInt()
         }
-        val displayWidth = app.resources.displayMetrics.widthPixels
-        val displayHeight = app.resources.displayMetrics.heightPixels
-        val closeZoneThreshold = (150 * d).toInt()
+        val closeZone = 120 * d
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false
         tv.setOnTouchListener { _, e ->
             when (e.action) {
@@ -95,9 +93,10 @@ object AmigaoBubble {
                 }
                 MotionEvent.ACTION_UP -> {
                     if (moved) {
-                        val endX = lp.x + tv.width / 2
-                        val endY = lp.y + tv.height / 2
-                        if (endX > displayWidth - closeZoneThreshold && endY > displayHeight - closeZoneThreshold) {
+                        // Dedo solto no canto inferior direito da tela (medida na hora: o tablet pode ter girado)
+                        val screen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) wm.currentWindowMetrics.bounds
+                            else android.graphics.Rect(0, 0, app.resources.displayMetrics.widthPixels, app.resources.displayMetrics.heightPixels)
+                        if (e.rawX > screen.width() - closeZone && e.rawY > screen.height() - closeZone) {
                             closed = true
                             hide(app)
                         }

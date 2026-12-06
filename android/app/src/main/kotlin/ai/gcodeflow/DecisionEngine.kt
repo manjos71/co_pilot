@@ -34,6 +34,8 @@ data class Evaluation(
     val isPickupExcessive: Boolean = false,
     val inDrivePickupExcessEffect: String = "brown_bg",
     val inDrivePickupMin: Int = 0,
+    /** Ruim/atenção/boa pelas métricas, antes do fundo roxo/marrom tomar o lugar (contorno da tarja roxa). */
+    val baseStatus: SemaforoStatus = overallStatus,
 )
 
 object DecisionEngine {
@@ -63,6 +65,10 @@ object DecisionEngine {
                     val enabled = mapObj.optBoolean("enabled", true)
                     if (!enabled) continue
                     val rulesArr = mapObj.optJSONArray("rules")
+                    fun names(k: String) = mapObj.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.optString(it).trim() } }
+                        ?.filter { it.isNotEmpty() } ?: emptyList()
+                    val realHoods = names("neighborhoods")
+                    val fakeHoods = names("fakeNeighborhoods")
                     if (rulesArr != null) {
                         for (j in 0 until rulesArr.length()) {
                             val rObj = rulesArr.optJSONObject(j) ?: continue
@@ -74,6 +80,9 @@ object DecisionEngine {
                                     operator = rObj.optString("operator", "").ifEmpty { null },
                                     number = if (rObj.has("number") && !rObj.isNull("number")) rObj.optInt("number") else null,
                                     matchType = rObj.optString("matchType", "contains"),
+                                    // Sem bairro real (mapa antigo) não confere: só os fictícios barrariam o bairro verdadeiro
+                                    neighborhoods = (realHoods + rObj.optString("neighborhood", "").trim()).filter { it.isNotEmpty() }
+                                        .let { real -> if (real.isEmpty()) emptyList() else (real + fakeHoods).distinct() },
                                 ))
                             }
                         }
@@ -193,7 +202,7 @@ object DecisionEngine {
         // 7. Motivos detalhados da avaliação
         val reasons = mutableListOf<String>()
         if (hasUnwantedLocation) {
-            reasons.add("Local Indesejado ($matchedBlacklist)")
+            reasons.add("Área de Risco ($matchedBlacklist)")
         }
         if (isPickupExcessive) {
             reasons.add("Embarque Distante (${offer.pickupMin} min > ${settings.inDriveMaxPickupMin} min)")
@@ -241,6 +250,7 @@ object DecisionEngine {
             hourStatus = hourStatus,
             ratingStatus = ratingStatus,
             overallStatus = overallStatus,
+            baseStatus = baseMetricsStatus,
             badReason = badReason,
             matchedBlacklist = matchedBlacklist,
             inDriveMinOffer = inDriveMinOffer,
@@ -269,6 +279,12 @@ data class AddressRule(
     val operator: String? = null, // "<", "<=", ">", ">=" ou null (todos)
     val number: Int? = null,
     val matchType: String = "contains", // "contains" (padrão) ou "exact"
+    /**
+     * Bairros do mapa da regra: os reais (capturados no contorno) + os nomes fictícios que a plataforma dá a eles
+     * (ex.: Jardim Hebron informado como "Tremembé" ou "Jaçanã"). A rua só vale com um desses bairros na oferta, ou
+     * sem bairro citado; com outro bairro é coincidência de nome. Vazio = não confere o bairro.
+     */
+    val neighborhoods: List<String> = emptyList(),
 ) {
     fun displayDescription(): String {
         val sb = StringBuilder(street.trim())
@@ -315,9 +331,12 @@ data class AddressRule(
         var hit = false
         // O OCR quebra o endereço em linhas ("Rua Leovergília Rodrigues da" / "Conceição, 331"): procura também no
         // texto juntado (inDrive no tablet, 01/12 — a tarja roxa não subia)
-        val lines = if (normTexts.size > 1) normTexts + normTexts.joinToString(" ") else normTexts
+        // Valor em dinheiro não é endereço: "R$19,20" virava "r 19 20" e caía na "Rua 19" (99, 03/12)
+        val clean = normTexts.map { moneyRegex.replace(it, " ") }
+        val lines = if (clean.size > 1) clean + clean.joinToString(" ") else clean
         for (line in lines) {
             val end = streetEnd(line) ?: continue
+            if (!neighborhoodOk(clean, line, end)) return false
             if (operator.isNullOrBlank() || number == null) { hit = true; break }
             val n = numberAfterStreetRegex.find(line.substring(end))?.groupValues?.get(1)?.toIntOrNull()
             val ok = n == null || when (operator) {
@@ -338,11 +357,56 @@ data class AddressRule(
         return cited.isEmpty() || cited.any { it.endsWith(c) }
     }
 
+    private val knownNeighborhoods: List<List<String>> by lazy {
+        neighborhoods.map { n -> tokenRegex.findAll(DecisionEngine.normalizeForSearch(n)).map { canonical(it.value) }.toList() }
+            .filter { it.isNotEmpty() }
+    }
+
+    /**
+     * O bairro citado logo depois da rua é um dos do mapa (real ou fictício)? Sem bairro citado também vale. Lê no
+     * texto todo separado por item ("Rua X, 12" / "Jardim Hebron" vêm em itens diferentes no OCR).
+     */
+    private fun neighborhoodOk(texts: List<String>, line: String, end: Int): Boolean {
+        if (knownNeighborhoods.isEmpty()) return true
+        val sep = texts.joinToString(" | ")
+        val rest = streetEnd(sep)?.let { sep.substring(it) } ?: line.substring(end)
+        val cited = citedNeighborhood(rest) ?: return true
+        return knownNeighborhoods.any { sameNeighborhood(cited, it) }
+    }
+
+    /** Primeiro nome depois da rua que não é número, complemento, cidade ou estado; null = a oferta não cita bairro. */
+    private fun citedNeighborhood(rest: String): List<String>? {
+        val segs = rest.split(segmentSplitRegex).map { it.trim() }.filter { it.isNotEmpty() }
+        for ((i, seg) in segs.withIndex()) {
+            if (i > 5) return null
+            if (seg.any { it.isDigit() }) {
+                if (legRegex.containsMatchIn(seg)) return null // "19 min", "6,1 km": acabou o endereço
+                continue // número da casa, CEP, "Bloco 2"
+            }
+            val toks = tokenRegex.findAll(seg).map { canonical(it.value) }.toList()
+            if (toks.isEmpty() || toks.first() in complementWords) continue
+            if (toks.first() in streetTypes) return null // já é outro endereço
+            val name = toks.joinToString(" ")
+            if (name.length < 3 || name == normCity || name in stateOrCountry) return null
+            return toks
+        }
+        return null
+    }
+
+    private fun sameNeighborhood(a: List<String>, b: List<String>): Boolean {
+        if (a == b) return true
+        // "Hebron" × "Jardim Hebron": um contém o outro em palavras inteiras
+        val (short, long) = if (a.size <= b.size) a to b else b to a
+        if (short.size < long.size && (0..long.size - short.size).any { long.subList(it, it + short.size) == short } &&
+            short.sumOf { it.length } >= 4) return true
+        return a.size == b.size && a.indices.all { k -> a[k] == b[k] || (a[k].length >= 5 && oneEditApart(a[k], b[k])) }
+    }
+
     /** Onde termina o nome da rua na linha: nome exato; senão (regra "contém") com abreviação ou uma letra trocada. */
     private fun streetEnd(line: String): Int? {
         if (line.contains(normStreet)) streetPattern.find(line)?.let { return it.range.last + 1 }
         if (isExact) return null
-        return fuzzyEnd(line, ruleTokens) ?: ruleTokensNoType?.let { fuzzyEnd(line, it) }
+        return fuzzyEnd(line, ruleTokens) ?: ruleTokensNoType?.let { fuzzyEnd(line, it, standalone = true) }
     }
 
     private val ruleTokens: List<String> by lazy { tokenRegex.findAll(normStreet).map { canonical(it.value) }.toList() }
@@ -350,11 +414,21 @@ data class AddressRule(
         ruleTokens.takeIf { it.size >= 3 && it.first() in streetTypes }?.drop(1)
     }
 
-    private fun fuzzyEnd(line: String, rule: List<String>): Int? {
+    /**
+     * [standalone]: nome sem o tipo ("João Batista, 120" para a regra "Rua João Batista") só vale com o número da casa
+     * logo depois e sem outra palavra colada antes. Bairro com o mesmo nome ("Vila São João Batista", "Chácara Santa
+     * Fé", ", Santa Fé, Guarulhos") e outro tipo de via ("Avenida da Paz" para a regra "Rua da Paz") não valem (03/12).
+     */
+    private fun fuzzyEnd(line: String, rule: List<String>, standalone: Boolean = false): Int? {
         if (rule.isEmpty()) return null
         val toks = tokenRegex.findAll(line).toList()
         val budget = if (rule.sumOf { it.length } >= 15) 2 else 1
         for (i in 0..toks.size - rule.size) {
+            if (standalone && i > 0) {
+                val prev = toks[i - 1]
+                val gap = line.substring(prev.range.last + 1, toks[i].range.first)
+                if (gap.isBlank() || canonical(prev.value) in streetTypes) continue
+            }
             var edits = 0
             var ok = true
             for (k in rule.indices) {
@@ -364,13 +438,27 @@ data class AddressRule(
                 if (t.length >= 5 && r.length >= 5 && oneEditApart(t, r)) { edits++; if (edits > budget) { ok = false; break } }
                 else { ok = false; break }
             }
-            if (ok) return toks[i + rule.size - 1].range.last + 1
+            if (!ok) continue
+            val end = toks[i + rule.size - 1].range.last + 1
+            if (standalone && !houseNumberAfterRegex.containsMatchIn(line.substring(end))) continue
+            return end
         }
         return null
     }
 
     companion object {
         private val tokenRegex = Regex("[a-z0-9]+")
+        private val moneyRegex = Regex("""r\$\s*\d[\d.,]*""")
+        private val segmentSplitRegex = Regex("""[,()\-–|/]""")
+        private val legRegex = Regex("""\d\s*(min|km|m)\b""")
+        private val complementWords = setOf(
+            "bloco", "bl", "apto", "apartamento", "ap", "casa", "fundos", "portao", "lote", "lt", "quadra", "qd",
+            "loja", "sala", "proximo", "esquina", "perto", "entrada", "principal", "frente", "andar",
+        )
+        private val stateOrCountry = setOf(
+            "sp", "estado de sao paulo", "state of sao paulo", "sao paulo", "brasil", "brazil",
+        )
+        private val houseNumberAfterRegex = Regex("""^\s*,?\s*(?:n[ºo°]?\.?\s*)?\d{1,5}\b""")
         private val stateCityRegex = Regex("""([a-z][a-z ]{2,40}?)\s*[-–,/]\s*sp\b""")
         private val streetTypes = setOf("rua", "avenida", "travessa", "alameda", "estrada", "viela", "praca", "rodovia", "largo")
         private val abbreviations = mapOf(

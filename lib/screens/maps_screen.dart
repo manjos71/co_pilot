@@ -19,16 +19,23 @@ class AddressRule {
     this.operator,
     this.number,
     this.matchType = 'contains',
+    this.neighborhood,
   });
 
   String street;
   String? city;
+
+  /// Bairro real da rua (capturado pela IA no contorno ou digitado): soma aos bairros do mapa na tarja roxa.
+  String? neighborhood;
   String? operator; // '<', '>', '<=', '>=' ou null para todos os números
   int? number;
   String matchType; // 'contains' (padrão) ou 'exact' (nome exato da via)
 
   String get displayDescription {
     final sb = StringBuffer(street.trim());
+    if (neighborhood != null && neighborhood!.trim().isNotEmpty) {
+      sb.write(' & ${neighborhood!.trim()}');
+    }
     if (city != null && city!.trim().isNotEmpty) {
       sb.write(' & ${city!.trim()}');
     }
@@ -85,6 +92,7 @@ class AddressRule {
         'operator': operator,
         'number': number,
         'matchType': matchType,
+        if (neighborhood != null && neighborhood!.trim().isNotEmpty) 'neighborhood': neighborhood!.trim(),
       };
 
   factory AddressRule.fromMap(Map<dynamic, dynamic> m) {
@@ -94,6 +102,7 @@ class AddressRule {
       operator: m['operator'] as String?,
       number: (m['number'] as num?)?.toInt(),
       matchType: (m['matchType'] as String?) ?? 'contains',
+      neighborhood: m['neighborhood'] as String?,
     );
   }
 
@@ -178,14 +187,26 @@ class ZoneMap {
     List<AddressRule>? rules,
     List<LatLng>? polygonPoints,
     this.updatedAt = 0,
+    List<String>? neighborhoods,
+    List<String>? fakeNeighborhoods,
   })  : rules = rules ?? [],
-        polygonPoints = polygonPoints ?? [];
+        polygonPoints = polygonPoints ?? [],
+        neighborhoods = neighborhoods ?? [],
+        fakeNeighborhoods = fakeNeighborhoods ?? [];
 
   final String id;
   String name;
   bool enabled;
   final List<AddressRule> rules;
   final List<LatLng> polygonPoints;
+
+  /// Bairros reais do contorno (capturados pelo localizador junto com as ruas).
+  final List<String> neighborhoods;
+
+  /// Nomes que a plataforma dá a esses bairros (ex.: Jardim Hebron informado como "Tremembé" ou "Jaçanã"): valem
+  /// para todas as ruas do mapa. Uma rua do mapa com OUTRO bairro na oferta é coincidência de nome (sem tarja roxa).
+  final List<String> fakeNeighborhoods;
+
   /// Última edição deste mapa (ms): na sincronização, a versão editada por último vence.
   int updatedAt;
 
@@ -200,6 +221,8 @@ class ZoneMap {
         'polygonPoints': polygonPoints
             .map((p) => {'lat': p.latitude, 'lng': p.longitude})
             .toList(),
+        if (neighborhoods.isNotEmpty) 'neighborhoods': neighborhoods,
+        if (fakeNeighborhoods.isNotEmpty) 'fakeNeighborhoods': fakeNeighborhoods,
       };
 
   String get signature => jsonEncode(_content());
@@ -242,6 +265,8 @@ class ZoneMap {
       rules: parsedRules,
       polygonPoints: points,
       updatedAt: (m['updatedAt'] as num?)?.toInt() ?? 0,
+      neighborhoods: [for (final n in (m['neighborhoods'] as List<dynamic>? ?? const [])) '$n'],
+      fakeNeighborhoods: [for (final n in (m['fakeNeighborhoods'] as List<dynamic>? ?? const [])) '$n'],
     );
   }
 }
@@ -314,7 +339,7 @@ const List<_RegionalStreet> _kRegionalStreetsDatabase = [
   _RegionalStreet('Rua Geremias Joaquim Pereira', -23.4175, -46.5250),
 ];
 
-/// Tela de Mapas e Zonas Indesejadas (Tab "Mapas" na barra inferior)
+/// Tela de Mapas e Áreas de Risco (Tab "Mapas" na barra inferior)
 class MapsScreen extends StatefulWidget {
   const MapsScreen({super.key, this.active = false});
 
@@ -545,6 +570,7 @@ class _MapsScreenState extends State<MapsScreen> {
         setState(() {
           newMap.rules.clear();
           newMap.rules.addAll(found.rules);
+          if (found.neighborhoods.isNotEmpty) newMap.neighborhoods..clear()..addAll(found.neighborhoods);
         });
         _saveMaps();
       }
@@ -672,20 +698,28 @@ class _MapsScreenState extends State<MapsScreen> {
 
   /// Ruas do contorno: primeiro o localizador de endereços do Android (dados do Google, os mesmos nomes das ofertas da
   /// 99/Uber), depois o OpenStreetMap. null = nenhum dos dois respondeu.
-  Future<({List<AddressRule> rules, String source})?> _streetsInContour(List<LatLng> points) async {
+  Future<({List<AddressRule> rules, String source, List<String> neighborhoods})?> _streetsInContour(List<LatLng> points) async {
     try {
       final g = await Native.streetsInContour(points.map((p) => [p.latitude, p.longitude]).toList());
       if (g.isNotEmpty) {
+        final hoods = <String>{for (final r in g) if ((r['neighborhood'] ?? '').isNotEmpty) r['neighborhood']!}.toList()..sort();
         return (
-          rules: g.map((r) => AddressRule(street: r['street']!, city: r['city']!.isEmpty ? 'Guarulhos' : r['city']!)).toList(),
+          rules: g
+              .map((r) => AddressRule(
+                    street: r['street']!,
+                    city: r['city']!.isEmpty ? 'Guarulhos' : r['city']!,
+                    neighborhood: (r['neighborhood'] ?? '').isEmpty ? null : r['neighborhood'],
+                  ))
+              .toList(),
           source: 'Localizador do Google',
+          neighborhoods: hoods,
         );
       }
     } catch (e) {
       debugPrint('Localizador do Android falhou: $e');
     }
     final osm = await _fetchStreetsForPolygon(points);
-    return osm == null ? null : (rules: osm, source: 'OpenStreetMap');
+    return osm == null ? null : (rules: osm, source: 'OpenStreetMap', neighborhoods: const <String>[]);
   }
 
   static const _kIgnoredHighways = {'platform', 'bus_stop', 'construction', 'proposed', 'abandoned', 'razed'};
@@ -733,7 +767,7 @@ class _MapsScreenState extends State<MapsScreen> {
     var pending = endpoints.length;
     for (final ep in endpoints) {
       http
-          .post(Uri.parse(ep), body: {'data': query}, headers: {'User-Agent': 'CoPilotApp/1.0'})
+          .post(Uri.parse(ep), body: {'data': query}, headers: {'User-Agent': 'AmigaoApp/1.0'})
           .timeout(const Duration(seconds: 50))
           .then((resp) {
             if (resp.statusCode != 200 || done.isCompleted) return;
@@ -772,9 +806,20 @@ class _MapsScreenState extends State<MapsScreen> {
       Color color = const Color(0xFF15803D);
 
       if (found != null && found.rules.isNotEmpty) {
+        final previous = {for (final r in currentMap.rules) _streetKey(r.street): r};
+        for (final r in found.rules) {
+          final old = previous[_streetKey(r.street)];
+          if (old == null) continue;
+          r
+            ..operator = old.operator
+            ..number = old.number
+            ..matchType = old.matchType;
+        }
         currentMap.rules.clear();
         currentMap.rules.addAll(found.rules);
-        message = '✨ ${found.source} identificou ${found.rules.length} ruas e vias dentro do contorno!';
+        if (found.neighborhoods.isNotEmpty) currentMap.neighborhoods..clear()..addAll(found.neighborhoods);
+        message = '✨ ${found.source} identificou ${found.rules.length} ruas e vias dentro do contorno'
+            '${found.neighborhoods.isEmpty ? '' : ' em ${found.neighborhoods.length} bairro(s)'}!';
       } else if (found != null) {
         message = 'Nenhuma rua com nome dentro do contorno. Aumente o contorno e toque em IA de novo.';
         color = Neon.amber;
@@ -807,6 +852,92 @@ class _MapsScreenState extends State<MapsScreen> {
         );
       }
     }
+  }
+
+  static String _streetKey(String s) => AddressRule._normalize(s).replaceAll(RegExp(r'\s+'), ' ');
+
+  /// Bairros do mapa e nomes fictícios da plataforma: uma linha só, acima das ruas, valendo para todas elas.
+  Widget _neighborhoodsBar(ZoneMap m) {
+    Widget line(String label, List<String> values, String empty, Color color, IconData icon, bool fake) => InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => _editNeighborhoods(m, fake: fake),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(icon, color: color, size: 17),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text.rich(TextSpan(children: [
+                    TextSpan(text: '$label: ', style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 12.5)),
+                    TextSpan(
+                      text: values.isEmpty ? empty : values.join(', '),
+                      style: TextStyle(color: values.isEmpty ? Neon.textDim : Neon.white, fontSize: 12.5),
+                    ),
+                  ])),
+                ),
+                Icon(Icons.edit_rounded, color: Neon.textDim, size: 15),
+              ],
+            ),
+          ),
+        );
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: Neon.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Neon.amber.withValues(alpha: 0.5)),
+      ),
+      child: Column(children: [
+        line('Nomes fictícios dados pela plataforma', m.fakeNeighborhoods, 'toque para incluir (ex.: Tremembé, Jaçanã)',
+            Neon.amber, Icons.theater_comedy_outlined, true),
+        line('Bairros reais do mapa', m.neighborhoods, 'toque em IA para capturar, ou digite', Neon.cyan,
+            Icons.holiday_village_outlined, false),
+        Text(
+          'Valem para todas as ruas abaixo: a rua com um destes bairros na oferta (ou sem bairro) sobe tarja roxa; '
+          'com outro bairro é só coincidência de nome. Sem bairros, vale só a rua e o município.',
+          style: TextStyle(color: Neon.textDim, fontSize: 11),
+        ),
+      ]),
+    );
+  }
+
+  Future<void> _editNeighborhoods(ZoneMap m, {required bool fake}) async {
+    final c = TextEditingController(text: (fake ? m.fakeNeighborhoods : m.neighborhoods).join(', '));
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(fake ? 'Nomes fictícios da plataforma' : 'Bairros reais do mapa'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          maxLines: 4,
+          minLines: 2,
+          decoration: InputDecoration(
+            hintText: fake ? 'Tremembé, Jaçanã' : 'Jardim Hebron, Vila Nova Galvão',
+            helperText: 'Separe por vírgula',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Salvar')),
+        ],
+      ),
+    );
+    c.dispose();
+    if (text == null) return;
+    final list = <String>{
+      for (final n in text.split(RegExp(r'[,;\n]'))) if (n.trim().isNotEmpty) n.trim(),
+    }.toList();
+    setState(() {
+      final target = fake ? m.fakeNeighborhoods : m.neighborhoods;
+      target
+        ..clear()
+        ..addAll(list);
+    });
+    await _saveMaps();
   }
 
   void _testAddressLocally(String input) {
@@ -850,7 +981,7 @@ class _MapsScreenState extends State<MapsScreen> {
     setState(() {
       if (matchingRule != null) {
         if (isBlocked) {
-          _testResult = '🟣 LOCAL INDESEJADO! Identificado como "${matchingRule.displayDescription}". A tarja subirá ROXA.';
+          _testResult = '🟣 ÁREA DE RISCO! Identificado como "${matchingRule.displayDescription}". A tarja subirá ROXA.';
         } else {
           _testResult = '🟢 LIBERADO! O número da oferta não atende à condição "${matchingRule.operator} ${matchingRule.number}". Semáforo normal.';
         }
@@ -864,6 +995,7 @@ class _MapsScreenState extends State<MapsScreen> {
     final isNew = existingRule == null;
     final streetCtrl = TextEditingController(text: existingRule?.street ?? '');
     final cityCtrl = TextEditingController(text: existingRule?.city ?? 'Guarulhos');
+    final hoodCtrl = TextEditingController(text: existingRule?.neighborhood ?? '');
     String selectedOp = existingRule?.operator ?? 'all'; // 'all', '<', '>', '<=', '>='
     String selectedMatchType = existingRule?.matchType ?? 'contains'; // 'contains' ou 'exact'
     final numberCtrl = TextEditingController(text: existingRule?.number?.toString() ?? '');
@@ -901,6 +1033,25 @@ class _MapsScreenState extends State<MapsScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
+
+                Text(
+                  '& Bairro real (Opcional):',
+                  style: TextStyle(color: Neon.textDim, fontSize: 12, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: hoodCtrl,
+                  style: TextStyle(color: Neon.white, fontSize: 14),
+                  decoration: InputDecoration(
+                    hintText: 'Ex: Jardim Hebron (a IA preenche ao ler as ruas do contorno)',
+                    hintStyle: TextStyle(color: Neon.white30, fontSize: 12),
+                    filled: true,
+                    fillColor: Neon.surface,
+                    isDense: true,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                ),
+                const SizedBox(height: 14),
 
                 Text(
                   '& Município (Opcional - restringe à cidade):',
@@ -1071,6 +1222,7 @@ class _MapsScreenState extends State<MapsScreen> {
                 if (streetText.isEmpty) return;
 
                 final cityText = cityCtrl.text.trim();
+                final hoodText = hoodCtrl.text.trim();
                 final numVal = int.tryParse(numberCtrl.text.trim());
                 final opVal = selectedOp == 'all' ? null : selectedOp;
 
@@ -1084,11 +1236,13 @@ class _MapsScreenState extends State<MapsScreen> {
                         operator: (opVal != null && numVal != null) ? opVal : null,
                         number: (opVal != null) ? numVal : null,
                         matchType: selectedMatchType,
+                        neighborhood: hoodText.isNotEmpty ? hoodText : null,
                       ),
                     );
                   } else {
                     existingRule.street = streetText;
                     existingRule.city = cityText.isNotEmpty ? cityText : null;
+                    existingRule.neighborhood = hoodText.isNotEmpty ? hoodText : null;
                     existingRule.operator = (opVal != null && numVal != null) ? opVal : null;
                     existingRule.number = (opVal != null) ? numVal : null;
                     existingRule.matchType = selectedMatchType;
@@ -1488,6 +1642,9 @@ class _MapsScreenState extends State<MapsScreen> {
                 ),
                 const SizedBox(height: 14),
 
+                _neighborhoodsBar(currentMap),
+                const SizedBox(height: 12),
+
                 // Linhas dos Locais Cadastrados
                 if (currentMap.rules.isEmpty)
                   Container(
@@ -1557,7 +1714,20 @@ class _MapsScreenState extends State<MapsScreen> {
                                                   rule.street,
                                                   style: TextStyle(color: Neon.white, fontSize: 14, fontWeight: FontWeight.w700),
                                                 ),
-                                                if (rule.city != null && rule.city!.isNotEmpty)
+                                                if (rule.neighborhood != null && rule.neighborhood!.trim().isNotEmpty)
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                              decoration: BoxDecoration(
+                                                color: Neon.cyan.withValues(alpha: 0.15),
+                                                borderRadius: BorderRadius.circular(4),
+                                                border: Border.all(color: Neon.cyan),
+                                              ),
+                                              child: Text(
+                                                '& ${rule.neighborhood!.trim()}',
+                                                style: TextStyle(color: Neon.cyan, fontSize: 10.5, fontWeight: FontWeight.bold),
+                                              ),
+                                            ),
+                                          if (rule.city != null && rule.city!.isNotEmpty)
                                                   Container(
                                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                                                     decoration: BoxDecoration(
@@ -1668,6 +1838,19 @@ class _MapsScreenState extends State<MapsScreen> {
                                             rule.street,
                                             style: TextStyle(color: Neon.white, fontSize: 13.5, fontWeight: FontWeight.w700),
                                           ),
+                                          if (rule.neighborhood != null && rule.neighborhood!.trim().isNotEmpty)
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                              decoration: BoxDecoration(
+                                                color: Neon.cyan.withValues(alpha: 0.15),
+                                                borderRadius: BorderRadius.circular(4),
+                                                border: Border.all(color: Neon.cyan),
+                                              ),
+                                              child: Text(
+                                                '& ${rule.neighborhood!.trim()}',
+                                                style: TextStyle(color: Neon.cyan, fontSize: 10.5, fontWeight: FontWeight.bold),
+                                              ),
+                                            ),
                                           if (rule.city != null && rule.city!.isNotEmpty)
                                             Container(
                                               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),

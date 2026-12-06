@@ -12,7 +12,7 @@ OfferRecord ride(String src, double price, int t, {int? acc, int? start, int? en
     });
 
 void main() {
-  test('relatório do dia: só realizadas são ganho; série R\$/h ao longo da jornada', () {
+  test('relatório do dia: só concluídas são ganho; série R\$/h ao longo da jornada', () {
     final h = [
       ride('99', 17.6, at(5, 55), acc: at(5, 55), start: at(6, 2), end: at(6, 15)),
       ride('Uber', 59.71, at(5, 55), acc: at(5, 55)), // aceita sem início: não é ganho
@@ -223,5 +223,18 @@ void main() {
     expect(spec, isNotNull);
     expect(spec!.series.first.points.length, 3);
     expect(spec.xStartMin, 6 * 60);
+  });
+
+  test('pedágio do inDrive sai do líquido; o bruto não muda', () {
+    final withToll = OfferRecord.fromMap({
+      'time': at(8, 0), 'source': 'inDrive', 'price': 50.0, 'netPrice': 45.0, 'toll': 7.5, 'totalKm': 20.0, 'totalMin': 40,
+      'pickupKm': 2.0, 'pickupMin': 5, 'tripKm': 18.0, 'tripMin': 35,
+      'accepted': true, 'acceptedAt': at(8, 0), 'tripStartedAt': at(8, 5), 'tripEndedAt': at(8, 40),
+    });
+    final r = DayReport.build([withToll], day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 18));
+    expect(r.revenue, closeTo(45.0, 0.001)); // bruto (pago ao motorista) igual
+    expect(r.tolls, closeTo(7.5, 0.001));
+    expect(r.toAiContext(), contains('Lucro líquido: R\$ 37,50'));
+    expect(r.toAiContext(), contains('pedágios R\$ 7,50'));
   });
 }

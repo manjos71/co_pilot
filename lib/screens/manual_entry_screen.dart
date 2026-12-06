@@ -43,6 +43,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
   final _feePct = TextEditingController();
   /// Extra/gorjeta: somado ao valor do motorista, sem taxa.
   final _tip = TextEditingController();
+  final _toll = TextEditingController();
   /// Corrida cancelada: taxa de deslocamento paga pela plataforma.
   final _cancelFee = TextEditingController();
   /// Só a 99 paga taxa de deslocamento no cancelamento; preenchida, a corrida fica cancelada.
@@ -69,6 +70,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
     _note.text = e.note ?? '';
     if (e.feeFromOffer) _feePct.text = n(e.feePct);
     _tip.text = n(e.tip);
+    _toll.text = n(e.toll);
     _cancelFee.text = n(e.cancelFee);
     _acceptedAt = DateTime.fromMillisecondsSinceEpoch(e.acceptedAt ?? e.time);
     if (e.tripStartedAt != null) _startedAt = DateTime.fromMillisecondsSinceEpoch(e.tripStartedAt!);
@@ -78,7 +80,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
 
   @override
   void dispose() {
-    for (final c in [_price, _pickupKm, _pickupMin, _tripKm, _tripMin, _rating, _pickupAddress, _dropoffAddress, _note, _feePct, _tip, _cancelFee]) {
+    for (final c in [_price, _pickupKm, _pickupMin, _tripKm, _tripMin, _rating, _pickupAddress, _dropoffAddress, _note, _feePct, _tip, _toll, _cancelFee]) {
       c.dispose();
     }
     super.dispose();
@@ -133,6 +135,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
         'dropoffAddress': _dropoffAddress.text.trim(),
         'acceptedAt': _acceptedAt.millisecondsSinceEpoch,
         'tip': _num(_tip.text) ?? 0.0,
+        if (_source == 'inDrive') 'toll': _num(_toll.text) ?? 0.0,
         if (_hasCancelFee) 'cancelFee': _num(_cancelFee.text) ?? 0.0,
         if (_startedAt != null) 'tripStartedAt': _startedAt!.millisecondsSinceEpoch,
         if (_endedAt != null) 'tripEndedAt': _endedAt!.millisecondsSinceEpoch,
@@ -158,6 +161,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
             // inDrive: taxa do card (vazio = padrão das Configurações)
             if (_source == 'inDrive') 'feePct': _num(_feePct.text),
             'tip': _num(_tip.text) ?? 0.0,
+            if (_source == 'inDrive') 'toll': _num(_toll.text) ?? 0.0,
             if (_hasCancelFee) 'cancelFee': _num(_cancelFee.text) ?? 0.0,
             // só grava aceite se já existia ou se o motorista alterou
             if (e.acceptedAt != null || e.accepted) 'acceptedAt': _acceptedAt.millisecondsSinceEpoch,
@@ -303,6 +307,14 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
                 padding: const EdgeInsets.only(top: 4, bottom: 10),
                 child: Text(
                   'Deixe vazio para usar a taxa padrão das Configurações. Corrida com taxa diferenciada (ex.: 1%): informe aqui.',
+                  style: TextStyle(color: Neon.textDim, fontSize: 11.5),
+                ),
+              ),
+              _numField(_toll, 'Pedágio pago por você (R\$)'),
+              Padding(
+                padding: const EdgeInsets.only(top: 4, bottom: 10),
+                child: Text(
+                  'No inDrive o pedágio é por conta do motorista: sai do líquido (lucro) do dia. O valor bruto da corrida não muda.',
                   style: TextStyle(color: Neon.textDim, fontSize: 11.5),
                 ),
               ),

@@ -867,7 +867,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
       final minStep = int.tryParse(RegExp(r'(\d{1,3})\s*(?:em\s*\d{1,3}\s*)?min').firstMatch(l)?.group(1) ?? '') ?? 30;
       final ySt = double.tryParse((RegExp(r'r\$\s*(\d+(?:[.,]\d+)?)').firstMatch(l)?.group(1) ?? '').replaceAll(',', '.')) ?? 5;
       if (report.perHourSeries.isEmpty) {
-        notes.add('Sem corridas realizadas no dia para o gráfico.');
+        notes.add('Sem corridas concluídas no dia para o gráfico.');
       } else {
         charts.add(report.perHourChart(stepMin: minStep, stepY: ySt));
       }
@@ -965,7 +965,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     final startOfDayMs = DateTime(now.year, now.month, now.day).millisecondsSinceEpoch;
 
     final todayOffers = _history.where((o) => o.time >= startOfDayMs).toList();
-    // Ganhos: SÓ corridas realizadas (aceitas, finalizadas, sem cancelamento). Ofertas lidas nunca entram.
+    // Ganhos: SÓ corridas concluídas (aceitas, finalizadas, sem cancelamento). Ofertas lidas nunca entram.
     final acceptedOffers = todayOffers.where((o) => o.isCompleted).toList();
 
     final usingAccepted = acceptedOffers.isNotEmpty;
@@ -1001,8 +1001,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
       }
 
       final statusStr = usingAccepted
-          ? 'calculado com base nas suas **$count corridas REALIZADAS** de hoje'
-          : 'sem base ainda: **nenhuma corrida realizada** (aceita e finalizada) hoje — ofertas só lidas não contam';
+          ? 'calculado com base nas suas **$count corridas CONCLUÍDAS** de hoje'
+          : 'sem base ainda: **nenhuma corrida concluída** (aceita e finalizada) hoje — ofertas só lidas não contam';
 
       return '⏱️ **Seu Valor Hora Atual de Hoje:**\n\n'
           '💰 **R\$ ${valorHora.toStringAsFixed(2)} / hora**\n\n'
@@ -1086,7 +1086,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
       }
       final statusDesc = usingAccepted
           ? '$count corrida(s) ACEITA(S)'
-          : 'nenhuma corrida realizada (aceita e finalizada) hoje — ofertas só lidas não contam como ganho';
+          : 'nenhuma corrida concluída (aceita e finalizada) hoje — ofertas só lidas não contam como ganho';
       buffer.writeln('• Base: $statusDesc · ${totalKm.toStringAsFixed(1)} km · ${totalMin ~/ 60}h ${totalMin % 60}min\n');
       final odoKm = _odometerFrom(query);
       if (odoKm != null && odoKm > 0) {
@@ -1150,12 +1150,13 @@ class _AssistantScreenState extends State<AssistantScreen> {
       return buffer.toString();
     }
 
-    // 4. Pergunta sobre CORRIDAS ACEITAS e PLATAFORMA MAIS RENTÁVEL
-    if (qLower.contains('aceit') || qLower.contains('rentável') || qLower.contains('melhor aplicativo') || qLower.contains('plataforma')) {
+    // 4. Pergunta sobre CORRIDAS ACEITAS/CONCLUÍDAS e PLATAFORMA MAIS RENTÁVEL
+    if (qLower.contains('aceit') || qLower.contains('conclu') || qLower.contains('realiz') || qLower.contains('finaliz') ||
+        qLower.contains('quantas corridas') || qLower.contains('rentável') || qLower.contains('melhor aplicativo') || qLower.contains('plataforma')) {
       final buffer = StringBuffer();
       buffer.writeln('🚗 **Corridas & Plataformas de Hoje:**\n');
       buffer.writeln('• **Total de ofertas registradas hoje:** ${todayOffers.length}');
-      buffer.writeln('• **Corridas REALIZADAS (aceitas e finalizadas):** ${acceptedOffers.length}');
+      buffer.writeln('• **Corridas CONCLUÍDAS (aceitas e finalizadas):** ${acceptedOffers.length}');
 
       if (platforms.isNotEmpty) {
         String bestPlat = '';
@@ -1187,7 +1188,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
       final buffer = StringBuffer();
       buffer.writeln('📋 **Relatório de Desempenho do Turno:**\n');
       buffer.writeln('• **Ofertas Lidas Hoje:** ${todayOffers.length}');
-      buffer.writeln('• **Corridas Realizadas:** ${acceptedOffers.length}');
+      buffer.writeln('• **Corridas Concluídas:** ${acceptedOffers.length}');
       buffer.writeln('• **Faturamento Contabilizado:** R\$ ${totalFaturado.toStringAsFixed(2)}');
       buffer.writeln('• **Tempo Total:** ${totalMin ~/ 60}h ${totalMin % 60}min');
       buffer.writeln('• **Quilometragem Total:** ${totalKm.toStringAsFixed(1)} km');
@@ -1206,7 +1207,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     }
 
     // Resposta padrão inteligente contextualizada
-    final statusLabel = usingAccepted ? 'corrida(s) REALIZADAS' : 'corrida(s) realizadas (nenhuma ainda — ofertas só lidas não contam)';
+    final statusLabel = usingAccepted ? 'corrida(s) CONCLUÍDAS' : 'corrida(s) concluídas (nenhuma ainda — ofertas só lidas não contam)';
     return '🤖 **Análise Inteligente Amigão:**\n\n'
         'Com base no seu histórico de hoje, você tem **$count $statusLabel** somando **R\$ ${totalFaturado.toStringAsFixed(2)}** rodados em **${totalKm.toStringAsFixed(1)} km**.\n\n'
         '• Seu valor/hora atual está em **R\$ ${valorHora.toStringAsFixed(2)}/h**.\n'

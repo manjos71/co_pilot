@@ -4,6 +4,10 @@
     <!-- Permissão para exibir a tarja flutuante (Semáforo) sobre os apps de corrida -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Tablet: ler a navegação que os apps de corrida abrem no Maps (liberada pelo adb; NavRelay.kt) -->
+    <uses-permission android:name="android.permission.READ_LOGS" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.DUMP" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <!-- Permissão de microfone para comandos de voz no Assistente IA -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Permissões para Sincronização entre Aparelhos (Bluetooth e Wi-Fi Local) -->
@@ -118,6 +122,10 @@
         </intent>
         <package android:name="com.google.android.apps.maps" />
         <package android:name="com.waze" />
+        <!-- Apps de corrida: sem isto o Android esconde o nome deles e a navegação pedida ao Maps não é reconhecida (NavRelay) -->
+        <package android:name="com.ubercab.driver" />
+        <package android:name="com.app99.driver" />
+        <package android:name="sinet.startup.inDriver" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="geo" />

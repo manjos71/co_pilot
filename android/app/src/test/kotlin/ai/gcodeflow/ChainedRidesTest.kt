@@ -175,7 +175,7 @@ class DayRewards99Test {
         fun card(t: Long, p: Double) = JSONObject().put("time", t).put("source", "99").put("price", p).put("accepted", true)
         val arr = JSONArray()
             .put(card(10, 20.0).put("tripStartedAt", 11).put("tripEndedAt", 12))
-            .put(card(20, 15.0).put("tripEndedAt", 22)) // sem início: não realizada
+            .put(card(20, 15.0).put("tripEndedAt", 22)) // sem início: não concluída
             .put(card(30, 8.5).put("canceledAt", 31).put("cancelFee", 5.0))
             .put(card(40, 30.0).put("entryType", "bonus"))
             .put(card(50, 9.0)) // aceita e não feita

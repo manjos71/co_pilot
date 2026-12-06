@@ -397,6 +397,7 @@ class OfferRecord {
     this.feePct = 0,
     this.feeFromOffer = false,
     this.tip = 0,
+    this.toll = 0,
     this.cancelFee = 0,
     double? netPrice,
   }) : _netPrice = netPrice;
@@ -413,6 +414,9 @@ class OfferRecord {
 
   /// Extra/gorjeta lançado pelo motorista: entra inteiro no ganho (sem taxa).
   final double tip;
+
+  /// Pedágio pago pelo motorista: custo da corrida, sai do líquido (o bruto/ganho não muda).
+  final double toll;
 
   /// Taxa de deslocamento paga pela plataforma na corrida CANCELADA (cancelamento julgado justo): conta nos ganhos.
   final double cancelFee;
@@ -451,12 +455,20 @@ class OfferRecord {
   final int? canceledAt; // cancelamento da corrida
   final String? canceledBy; // 'motorista' | 'passageiro' | 'desconhecido' | 'manual'
   bool get isCanceled => canceledAt != null;
-  /// Corrida REALIZADA (definição do motorista): aceita E dada a ele pela plataforma — tem INÍCIO — e, no fim do
+  /// Corrida CONCLUÍDA (definição do motorista): aceita E dada a ele pela plataforma — tem INÍCIO — e, no fim do
   /// trajeto, encerramento/pedido de avaliação (FIM); sem cancelamento. Aceita sem início pode ter ido para outro
   /// motorista: não conta. Cards feitos pelo motorista (manual ou print) valem pelo que ele informou.
-  /// Única base dos ganhos e do filtro "Realizadas".
+  /// Única base dos ganhos e do filtro "Concluídas".
   bool get isCompleted => !isBonus && accepted && tripEndedAt != null && !isCanceled &&
       (tripStartedAt != null || manual || acceptedVia == 'print');
+
+  /// R\$/hora corrigido pelo tempo real da corrida concluída (proporcional ao previsto ÷ real): o dobro do tempo
+  /// dá metade do R\$/hora inicial; metade do tempo, o dobro.
+  double? get realPerHour {
+    final real = actualDurationMin ?? 0;
+    if (!isCompleted || real <= 0 || totalMin <= 0 || perHour <= 0) return null;
+    return perHour * totalMin / real;
+  }
 
   /// Em andamento: iniciada, sem fim, sem cancelamento.
   bool get isInProgress => !isBonus && accepted && tripStartedAt != null && tripEndedAt == null && !isCanceled;
@@ -551,6 +563,7 @@ class OfferRecord {
       feePct: feePct,
       feeFromOffer: feeFromOffer,
       tip: tip,
+      toll: toll,
       cancelFee: cancelFee,
       netPrice: price == null ? _netPrice : null,
     );
@@ -605,6 +618,7 @@ class OfferRecord {
         feePct: (m['feePct'] as num?)?.toDouble() ?? 0,
         feeFromOffer: (m['feeFromOffer'] as bool?) ?? false,
         tip: (m['tip'] as num?)?.toDouble() ?? 0,
+        toll: (m['toll'] as num?)?.toDouble() ?? 0,
         cancelFee: (m['cancelFee'] as num?)?.toDouble() ?? 0,
         netPrice: (m['netPrice'] as num?)?.toDouble(),
       );
@@ -748,7 +762,7 @@ class Native {
     final l = await _channel.invokeMethod<List<dynamic>>('streetsInContour', {'points': points}) ?? const [];
     return l
         .whereType<Map>()
-        .map((m) => {'street': '${m['street'] ?? ''}', 'city': '${m['city'] ?? ''}'})
+        .map((m) => {'street': '${m['street'] ?? ''}', 'city': '${m['city'] ?? ''}', 'neighborhood': '${m['neighborhood'] ?? ''}'})
         .where((m) => m['street']!.isNotEmpty)
         .toList();
   }

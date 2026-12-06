@@ -580,7 +580,7 @@ class Store(context: Context) {
             return best
         }
 
-        /** Ganhos da 99 em [start, end) como o relatório conta: corridas realizadas + taxas de deslocamento. Pura, para teste. */
+        /** Ganhos da 99 em [start, end) como o relatório conta: corridas concluídas + taxas de deslocamento. Pura, para teste. */
         fun dayRides99(arr: JSONArray, start: Long, end: Long): Double {
             fun done(o: JSONObject, k: String) = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
             var sum = 0.0
@@ -938,7 +938,7 @@ class Store(context: Context) {
             val o = arr.getJSONObject(i)
             if (o.optLong("time", 0L) == time) {
                 removed = true
-                android.util.Log.i("CoPilot", "Item do histórico excluído: time=$time")
+                android.util.Log.i("amigão", "Item do histórico excluído: time=$time")
             } else {
                 out.put(o)
             }
@@ -958,7 +958,7 @@ class Store(context: Context) {
      * Nunca marca uma oferta recusada como aceita. Retorna o "time" da corrida iniciada, ou null.
      */
     /**
-     * Ganhos do dia da plataforma lidos na tela inicial. Subiu → a corrida com o valor do aumento foi realizada:
+     * Ganhos do dia da plataforma lidos na tela inicial. Subiu → a corrida com o valor do aumento foi concluída:
      * encerra-a se ainda estava aberta (início inferido se não visto). Retorna (delta, time da corrida) quando subiu.
      */
     @Synchronized
@@ -1105,10 +1105,10 @@ class Store(context: Context) {
     }
 
     /**
-     * 99: "Finalizar corrida" deslizado prova uma corrida realizada. Encerra a iniciada; senão a aceita sem início
+     * 99: "Finalizar corrida" deslizado prova uma corrida concluída. Encerra a iniciada; senão a aceita sem início
      * (início inferido); senão — oferta nunca lida, aceite e PIN não vistos (26/11 13:35–13:50) — cria o card com
      * aceite/início inferidos em [navSince] (1ª tela de navegação depois do fim anterior) e valor a preencher (a tela
-     * final "Valor da corrida" preenche). Retorna "realizada", "inferida", "criada".
+     * final "Valor da corrida" preenche). Retorna "concluída", "inferida", "criada".
      */
     @Synchronized
     fun markFinalized99(atMs: Long, navSince: Long): String {
@@ -1281,7 +1281,7 @@ class Store(context: Context) {
         return false
     }
 
-    /** Fecha uma corrida aberta por inferência (a seguinte começou): conta como realizada, marcada como inferida. */
+    /** Fecha uma corrida aberta por inferência (a seguinte começou): conta como concluída, marcada como inferida. */
     private fun closeInferred(o: JSONObject, atMs: Long, why: String) {
         val acceptedAt = if (!o.isNull("acceptedAt")) o.optLong("acceptedAt", 0L) else 0L
         val from = if (acceptedAt > 0L) acceptedAt else o.optLong("time", atMs)
@@ -1320,7 +1320,7 @@ class Store(context: Context) {
         o.put("tripStartedVia", via)
         saveHistory(arr)
         val kind = if (o.optBoolean("reservation", false)) "RESERVA" else "corrida"
-        android.util.Log.i("CoPilot", "🚗 INÍCIO da $kind registrado: $source R$ ${o.optDouble("price", 0.0)} em ${formatDateTime(atMs)} (via $via)")
+        android.util.Log.i("amigão", "🚗 INÍCIO da $kind registrado: $source R$ ${o.optDouble("price", 0.0)} em ${formatDateTime(atMs)} (via $via)")
         return o.optLong("time", 0L)
     }
 
@@ -1343,7 +1343,7 @@ class Store(context: Context) {
             if (done("arrivedAt") || done("tripStartedAt") || done("tripEndedAt") || done("canceledAt")) return false
             o.put("arrivedAt", atMs).put("arrivedAtText", formatDateTime(atMs)).put("arrivedVia", via)
             saveHistory(arr)
-            android.util.Log.i("CoPilot", "📍 CHEGADA ao embarque registrada: $source R$ ${o.optDouble("price", 0.0)} em ${formatDateTime(atMs)} (via $via)")
+            android.util.Log.i("amigão", "📍 CHEGADA ao embarque registrada: $source R$ ${o.optDouble("price", 0.0)} em ${formatDateTime(atMs)} (via $via)")
             return true
         }
         return false
@@ -1365,7 +1365,7 @@ class Store(context: Context) {
             if (age > limit) continue
             val done = { k: String -> o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L }
             // Uber/99: o pedido de avaliação marca o fim, e o motorista pode cancelar logo depois pela tela de motivo
-            // (28/11: R$ 14,39 ficou realizada e cancelada não contou). Cancelamento do motorista até 10 min após o fim vale.
+            // (28/11: R$ 14,39 ficou concluída e cancelada não contou). Cancelamento do motorista até 10 min após o fim vale.
             val cancelAfterEnd = by == "motorista" && done("tripEndedAt") && !done("canceledAt") &&
                 atMs - o.optLong("tripEndedAt", 0L) < 10 * 60_000L
             if (!cancelAfterEnd && (done("tripEndedAt") || done("canceledAt"))) return null
@@ -1375,7 +1375,7 @@ class Store(context: Context) {
             if (cancelAfterEnd) o.put("tripEndedAt", JSONObject.NULL).put("tripEndedAtText", JSONObject.NULL)
             o.put("canceledAt", atMs).put("canceledAtText", formatDateTime(atMs)).put("canceledBy", by)
             saveHistory(arr)
-            android.util.Log.i("CoPilot", "❌ CANCELAMENTO registrado: $source R$ ${o.optDouble("price", 0.0)} em ${formatDateTime(atMs)} (por $by)")
+            android.util.Log.i("amigão", "❌ CANCELAMENTO registrado: $source R$ ${o.optDouble("price", 0.0)} em ${formatDateTime(atMs)} (por $by)")
             return o.optLong("time")
         }
         return null
@@ -1411,7 +1411,7 @@ class Store(context: Context) {
             stops[idx] = address
             o.put("stopAddresses", JSONArray(stops))
             saveHistory(arr)
-            android.util.Log.i("CoPilot", "📍 Parada ${idx + 1} de $source preenchida: $address")
+            android.util.Log.i("amigão", "📍 Parada ${idx + 1} de $source preenchida: $address")
             return o.optLong("time")
         }
         return null
@@ -1572,6 +1572,7 @@ class Store(context: Context) {
                 if (m.containsKey(k)) o.put(k, (m[k] as? String)?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
             }
             if (m.containsKey("tip")) setTip(o, num("tip"))
+            if (m.containsKey("toll")) setToll(o, num("toll"))
             if (m.containsKey("cancelFee")) {
                 val fee = num("cancelFee")?.takeIf { it > 0.0 }
                 if (fee == null) o.remove("cancelFee") else {
@@ -1627,7 +1628,7 @@ class Store(context: Context) {
             }
             o.put("edited", true)
             saveHistory(arr)
-            android.util.Log.i("CoPilot", "✏️ Card do histórico editado: time=$time")
+            android.util.Log.i("amigão", "✏️ Card do histórico editado: time=$time")
             return true
         }
         return false
@@ -1658,7 +1659,7 @@ class Store(context: Context) {
             // A AVALIAÇÃO VENCE um cancelamento recente: corrida iniciada e "cancelada" há até 15 min — o aviso era de
             // outro pedido (17/11: 99 07:57/08:11, inDrive 12:40). Desfaz o cancelamento e encerra.
             target = pickRecentlyCanceledStarted(arr, source, atMs)?.also { c ->
-                android.util.Log.i("CoPilot", "↩️ Cancelamento desfeito pela avaliação: $source R$ ${c.optDouble("price")}")
+                android.util.Log.i("amigão", "↩️ Cancelamento desfeito pela avaliação: $source R$ ${c.optDouble("price")}")
                 c.put("canceledAt", JSONObject.NULL).put("canceledAtText", JSONObject.NULL).put("canceledBy", JSONObject.NULL)
                 c.put("cancelUndoneBy", "avaliação")
             }
@@ -1668,7 +1669,7 @@ class Store(context: Context) {
         val acceptedAt = if (!o.isNull("acceptedAt")) o.optLong("acceptedAt", 0L) else 0L
         var startedAt = if (!o.isNull("tripStartedAt")) o.optLong("tripStartedAt", 0L) else 0L
         if (startedAt == 0L) {
-            // Realizada = início + fim. A avaliação/encerramento prova que a plataforma deu a corrida ao motorista e
+            // Concluída = início + fim. A avaliação/encerramento prova que a plataforma deu a corrida ao motorista e
             // que ela começou; o início não foi visto (ex.: PIN não lido). Grava o início como INFERIDO: chegada,
             // senão o aceite.
             val arrivedAt = if (!o.isNull("arrivedAt")) o.optLong("arrivedAt", 0L) else 0L
@@ -1697,7 +1698,7 @@ class Store(context: Context) {
         o.put("durationArrow", arrow)
         saveHistory(arr)
         val kind = if (isReservation) "RESERVA" else "corrida"
-        android.util.Log.i("CoPilot", "🏁 FIM da $kind registrado: $source em ${formatDateTime(atMs)} duração real=${elapsedMin}min (previsto=${totalMin}min, diff=${diff}min, seta=$arrow)")
+        android.util.Log.i("amigão", "🏁 FIM da $kind registrado: $source em ${formatDateTime(atMs)} duração real=${elapsedMin}min (previsto=${totalMin}min, diff=${diff}min, seta=$arrow)")
         return true
     }
 
@@ -1720,7 +1721,7 @@ class Store(context: Context) {
                     }
                 } else {
                     // Não foi aceita: chegada/início/fim gravados depois do aceite falso também não valem
-                    // (senão a corrida aparecia em "Realizadas" e nos ganhos do Assistente)
+                    // (senão a corrida aparecia em "Concluídas" e nos ganhos do Assistente)
                     for (k in listOf("acceptedAt", "arrivedAt", "tripStartedAt", "tripEndedAt")) {
                         o.put(k, JSONObject.NULL).put(k + "Text", JSONObject.NULL)
                     }
@@ -1729,7 +1730,7 @@ class Store(context: Context) {
                 }
                 o.put("acceptEditedAt", System.currentTimeMillis()) // decisão do motorista: a sincronização respeita
                 changed = true
-                android.util.Log.i("CoPilot", "Toggle corrida aceita: time=$time, novoStatus=$newStatus")
+                android.util.Log.i("amigão", "Toggle corrida aceita: time=$time, novoStatus=$newStatus")
                 break
             }
         }
@@ -1771,7 +1772,7 @@ class Store(context: Context) {
                 o.put("acceptedAtText", formatDateTime(atMs))
                 o.put("acceptedVia", via)
                 acceptedTime = oTime
-                android.util.Log.i("CoPilot", "✅ ACEITE da corrida registrado: $source R$ $oPrice em ${formatDateTime(atMs)} (via $via)")
+                android.util.Log.i("amigão", "✅ ACEITE da corrida registrado: $source R$ $oPrice em ${formatDateTime(atMs)} (via $via)")
             }
             break
         }
@@ -1904,6 +1905,7 @@ class Store(context: Context) {
             o.put("entryType", if (auto) "offer" else "ride").put("manual", !auto).put("note", note ?: JSONObject.NULL)
             o.put("reservation", m["reservation"] as? Boolean ?: false)
             if (m.containsKey("tip")) setTip(o, num("tip"))
+            if (m.containsKey("toll")) setToll(o, num("toll"))
             // Taxa de deslocamento (99): a corrida nasce CANCELADA com a taxa
             num("cancelFee")?.takeIf { it > 0.0 }?.let { fee ->
                 val at = long("acceptedAt") ?: time
@@ -1954,7 +1956,7 @@ class Store(context: Context) {
         }
         if (!inserted) out.put(item)
         saveHistory(retainHistory((0 until out.length()).map { out.getJSONObject(it) }))
-        android.util.Log.i("CoPilot", "📝 Card manual ($type) criado no histórico: $source R$ $price em ${formatDateTime(time)}")
+        android.util.Log.i("amigão", "📝 Card manual ($type) criado no histórico: $source R$ $price em ${formatDateTime(time)}")
         return time
     }
 
@@ -1987,7 +1989,7 @@ class Store(context: Context) {
             // Sem os textos da oferta a reavaliação não vê local indesejado: o roxo fica
             if (o.optString("overallStatus") != "PURPLE") o.put("overallStatus", e.overallStatus.name).put("verdict", e.verdict.name)
             saveHistory(arr)
-            android.util.Log.i("CoPilot", "💰 Valor combinado registrado: R$ $agreedPrice (oferta original R$ $current)")
+            android.util.Log.i("amigão", "💰 Valor combinado registrado: R$ $agreedPrice (oferta original R$ $current)")
             return
         }
     }
@@ -2020,6 +2022,14 @@ class Store(context: Context) {
         o.put("tipEditedAt", System.currentTimeMillis())
     }
 
+    /** Pedágio pago pelo motorista: custo da corrida (não muda o bruto). 0/vazio remove. Marca a edição para a sincronização. */
+    private fun setToll(o: JSONObject, toll: Double?) {
+        val v = toll?.takeIf { it > 0.0 }
+        if (v == o.optDouble("toll", 0.0).takeIf { it > 0.0 }) return
+        if (v != null) o.put("toll", v) else o.remove("toll")
+        o.put("tollEditedAt", System.currentTimeMillis())
+    }
+
     private fun inDriveFeeOf(o: JSONObject, default: Double): Double =
         if (!o.optString("source").equals("inDrive", true) || o.optString("entryType") == "bonus") 0.0
         else if (o.has("feePct") && !o.isNull("feePct")) o.optDouble("feePct", default) else default
@@ -2040,6 +2050,7 @@ class Store(context: Context) {
                 "feePct" to inDriveFeeOf(o, inDriveFee),
                 "feeFromOffer" to (o.has("feePct") && !o.isNull("feePct")),
                 "tip" to o.optDouble("tip", 0.0),
+                "toll" to o.optDouble("toll", 0.0),
                 "cancelFee" to o.optDouble("cancelFee", 0.0),
                 // + extra/gorjeta, que não paga taxa
                 "netPrice" to o.optDouble("price", 0.0) * (1 - inDriveFeeOf(o, inDriveFee) / 100.0) + o.optDouble("tip", 0.0),
@@ -2092,7 +2103,7 @@ class Store(context: Context) {
                 "durationArrow" to if (o.isNull("durationArrow")) null else o.optString("durationArrow"),
             )
         } catch (e: Exception) {
-            android.util.Log.w("CoPilot", "card ilegível pulado: ${e.message}"); null
+            android.util.Log.w("amigão", "card ilegível pulado: ${e.message}"); null
         } }
     }
 
@@ -2147,7 +2158,7 @@ class Store(context: Context) {
                         }
                         // Etapas da corrida (aceite, chegada, início, FIM, cancelamento) registradas só no outro
                         // aparelho: completa o que falta aqui. Antes só o "aceita" era copiado, e a corrida
-                        // realizada no tablet ficava sem fim no celular (R$ 6,03, 16/11). Nunca sobrescreve
+                        // concluída no tablet ficava sem fim no celular (R$ 6,03, 16/11). Nunca sobrescreve
                         // o que já existe, e respeita o aceite desmarcado de propósito.
                         if (local.optLong("acceptEditedAt", 0L) == 0L && o.optBoolean("accepted", false)) {
                             for (k in listOf("acceptedAt", "arrivedAt", "tripStartedAt", "tripEndedAt", "canceledAt")) {
@@ -2176,6 +2187,12 @@ class Store(context: Context) {
                             if (o.optDouble("tip", 0.0) > 0.0) local.put("tip", o.optDouble("tip")) else local.remove("tip")
                             local.put("tipEditedAt", remoteTipAt)
                         }
+                        // Pedágio: idem
+                        val remoteTollAt = o.optLong("tollEditedAt", 0L)
+                        if (remoteTollAt > local.optLong("tollEditedAt", 0L)) {
+                            if (o.optDouble("toll", 0.0) > 0.0) local.put("toll", o.optDouble("toll")) else local.remove("toll")
+                            local.put("tollEditedAt", remoteTollAt)
+                        }
                     }
                 }
             }
@@ -2185,7 +2202,7 @@ class Store(context: Context) {
             saveHistory(mergedArr, stamp = false)
             Pair(newCount, mergedArr.length())
         } catch (e: Exception) {
-            android.util.Log.e("CoPilot", "Erro ao mesclar historico: ${e.message}")
+            android.util.Log.e("amigão", "Erro ao mesclar historico: ${e.message}")
             Pair(0, 0)
         }
     }
@@ -2236,7 +2253,7 @@ class Store(context: Context) {
      */
     fun exportBackupJson(kind: String = "completo"): String {
         val root = JSONObject()
-        root.put("app", "CoPilot")
+        root.put("app", "amigão")
         root.put("version", 2)
         root.put("kind", kind)
         root.put("timestamp", System.currentTimeMillis())

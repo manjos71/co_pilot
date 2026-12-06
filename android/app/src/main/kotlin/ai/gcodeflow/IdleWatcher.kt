@@ -96,7 +96,7 @@ object IdleWatcher {
             DiagLog.log("IDLE", "popup aberto após $minutes min sem corridas")
         } catch (e: Exception) {
             popupOpen = false
-            android.util.Log.w("CoPilot", "Popup de tempo sem corridas falhou: ${e.message}")
+            android.util.Log.w("amigão", "Popup de tempo sem corridas falhou: ${e.message}")
         }
     }
 }

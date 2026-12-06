@@ -188,7 +188,7 @@ class Neon {
   static Color forSemaforo(String status) {
     switch (status.toUpperCase()) {
       case 'PURPLE':
-        return const Color(0xFF9333EA); // Roxo (Local Indesejado)
+        return const Color(0xFF9333EA); // Roxo (Área de Risco)
       case 'BROWN':
         return const Color(0xFFD97706); // Marrom / Âmbar (Embarque Longo)
       case 'GOOD':
@@ -228,7 +228,7 @@ class Neon {
   static String labelForSemaforo(String status) {
     switch (status.toUpperCase()) {
       case 'PURPLE':
-        return 'LOCAL INDESEJADO';
+        return 'ÁREA DE RISCO';
       case 'BROWN':
         return 'EMBARQUE LONGO';
       case 'GOOD':

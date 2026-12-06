@@ -236,7 +236,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 SizedBox(width: 10),
                 _StatusLegend(color: Color(0xFF22C55E), label: 'Bom (Aceitar)'),
                 SizedBox(width: 10),
-                _StatusLegend(color: Neon.lilac, label: 'Local Indesejado'),
+                _StatusLegend(color: Neon.lilac, label: 'Área de Risco'),
                 SizedBox(width: 10),
                 _StatusLegend(color: Color(0xFFD97706), label: 'Embarque Longo'),
               ],
@@ -507,7 +507,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 _buildOverlayColorPreferences(),
                 const SizedBox(height: 14),
 
-                // Destaque para Locais Indesejados (Fundo Roxo vs Contorno Roxo)
+                // Destaque para Áreas de Risco (Fundo Roxo vs Contorno Roxo)
                 _buildUnwantedLocationEffectSelector(),
                 const SizedBox(height: 14),
 
@@ -1341,7 +1341,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Destaque para Locais Indesejados',
+                  'Destaque para Áreas de Risco',
                   style: TextStyle(color: Neon.white, fontSize: 14, fontWeight: FontWeight.w800),
                 ),
               ),
@@ -1349,7 +1349,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Como exibir a tarja quando o destino ou busca estiver nos locais indesejados:',
+            'Como exibir a tarja quando o destino ou busca estiver numa área de risco:',
             style: TextStyle(color: Neon.textDim, fontSize: 12),
           ),
           const SizedBox(height: 12),
@@ -1388,7 +1388,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '(Padrão)',
+                          '(Padrão · contorno na cor da corrida)',
+                          textAlign: TextAlign.center,
                           style: TextStyle(color: Neon.textDim, fontSize: 10),
                         ),
                       ],
@@ -1628,7 +1629,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '(Padrão)',
+                          '(Padrão · contorno na cor da corrida)',
+                          textAlign: TextAlign.center,
                           style: TextStyle(color: Neon.textDim, fontSize: 10),
                         ),
                       ],
@@ -1878,18 +1880,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
       'tablet_to_phone',
       Icons.tablet_android_rounded,
       'Tablet → Celular (com ou sem multimídia)',
-      'Os apps de corrida ficam aqui. Corrida aceita: os endereços vão ao popup do celular (GPS lá, na multimídia '
-          'se houver). O ponteiro 📍 fica aqui.',
-      'O tablet lê as corridas: aqui abrem o popup de endereços e o GPS.',
+      'Os apps de corrida ficam aqui. Ao tocar em navegar no app da corrida, a coordenada exata vai ao GPS do '
+          'celular (na multimídia, se houver).',
+      'Os apps de corrida ficam no tablet: a navegação que você abre lá chega aqui no GPS, com a coordenada exata.',
     ),
     (
       'both_multimedia',
       Icons.directions_car_rounded,
       'Tablet + Celular + multimídia',
-      'Corrida do tablet: ponteiro 📍 aqui e endereços no popup do celular. '
+      'Corrida do tablet: ao tocar em navegar, a coordenada exata vai ao GPS do celular (multimídia). '
           'Corrida do celular: o app da corrida manda o GPS direto à multimídia.',
       'Corrida do celular: o app da corrida manda o GPS direto à multimídia. '
-          'Corrida do tablet: o popup de endereços abre aqui.',
+          'Corrida do tablet: a navegação aberta lá chega aqui no GPS.',
     ),
   ];
 
@@ -2184,7 +2186,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Um toque sincroniza tudo entre o celular e o tablet: histórico (sem duplicar), semáforo, mapas e locais indesejados, custos, IA e prompts salvos. Nas configurações vale a mais recente; ajustes próprios de cada aparelho (tela dividida, tarja, pasta dos prints, câmera, conexão) ficam como estão.',
+            'Um toque sincroniza tudo entre o celular e o tablet: histórico (sem duplicar), semáforo, mapas e áreas de risco, custos, IA e prompts salvos. Nas configurações vale a mais recente; ajustes próprios de cada aparelho (tela dividida, tarja, pasta dos prints, câmera, conexão) ficam como estão.',
             style: TextStyle(color: Neon.textDim, fontSize: 12),
           ),
           const SizedBox(height: 12),

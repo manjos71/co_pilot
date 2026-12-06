@@ -126,11 +126,20 @@ class OverlayController(private val context: Context) {
             val strokeColor = if (isYellow) Color.parseColor("#111827") else Color.WHITE
             val boxBgColor = if (isYellow) Color.parseColor("#14000000") else Color.parseColor("#1FFFFFFF")
 
+            // Fundo roxo: contorno na cor da corrida (vermelho ruim, amarelo atenção, verde boa)
+            val purpleBgStroke = if (!isPurpleBg) null else when (e.baseStatus) {
+                SemaforoStatus.BAD -> Color.parseColor("#EF4444")
+                SemaforoStatus.REGULAR -> Color.parseColor("#FACC15")
+                SemaforoStatus.GOOD -> Color.parseColor("#22C55E")
+                else -> null
+            }
             val cardStrokeWidth = when {
                 isPurpleBorder || isBrownBorder -> dp(8)
+                purpleBgStroke != null -> dp(6)
                 else -> dp(1)
             }
             val cardStroke = when {
+                purpleBgStroke != null -> purpleBgStroke
                 isPurpleBorder -> Color.parseColor("#C084FC") // Contorno grosso roxo vibrante
                 isBrownBorder -> Color.parseColor("#F59E0B")  // Contorno grosso âmbar/marrom vibrante
                 isYellow -> Color.parseColor("#33000000")
@@ -146,7 +155,7 @@ class OverlayController(private val context: Context) {
                     if (action == MotionEvent.ACTION_DOWN) {
                         if (!dismissed) {
                             dismissed = true
-                            android.util.Log.i("CoPilot", "Tarja de $platformKey tocada. Destruindo imediatamente!")
+                            android.util.Log.i("amigão", "Tarja de $platformKey tocada. Destruindo imediatamente!")
                             dismissByTouch(platformKey, this)
                         }
                         return true
@@ -203,7 +212,7 @@ class OverlayController(private val context: Context) {
                 })
             }
             if (e.hasUnwantedLocation) {
-                headerRow.addView(createPill(e.matchedBlacklist?.let { "🚫 ${it.uppercase()}" } ?: "🚫 INDESEJADO",
+                headerRow.addView(createPill(e.matchedBlacklist?.let { "🚫 ${it.uppercase()}" } ?: "🚫 ÁREA DE RISCO",
                     Color.parseColor("#4C1D95"), Color.parseColor("#C084FC"), Color.WHITE))
             }
             if (e.isPickupExcessive) {
@@ -371,12 +380,12 @@ class OverlayController(private val context: Context) {
                 }
                 // Timer ligado a ESTA view: mesmo que a chave tenha sido substituída, a view é removida.
                 val hideTask = Runnable {
-                    android.util.Log.i("CoPilot", "Duração da tarja de $source expirou (${displayMs}ms). Fechando automaticamente.")
+                    android.util.Log.i("amigão", "Duração da tarja de $source expirou (${displayMs}ms). Fechando automaticamente.")
                     if (activeViews[platformKey] === card) hideNow(platformKey) else removeViewSafely(card)
                 }
                 hideRunnables[platformKey] = hideTask
                 handler.postDelayed(hideTask, displayMs)
-                android.util.Log.i("CoPilot", "Tarja de $source exibida (type=${params.type}): bounds=$windowBounds, pos=($posX,$posY), w=$bannerWidth, tempo=${displayMs}ms")
+                android.util.Log.i("amigão", "Tarja de $source exibida (type=${params.type}): bounds=$windowBounds, pos=($posX,$posY), w=$bannerWidth, tempo=${displayMs}ms")
             } else {
                 dismissCallbacks.remove(platformKey)
                 bannerExpireAt.remove(platformKey)
@@ -433,10 +442,10 @@ class OverlayController(private val context: Context) {
                     try {
                         wm.removeViewImmediate(probe)
                     } catch (_: Exception) {}
-                    android.util.Log.i("CoPilot", "Renderização da tarja aquecida (${android.os.SystemClock.uptimeMillis() - started}ms)")
+                    android.util.Log.i("amigão", "Renderização da tarja aquecida (${android.os.SystemClock.uptimeMillis() - started}ms)")
                 }, 1500L)
             } catch (e: Exception) {
-                android.util.Log.w("CoPilot", "Falha ao aquecer renderização da tarja: ${e.message}")
+                android.util.Log.w("amigão", "Falha ao aquecer renderização da tarja: ${e.message}")
             }
         }
     }
@@ -483,7 +492,7 @@ class OverlayController(private val context: Context) {
             try {
                 callback?.invoke()
             } catch (e: Exception) {
-                android.util.Log.w("CoPilot", "Erro no callback de dismiss da tarja: ${e.message}")
+                android.util.Log.w("amigão", "Erro no callback de dismiss da tarja: ${e.message}")
             }
             if (activeViews[platformKey] === view) hideNow(platformKey) else removeViewSafely(view)
         }
@@ -502,10 +511,10 @@ class OverlayController(private val context: Context) {
                 attachedViews.add(view)
                 return true
             } catch (e: Exception) {
-                android.util.Log.w("CoPilot", "Falha ao exibir tarja com type=$type: ${e.message}")
+                android.util.Log.w("amigão", "Falha ao exibir tarja com type=$type: ${e.message}")
             }
         }
-        android.util.Log.e("CoPilot", "Falha fatal ao exibir tarja: nenhum tipo de janela aceito")
+        android.util.Log.e("amigão", "Falha fatal ao exibir tarja: nenhum tipo de janela aceito")
         return false
     }
 
@@ -521,7 +530,7 @@ class OverlayController(private val context: Context) {
             try {
                 wm.removeView(v)
             } catch (e2: Exception) {
-                android.util.Log.w("CoPilot", "Falha ao remover tarja: ${e.message} / ${e2.message}")
+                android.util.Log.w("amigão", "Falha ao remover tarja: ${e.message} / ${e2.message}")
             }
         }
     }

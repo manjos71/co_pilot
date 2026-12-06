@@ -4,7 +4,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Corrida REALIZADA = a plataforma pede a avaliação do passageiro. Nada além disso. */
+/** Corrida CONCLUÍDA = a plataforma pede a avaliação do passageiro. Nada além disso. */
 class RatingRequestTest {
     @Test
     fun pedidosDeAvaliacao() {

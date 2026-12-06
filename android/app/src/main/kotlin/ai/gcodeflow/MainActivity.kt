@@ -34,18 +34,25 @@ class MainActivity : FlutterActivity() {
         ScreenshotHelper.ensureFoldersExist(this)
     }
 
-    override fun onResume() {
-        super.onResume()
+    // Visível de verdade (onStart/onStop): no tablet com várias janelas o Amigão segue "ativo" mesmo coberto pela corrida
+    override fun onStart() {
+        super.onStart()
+        AmigaoBubble.uiVisible = true
         AmigaoBubble.refresh(this, visible = false)
     }
 
-    override fun onPause() {
+    override fun onStop() {
+        AmigaoBubble.uiVisible = false
         AmigaoBubble.refresh(this, visible = true)
-        super.onPause()
+        super.onStop()
     }
 
     override fun onDestroy() {
-        AmigaoBubble.refresh(this, visible = false)
+        // Fechado nos recentes: o botão fica para trazê-lo de volta
+        if (!isChangingConfigurations) {
+            AmigaoBubble.uiVisible = false
+            AmigaoBubble.refresh(this, visible = true)
+        }
         super.onDestroy()
     }
 
@@ -112,7 +119,7 @@ class MainActivity : FlutterActivity() {
                 try {
                     contentResolver.takePersistableUriPermission(uri, takeFlags)
                 } catch (e: Exception) {
-                    android.util.Log.w("CoPilot", "takePersistableUriPermission falhou ou não necessário: ${e.message}")
+                    android.util.Log.w("amigão", "takePersistableUriPermission falhou ou não necessário: ${e.message}")
                 }
 
                 val displayPath = formatFolderDisplayPath(uri)
@@ -277,7 +284,7 @@ class MainActivity : FlutterActivity() {
                     val content = call.argument<String>("content") ?: ""
                     Thread {
                         val path = try { saveTextToDownloads(name, content) } catch (e: Exception) {
-                            android.util.Log.w("CoPilot", "Falha ao salvar texto: ${e.message}"); null
+                            android.util.Log.w("amigão", "Falha ao salvar texto: ${e.message}"); null
                         }
                         runOnUiThread { result.success(path) }
                     }.start()
@@ -664,7 +671,7 @@ class MainActivity : FlutterActivity() {
                         val intent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                             putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                             putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
-                            putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Fale sua pergunta para o Assistente CoPilot...")
+                            putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Fale sua pergunta para o Assistente amigão...")
                         }
                         startActivityForResult(intent, REQUEST_CODE_SPEECH_INPUT)
                     } catch (e: Exception) {
@@ -836,10 +843,10 @@ class MainActivity : FlutterActivity() {
                     if (offer != null) {
                         val settings = store.settings()
                         val eval = DecisionEngine.evaluate(offer, settings)
-                        android.util.Log.d("CoPilotOCR", "Sucesso: $source | R$ ${offer.price} | Emb: ${offer.pickupKm}km ${offer.pickupMin}min | Viag: ${offer.tripKm}km ${offer.tripMin}min | Total: ${eval.totalKm}km ${eval.totalMin}min | $/km: ${eval.perKm}")
+                        android.util.Log.d("amigãoOCR", "Sucesso: $source | R$ ${offer.price} | Emb: ${offer.pickupKm}km ${offer.pickupMin}min | Viag: ${offer.tripKm}km ${offer.tripMin}min | Total: ${eval.totalKm}km ${eval.totalMin}min | $/km: ${eval.perKm}")
                         store.addHistory(offer, eval)
 
-                        // Salva cópia do print categorizado na galeria (Pictures/CoPilot/<Platform>/)
+                        // Salva cópia do print categorizado na galeria (Pictures/amigão/<Platform>/)
                         ScreenshotHelper.copyFromUri(this, uri, offer.source, offer)
 
                         // Tenta disparar a tarja na tela se a acessibilidade estiver ativa

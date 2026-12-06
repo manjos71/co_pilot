@@ -92,8 +92,8 @@ class SemaforoTarjaWidget extends StatelessWidget {
   String? get badReason {
     if (isBlacklisted) {
       return matchedBlacklist != null
-          ? 'Local Indesejado ($matchedBlacklist)'
-          : 'Local Indesejado';
+          ? 'Área de Risco ($matchedBlacklist)'
+          : 'Área de Risco';
     }
     final kmBad = kmStatus == 'BAD';
     final hourBad = hourStatus == 'BAD';
@@ -161,7 +161,7 @@ class SemaforoTarjaWidget extends StatelessWidget {
                       border: Border.all(color: Colors.white.withValues(alpha: 0.5)),
                     ),
                     child: Text(
-                      matchedBlacklist != null ? '🚫 ${matchedBlacklist!.toUpperCase()}' : '🚫 INDESEJADO',
+                      matchedBlacklist != null ? '🚫 ${matchedBlacklist!.toUpperCase()}' : '🚫 ÁREA DE RISCO',
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 11,

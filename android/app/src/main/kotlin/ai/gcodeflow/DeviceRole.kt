@@ -22,18 +22,32 @@ object DeviceRole {
     /**
      * [sendsRides]: a corrida aceita aqui vai ao popup de endereços do outro aparelho; [pointer]: botão 📍 GPS para
      * recapturar um endereço; [mapsToPeer]: botões de mapa abrem o Street View/Rota no outro aparelho — em todo modo
-     * pareado: apertou no tablet, abre no celular; apertou no celular, abre no tablet.
+     * pareado: apertou no tablet, abre no celular; apertou no celular, abre no tablet; [navRelay]: a navegação que o
+     * app da corrida abre aqui vai, com a coordenada exata, ao GPS do outro aparelho ([NavRelay]).
      */
-    data class Role(val sendsRides: Boolean, val pointer: Boolean, val mapsToPeer: Boolean)
+    data class Role(val sendsRides: Boolean, val pointer: Boolean, val mapsToPeer: Boolean, val navRelay: Boolean = false)
 
-    fun of(mode: String, tablet: Boolean): Role = when (mode) {
-        PHONE_TO_TABLET -> if (tablet) Role(false, false, true) else Role(true, true, true)
-        TABLET_TO_PHONE -> if (tablet) Role(true, true, true) else Role(false, false, true)
-        BOTH_MULTIMEDIA -> if (tablet) Role(true, true, true) else Role(false, false, true)
-        else -> Role(false, false, false)
+    /**
+     * [navReady]: este aparelho consegue ler a navegação dos apps (tablet com READ_LOGS liberado). Aí a coordenada
+     * exata substitui o popup de endereços e o ponteiro 📍; sem ela, o tablet segue com os dois.
+     */
+    fun of(mode: String, tablet: Boolean, navReady: Boolean = false): Role {
+        val ridesHere = when (mode) {
+            PHONE_TO_TABLET -> !tablet
+            TABLET_TO_PHONE, BOTH_MULTIMEDIA -> tablet
+            else -> return Role(false, false, false)
+        }
+        return when {
+            !ridesHere -> Role(false, false, true)
+            tablet && navReady -> Role(false, false, true, navRelay = true)
+            else -> Role(true, true, true)
+        }
     }
 
-    fun of(context: Context): Role = of(Store(context).settings().workMode, LinkManager.isTablet(context))
+    fun of(context: Context): Role {
+        val tablet = LinkManager.isTablet(context)
+        return of(Store(context).settings().workMode, tablet, tablet && NavRelay.ready(context))
+    }
 
     /** Aparelho que define o modo ("tablet" | "phone"); no outro as opções ficam acinzentadas. null = os dois. */
     fun master(mode: String): String? = when (mode) {

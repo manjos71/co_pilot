@@ -41,7 +41,6 @@ Future<void> setAppTheme(BuildContext context, AppTheme t) async {
   (root as Element).visitChildren(rebuild);
 }
 
-typedef CoPilotApp = AmigaoApp;
 typedef SmartDriverApp = AmigaoApp;
 
 class AmigaoApp extends StatelessWidget {

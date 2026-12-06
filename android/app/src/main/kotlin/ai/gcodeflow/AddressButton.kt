@@ -22,9 +22,8 @@ object AddressButton {
     private var lp: WindowManager.LayoutParams? = null
 
     fun shouldShow(service: AccessibilityService, store: Store): Boolean {
-        val tablet = service.resources.configuration.smallestScreenWidthDp >= 600
         // Modo de trabalho: o botão fica no aparelho que manda os endereços ao popup do outro
-        return DeviceRole.of(store.settings().workMode, tablet).pointer
+        return DeviceRole.of(service).pointer
     }
 
     fun sync(service: AccessibilityService, store: Store, onTap: (x: Int, y: Int) -> Unit) {

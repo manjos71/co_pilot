@@ -39,6 +39,7 @@ import java.util.concurrent.atomic.AtomicReference
  * Comandos (1 linha JSON por conexão):
  *  - {"cmd":"hello"}                                        → {"ok":true,"app":"amigao","device":"SM-S711B"}
  *  - {"cmd":"open","action":"navigate"|"map","address":"…"} → abre o GPS padrão (navegação) ou o mapa/Street View
+ *  - {"cmd":"nav","source":"Uber","lat":…,"lng":…,"query":"…"} → navegação pedida pelo app da corrida ([NavRelay])
  *
  * A navegação aberta no celular aparece no Android Auto (o Waze/Google Maps do celular é o que roda na multimídia).
  */
@@ -177,6 +178,7 @@ object LinkManager {
             when (req.optString("cmd")) {
                 "hello" -> Unit
                 "ride", "ride_cancel" -> RideRelay.handlePeerCommand(context, req)
+                "nav" -> resp.put("ok", NavRelay.handlePeer(context, req, who))
                 "history_sync" -> {
                     // Sincronização iniciada pelo OUTRO aparelho: mescla o histórico dele e devolve o nosso (já
                     // mesclado), então basta apertar o botão em um aparelho só
@@ -304,6 +306,15 @@ object LinkManager {
         return out
     }
 
+    /** GPS padrão navegando até a coordenada exata (pedido do app da corrida no outro aparelho). */
+    fun openCoords(context: Context, lat: Double, lng: Double): Boolean {
+        val ll = "$lat,$lng"
+        val maps = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=$ll")).setPackage("com.google.android.apps.maps")
+        val waze = Intent(Intent.ACTION_VIEW, Uri.parse("https://waze.com/ul?ll=$ll&navigate=yes")).setPackage("com.waze")
+        val candidates = if (Store(context).settings().gpsApp == "waze") listOf(waze, maps) else listOf(maps, waze)
+        return startFirst(context, "navigate", candidates, windowFor(context, "navigate"))
+    }
+
     private fun openAction(context: Context, action: String, address: String, window: String = "full"): Boolean {
         if (address.isBlank()) return false
         val enc = Uri.encode(address)
@@ -341,6 +352,10 @@ object LinkManager {
                 ) + mapOnly
             } else mapOnly
         }
+        return startFirst(context, action, candidates, window)
+    }
+
+    private fun startFirst(context: Context, action: String, candidates: List<Intent>, window: String): Boolean {
         // Abre direto e trata a falha. NÃO usa resolveActivity: no Android 11+ ele não enxerga outros apps sem
         // <queries> no manifesto e dizia "nenhum app" com o Google Maps instalado ("não foi possível abrir o mapa").
         for (intent in candidates) {

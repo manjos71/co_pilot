@@ -218,7 +218,7 @@ void main() {
       );
 
       expect(widget.overallStatus, equals('PURPLE'));
-      expect(widget.badReason, equals('Local Indesejado (Picanço)'));
+      expect(widget.badReason, equals('Área de Risco (Picanço)'));
     });
 
     test('Reports accurate badReason when hour is BAD, km is BAD, or both', () {

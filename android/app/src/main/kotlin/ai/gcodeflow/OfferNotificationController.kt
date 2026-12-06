@@ -159,9 +159,9 @@ class OfferNotificationController(private val context: Context) {
                 .build()
 
             notificationManager.notify(notifId, notification)
-            android.util.Log.i("CoPilot", "🔔 Notificação estilo Zeca exibida: ${offer.source} $priceStr | Emb: $pickup | Dest: $dropoff")
+            android.util.Log.i("amigão", "🔔 Notificação estilo Zeca exibida: ${offer.source} $priceStr | Emb: $pickup | Dest: $dropoff")
         } catch (e: Exception) {
-            android.util.Log.w("CoPilot", "Erro ao exibir notificação estilo Zeca: ${e.message}", e)
+            android.util.Log.w("amigão", "Erro ao exibir notificação estilo Zeca: ${e.message}", e)
         }
     }
 
@@ -201,7 +201,7 @@ class OfferNotificationController(private val context: Context) {
             SemaforoStatus.GOOD -> Color.parseColor("#15803D")    // Verde escuro
             SemaforoStatus.REGULAR -> Color.parseColor("#B45309") // Laranja / Âmbar
             SemaforoStatus.BAD -> Color.parseColor("#B91C1C")     // Vermelho
-            SemaforoStatus.PURPLE -> Color.parseColor("#7E22CE")  // Roxo (Local Indesejado)
+            SemaforoStatus.PURPLE -> Color.parseColor("#7E22CE")  // Roxo (Área de Risco)
             SemaforoStatus.BROWN -> Color.parseColor("#78350F")   // Marrom (Embarque Longo)
         }
     }

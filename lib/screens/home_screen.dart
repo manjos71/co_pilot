@@ -222,7 +222,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       } catch (_) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('O arquivo selecionado não é um JSON de backup válido do CoPilot.'),
+            content: Text('O arquivo selecionado não é um JSON de backup válido do Amigão.'),
             backgroundColor: Color(0xFFEF4444),
           ),
         );
@@ -399,7 +399,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                 ),
                 subtitle: Text(
-                  item.accepted ? 'Remover status de aceita' : 'Registrar que esta corrida foi realizada',
+                  item.accepted ? 'Remover status de aceita' : 'Registrar que esta corrida foi concluída',
                   style: TextStyle(color: Neon.textDim, fontSize: 12),
                 ),
                 onTap: () => Navigator.pop(ctx, 'toggle'),
@@ -491,6 +491,132 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
+                _whatsNewItem(
+                  icon: Icons.warning_amber_rounded,
+                  iconColor: Neon.purple,
+                  title: 'Área de Risco com Contorno na Cor da Corrida e Botão Redondo (v1.5.51)',
+                  description:
+                      '"Local indesejado" passa a se chamar "Área de Risco". Com o destaque "Fundo Roxo", a tarja da área de risco ganha '
+                      'um contorno na cor da corrida: vermelho se ela é ruim, amarelo se é de atenção e verde se é boa. '
+                      'O botão flutuante do Amigão agora é redondo, com o rosto do Amigão e contorno verde-limão, e o tamanho acompanha a tela do aparelho.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.speed_rounded,
+                  iconColor: Neon.lime,
+                  title: 'R\$/Hora Real nas Corridas Concluídas e Botão com o Ícone (v1.5.50)',
+                  description:
+                      'Ao concluir uma corrida, o card do histórico mostra ao lado do R\$/hora inicial o R\$/hora real, pelo tempo '
+                      'que ela levou: o dobro do tempo previsto dá metade do valor; metade do tempo, o dobro (verde se subiu, vermelho se caiu). '
+                      '"Corridas realizadas" passa a se chamar "corridas concluídas" no filtro, nos relatórios e no Assistente, que entende os dois termos. '
+                      'O botão flutuante do Amigão agora é o ícone do app.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.face_retouching_natural,
+                  iconColor: Neon.cyan,
+                  title: 'Novo Ícone e Nome Amigão em Tudo (v1.5.49)',
+                  description:
+                      'O ícone do app e a tela de abertura agora mostram o Amigão. Os prints e vídeos das corridas passam a ser '
+                      'salvos na pasta Pictures/amigão (e Movies/amigão) em vez de CoPilot; os prints antigos continuam na pasta antiga.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.navigation_outlined,
+                  iconColor: Neon.cyan,
+                  title: 'Coordenada da Navegação no Tablet com Android 13+ (v1.5.48–49)',
+                  description:
+                      'Ao tocar em "Navegar" na Uber/99/inDrive do tablet, a coordenada exata que o app manda ao Maps vai ao '
+                      'celular e abre no GPS escolhido nas Configurações. Antes isso só funcionava no tablet com Android 12: do 13 '
+                      'em diante o sistema esconde a coordenada no log, e agora o Amigão a lê no registro de aberturas do sistema '
+                      '(liberado uma vez pelo adb). Sem popup de endereços e sem botão flutuante.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.price_check,
+                  iconColor: Neon.cyan,
+                  title: '99: Valor Certo no "Negocia" e Leitura na Tela Dividida em 3 (v1.5.47)',
+                  description:
+                      'No card "Negocia" da 99, o Amigão pegava a contraproposta mais alta (+10% ou +15%) no lugar do valor da '
+                      'corrida — agora vale o "Aceitar por R\$ X". No tablet com 3 apps na tela, o card da Uber por cima da 99 e o '
+                      'histórico do próprio Amigão não viram mais "oferta da 99", e ícones lidos como "9" ou "O" na frente do tempo '
+                      '("99 min", "O3 min") não fazem mais a oferta ser descartada. Os km lidos também são conferidos com o R\$/km do card.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.visibility_outlined,
+                  iconColor: Neon.cyan,
+                  title: 'Card da Uber Lido no Android 14+ (v1.5.45–46)',
+                  description:
+                      'Na Uber mais nova, o card da oferta fica escondido dos serviços de acessibilidade comuns a partir do Android 14 '
+                      '(no tablet com Android 12 não acontecia). O Amigão agora se declara ferramenta de acessibilidade e volta a '
+                      'enxergar o card (v1.5.46 tira os registros de depuração extras, que enchiam o log do aparelho). Valores como "R\$ 47,07" e "17.8 km", que vêm com um espaço especial, também passam a ser lidos.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.bug_report_outlined,
+                  iconColor: Neon.cyan,
+                  title: 'Diagnóstico da Leitura da Uber (v1.5.42–44)',
+                  description:
+                      'Quando uma tela da Uber com valor, km e minutos não vira tarja, o registro de diagnóstico guarda o motivo e os '
+                      'textos lidos, para descobrir por que o card não foi reconhecido. Textos do card lidos no primeiro instante '
+                      'não se perdem mais quando a janela da Uber está em transição (v1.5.43). Quando a Uber não mostra nenhum texto, o '
+                      'diagnóstico lista todas as janelas da tela (v1.5.44).',
+                ),
+                _whatsNewItem(
+                  icon: Icons.signpost_outlined,
+                  iconColor: Neon.cyan,
+                  title: 'Logradouro & Bairro & Município em Cada Rua do Mapa (v1.5.40)',
+                  description:
+                      'Ao ler as ruas do contorno (botão IA), cada linha vem com o bairro real dela: "Rua X & Jardim Hebron & '
+                      'São Paulo". Rodando a IA de novo num mapa que você já tinha, as ruas ganham o bairro e mantêm a condição de '
+                      'número e o nome exato que você configurou. O bairro também pode ser digitado ao adicionar ou editar uma rua. '
+                      'Na lista, o bairro aparece entre o logradouro e o município (v1.5.41).',
+                ),
+                _whatsNewItem(
+                  icon: Icons.theater_comedy_outlined,
+                  iconColor: Neon.amber,
+                  title: 'Bairros Reais e Nomes Fictícios nos Mapas (v1.5.39)',
+                  description:
+                      'Em cada mapa, acima das ruas, há uma linha de nomes fictícios dados pela plataforma (ex.: o Jardim Hebron '
+                      'informado como Tremembé ou Jaçanã) e outra com os bairros reais, capturados pela IA junto com as ruas. '
+                      'A rua do mapa sobe tarja roxa com um desses bairros na oferta, ou sem bairro; com outro bairro é só '
+                      'coincidência de nome. O município continua valendo como antes.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.flag_outlined,
+                  iconColor: Neon.lime,
+                  title: 'Modo Destino da Uber Não Sobe Tarja (v1.5.38)',
+                  description:
+                      'Com o Modo Destino ligado, a tela inicial da Uber navega até o seu destino e mostra o ganho do dia no topo. '
+                      'O Amigão lia isso como oferta (ex.: R\$ 32,08 a cada meio minuto). Agora só a oferta de verdade, com o botão '
+                      'Aceitar, sobe tarja nesse modo.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.fact_check_outlined,
+                  iconColor: Neon.lilac,
+                  title: 'Tarja Roxa Sem Confundir Bairro, Valor ou Avenida; Lista da 99; Corrida em Dinheiro; Pedágio (v1.5.37)',
+                  description:
+                      'A tarja roxa não confunde mais a rua com um bairro de mesmo nome (Vila São João Batista, Chácara Santa Fé), '
+                      'com o valor da corrida (R\$19,20 não é a Rua 19) nem Rua com Avenida (Rua da Paz ≠ Avenida da Paz). '
+                      'Na lista "Solicitações" da 99, o Amigão lê só o card inteiro: do valor até o botão Escolher, com o embarque '
+                      'e a viagem dele. A corrida da 99 em dinheiro ("Cobrar pagamento") agora finaliza sozinha, com o valor de "Seus '
+                      'ganhos". Nos cards do inDrive, edite a corrida para lançar o pedágio: ele sai do líquido; o bruto não muda.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.bug_report_outlined,
+                  iconColor: Neon.lime,
+                  title: 'Navegação da Uber/99/inDrive Chega ao Celular e Botão Amigão Sempre à Mão (v1.5.36)',
+                  description:
+                      'O Android escondia do Amigão o nome dos apps de corrida, e a navegação que a Uber abriu no Maps era '
+                      'descartada. Agora ela é reconhecida e vai ao GPS do celular. O botão flutuante Amigão aparece sempre que '
+                      'a tela do Amigão não está à vista, inclusive depois de fechá-lo nos recentes ou de o sistema encerrá-lo '
+                      'por falta de memória. Para fechar o botão, arraste-o até o canto inferior direito.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.navigation_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Navegação do App da Corrida Vai Exata ao Celular (v1.5.35)',
+                  description:
+                      'Com os apps de corrida no tablet, ao tocar em navegar na 99, Uber ou inDrive o Amigão pega a coordenada '
+                      'exata que o app mandou ao Maps e abre o GPS do celular nela (na multimídia, pelo Android Auto). '
+                      'Com isso saem do tablet o botão 📍 GPS e o popup de endereços no celular. Precisa liberar uma vez, '
+                      'pelo PC, a leitura do registro do sistema no tablet; sem ela, o tablet segue com o botão e o popup.',
+                ),
                 _whatsNewItem(
                   icon: Icons.pan_tool_rounded,
                   iconColor: Neon.lime,
@@ -1485,6 +1611,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         _rowInfo('Nota Passageiro', '★ ${rec.rating!.toStringAsFixed(2)}'),
                       _rowInfo('Ganho / Km', 'R\$ ${rec.perKm.toStringAsFixed(2)}/km (${rec.kmStatus})'),
                       _rowInfo('Ganho / Hora', 'R\$ ${rec.perHour.toStringAsFixed(2)}/h (${rec.hourStatus})'),
+                      if (rec.realPerHour != null)
+                        _rowInfo('Ganho / Hora real',
+                            'R\$ ${rec.realPerHour!.toStringAsFixed(2)}/h (${rec.actualDurationMin} min em vez de ${rec.totalMin})'),
                       if (rec.badReason != null)
                         _rowInfo('Motivo', rec.badReason!),
                     ],
@@ -1591,7 +1720,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           _StatusCard(on: _accessibilityOn, onOpen: Native.openAccessibilitySettings),
           const SizedBox(height: 14),
 
-          // Card do Copiloto / Tarja Flutuante
+          // Card do amigão / Tarja Flutuante
           NeonCard(
             color: Neon.cyan,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -1726,7 +1855,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 ),
                               ),
                               Text(
-                                _settings.customStorageDirPath ?? 'Pictures/CoPilot/ (Pastas: Uber, 99, inDrive)',
+                                _settings.customStorageDirPath ?? 'Pictures/amigão/ (Pastas: Uber, 99, inDrive)',
                                 style: TextStyle(color: Neon.white, fontSize: 13, fontWeight: FontWeight.w600),
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
@@ -1787,7 +1916,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         ),
                         SizedBox(height: 4),
                         Text(
-                          '• Prints das corridas: separados automaticamente por app (Uber, 99, inDrive).\n• Vídeos de segurança: gravados pela câmera frontal na pasta Movies/CoPilot/CameraSeguranca/.',
+                          '• Prints das corridas: separados automaticamente por app (Uber, 99, inDrive).\n• Vídeos de segurança: gravados pela câmera frontal na pasta Movies/amigão/.',
                           style: TextStyle(color: Neon.textDim, fontSize: 11),
                         ),
                       ],
@@ -2359,6 +2488,8 @@ class OfferTile extends StatelessWidget {
     final statusColor = Neon.forSemaforo(offer.overallStatus);
     final statusLabel = Neon.labelForSemaforo(offer.overallStatus);
     final timeStr = _formatTime(offer.time);
+    // R$/hora pelo tempo real, só quando muda o valor mostrado
+    final realPerHour = (offer.realPerHour != null && offer.realPerHour!.round() != offer.perHour.round()) ? offer.realPerHour : null;
     // Celular: os selos dividiam a linha com o valor e o FittedBox encolhia o valor (27/11)
     final stackBadges = MediaQuery.sizeOf(context).width < 600;
 
@@ -2451,6 +2582,8 @@ class OfferTile extends StatelessWidget {
                 label: '\$/Hora',
                 value: 'R\$ ${offer.perHour.toStringAsFixed(0)}/h',
                 color: Neon.forSemaforo(offer.hourStatus),
+                extra: realPerHour == null ? null : '→ R\$ ${realPerHour.toStringAsFixed(0)}/h real',
+                extraColor: realPerHour != null && realPerHour > offer.perHour ? Neon.okGreen : const Color(0xFFF87171),
               ),
               if (offer.rating != null)
                 _metricBadge(
@@ -2494,14 +2627,22 @@ class OfferTile extends StatelessWidget {
               style: TextStyle(color: Neon.lime, fontSize: 11.5, fontWeight: FontWeight.w700),
             ),
           ],
+          if (offer.toll > 0) ...[
+            const SizedBox(height: 2),
+            Text(
+              'Pedágio −R\$ ${offer.toll.toStringAsFixed(2).replaceAll('.', ',')} (pago por você, sai do líquido)'
+              '${offer.operatingCost == null || offer.operatingCost! <= 0 ? ' · Líquido R\$ ${(offer.netPrice - offer.toll).toStringAsFixed(2).replaceAll('.', ',')}' : ''}',
+              style: TextStyle(color: Neon.amber, fontSize: 11.5, fontWeight: FontWeight.w700),
+            ),
+          ],
           if (offer.operatingCost != null && offer.operatingCost! > 0) ...[
             const SizedBox(height: 2),
             Text(
               'Custo operacional R\$ ${offer.operatingCost!.toStringAsFixed(2).replaceAll('.', ',')}'
-              ' · Líquido R\$ ${(offer.netPrice - offer.operatingCost!).toStringAsFixed(2).replaceAll('.', ',')}'
+              ' · Líquido R\$ ${(offer.netPrice - offer.operatingCost! - offer.toll).toStringAsFixed(2).replaceAll('.', ',')}'
               '${offer.costPerKm != null ? ' (R\$ ${offer.costPerKm!.toStringAsFixed(3).replaceAll('.', ',')}/km)' : ''}',
               style: TextStyle(
-                color: offer.netPrice - offer.operatingCost! < 0 ? Neon.red : const Color(0xFF22C55E),
+                color: offer.netPrice - offer.operatingCost! - offer.toll < 0 ? Neon.red : const Color(0xFF22C55E),
                 fontSize: 11.5,
                 fontWeight: FontWeight.w700,
               ),
@@ -2693,7 +2834,7 @@ class OfferTile extends StatelessWidget {
                   Flexible(
                     child: Text(
                       offer.overallStatus == 'PURPLE'
-                          ? (offer.badReason ?? 'Local Indesejado')
+                          ? (offer.badReason ?? 'Área de Risco')
                           : 'Motivo: ${offer.badReason ?? (offer.kmStatus == 'BAD' && offer.hourStatus == 'BAD' ? 'R\$/Hora e R\$/Km' : (offer.kmStatus == 'BAD' ? 'R\$/Km' : 'R\$/Hora'))}',
                       style: TextStyle(
                         color: Neon.isLight
@@ -2714,7 +2855,7 @@ class OfferTile extends StatelessWidget {
     );
   }
 
-  Widget _metricBadge({required String label, required String value, required Color color}) {
+  Widget _metricBadge({required String label, required String value, required Color color, String? extra, Color? extraColor}) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
       decoration: BoxDecoration(
@@ -2727,6 +2868,10 @@ class OfferTile extends StatelessWidget {
         children: [
           Text('$label: ', style: TextStyle(color: Neon.textDim, fontSize: 11)),
           Text(value, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 11.5)),
+          if (extra != null) ...[
+            const SizedBox(width: 5),
+            Text(extra, style: TextStyle(color: extraColor ?? color, fontWeight: FontWeight.w800, fontSize: 11.5)),
+          ],
         ],
       ),
     );

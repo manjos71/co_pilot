@@ -117,7 +117,8 @@ class GeminiAssistantService {
       'no formato que ele pedir (texto, tabela, lista, relatório, gráfico, arquivo). '
       'Para perguntas sobre o trabalho dele, use os dados que acompanham a mensagem e calcule o que for preciso '
       '(somas, médias, porcentagens, comparações, rankings, horários); não invente números e diga quando faltar dado. '
-      'Corrida REALIZADA = aceita, com início e fim, sem cancelamento; só ela é ganho. '
+      'Corrida CONCLUÍDA = aceita, com início e fim, sem cancelamento; só ela é ganho. Chame-a sempre de "concluída"; '
+      'se o motorista disser "realizada" ou "finalizada", é a mesma corrida concluída. '
       '\n\nO app executa duas ações quando você incluir os blocos abaixo na resposta (use sempre que o motorista pedir '
       'ou quando ajudar; nunca diga que não consegue salvar arquivos ou desenhar gráficos):\n'
       '1) GRÁFICO — um bloco ```grafico seguido de JSON e fechado com ```. Formato: '
@@ -134,7 +135,7 @@ class GeminiAssistantService {
       '"y":{"rotulo":"R\$/h","passo":5,"min":0},"series":[{"nome":"R\$/h","pontos":[["06:15",23.47],["06:52",21.30]]}]}\n```\n'
       'Não use LaTeX nem fórmulas entre cifrões: escreva contas em texto simples (ex.: 46 km ÷ 7,2 km/l = 6,4 litros). '
       'Quando perguntarem quanto fez/ganhou/faturou no dia (ex.: "quanto fiz hoje"), responda com o resultado POR PLATAFORMA '
-      '(Uber, 99, inDrive): corridas realizadas, valor pago ao motorista (no inDrive: tarifas − taxa), recompensas, km, '
+      '(Uber, 99, inDrive): corridas concluídas, valor pago ao motorista (no inDrive: tarifas − taxa), recompensas, km, '
       'tempo em corrida, R\$/h e R\$/km; depois o total do dia, jornada, pausas, R\$/h trabalhado e lucro líquido. '
       'O app anexa sozinho os gráficos de ganho por plataforma e de R\$/h — não precisa mandar bloco de gráfico para isso. '
       'Trate o motorista com respeito e de forma natural, sem apelidos. '
@@ -238,7 +239,7 @@ class GeminiAssistantService {
     final r = DayReport.build(history, day: asked, now: now);
     final d = '${asked.day.toString().padLeft(2, '0')}/${asked.month.toString().padLeft(2, '0')}/${asked.year}';
     return '[A PERGUNTA É SOBRE O DIA $d — use estes dados; "hoje" no texto abaixo se refere a $d]\n'
-        '${r.toAiContext(history: history)}\n[HOJE, para comparação] realizadas ${today.completed.length}; '
+        '${r.toAiContext(history: history)}\n[HOJE, para comparação] concluídas ${today.completed.length}; '
         'faturamento ${DayReport.brl(today.revenue)}; ganho total ${DayReport.brl(today.totalEarnings)}';
   }
 

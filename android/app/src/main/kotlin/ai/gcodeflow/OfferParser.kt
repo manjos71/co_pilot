@@ -53,6 +53,9 @@ object OfferParser {
     )
 
     // Preço específico no inDrive quando a corrida é selecionada (botão "Aceitar por R$ 28" ou "R$ 60 Preço justo")
+    // 99: "R$14,21 1,9x", "R$19,20 12x" (vírgula do multiplicador perdida no OCR)
+    private val price99WithMultiplierRe = Regex("""R\$\s*(\d{1,3})[.,](\d{2})\s+\d{1,2}(?:[.,]\d)?\s*x\b""", RegexOption.IGNORE_CASE)
+
     private val inDriveSelectedPriceRe = Regex(
         """aceitar\s+por\s*[-–•·|/\\,\s]*(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*|\d+)(?:[.,](\d{1,2}))?""",
         RegexOption.IGNORE_CASE,
@@ -359,6 +362,31 @@ object OfferParser {
      * mesma coluna. A ordem do texto do OCR mistura rótulos do mapa ("VILA GALVAO", "VIA DUTRA") e promoções
      * ("Recompensa combinada…") e trocava embarque/destino. Retorna (embarque, destino) ou null.
      */
+    private val listPrice99Re = Regex("""R\$\s*\d{1,3}[.,]\d{2}(?!\s*/\s*km)""", RegexOption.IGNORE_CASE)
+    private val listLeg99Re = Regex("""\d{1,3}\s*min\b""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Lista "Solicitações" da 99 (cards com o botão amarelo "Escolher"): só o PRIMEIRO card inteiro na tela — do valor
+     * até o "Escolher" dele (valor, embarque "(6 min 1,2 km)", viagem "(28 min 7,4 km)"). O card de cima, cortado,
+     * não tem o valor à vista e misturava os trechos dele com o valor do de baixo (03/12: R$ 19,20 lido com
+     * 4,3 km/19 min em vez de 8,6 km/34 min). null = não é a lista; vazia = lista sem card inteiro à vista.
+     */
+    fun crop99RequestList(lines: List<OcrWord>): List<OcrWord>? {
+        val sorted = lines.sortedWith(compareBy({ it.top }, { it.left }))
+        val chooses = sorted.filter { it.text.trim().equals("Escolher", ignoreCase = true) }
+        if (chooses.isEmpty()) return null
+        var prevBottom = Int.MIN_VALUE
+        for (c in chooses) {
+            val segment = sorted.filter { it !== c && it.top >= prevBottom && it.bottom <= c.top + (c.bottom - c.top) / 2 }
+            prevBottom = c.bottom
+            val start = segment.indexOfFirst { listPrice99Re.containsMatchIn(it.text) }
+            if (start < 0) continue
+            val card = segment.drop(start)
+            if (card.count { listLeg99Re.containsMatchIn(it.text) } >= 2) return card
+        }
+        return emptyList()
+    }
+
     fun extract99AddressesByGeometry(lines: List<OcrWord>): Pair<String?, String?>? {
         val legs = lines.filter { leg99LineRe.containsMatchIn(it.text.trim()) }.sortedBy { it.top }
         if (legs.size < 2) return null
@@ -423,6 +451,8 @@ object OfferParser {
     private val ratingWithStarRe = Regex("""(?:★|⭐)\s*([345][.,]\d{1,2})|([345][.,]\d{1,2})\s*(?:★|⭐)""")
 
     // Palavras que caracterizam um card legítimo de oferta nos apps (Uber e 99)
+    private val uberDestinationModeRe = Regex("""modo\s+(?:de\s+)?destino""", RegexOption.IGNORE_CASE)
+
     private val offerCardIndicatorsRe = Regex(
         """\b(aceitar|atender|confirmar|responder|receber|deslize|deslizar|tocar|corrida|corridas|chamada|passageiro|embarque|desembarque|destino|tenho\s*interesse|fazer\s*viagem|exclusivo|radar|solicitação|solicitacao|proposta|nova\s*viagem|nova\s*corrida|oferta|pgto|tarifa\s*base|99|99pop|99plus|99moto|99comfort|99poupa|99negocia|99entrega|confort|táxi|taxi|entrega|uberx|comfort|black|flash|vip|uberpromo)\b""",
         RegexOption.IGNORE_CASE,
@@ -471,6 +501,11 @@ object OfferParser {
     var lastRejectReason: String? = null
         private set
 
+    private val oddSpacesRe = Regex("[\u00a0\u2007\u202f]")
+
+    /** Espaços não separáveis (\u00a0, \u202f…) viram espaço comum. */
+    fun normalizeSpaces(t: String): String = if (t.any { it == '\u00a0' || it == '\u2007' || it == '\u202f' }) oddSpacesRe.replace(t, " ") else t
+
     private fun reject(reason: String): Offer? {
         lastRejectReason = reason
         return null
@@ -482,6 +517,14 @@ object OfferParser {
      * 99 (OCR): vírgula perdida no valor — 27/11 15:15 "RS2100R" (R$ 21,00) lido como R$ 210. O R$/km do próprio card
      * ("RS305/km" = R$ 3,05) confere: se o valor não bate com ele e o valor ÷ 10 ou ÷ 100 bate, fica o que bate.
      */
+    /** R$/km impresso no card da 99 ("R$2,76/km", "RS280/km" = 2,80); null se ilegível. */
+    private fun card99Rate(joined: String): Double? {
+        val m = cardRateRe.find(joined) ?: return null
+        var rate = (m.groupValues[1] + if (m.groupValues[2].isNotEmpty()) "." + m.groupValues[2] else "").toDoubleOrNull() ?: return null
+        if (m.groupValues[2].isEmpty() && rate >= 20.0) rate /= 100.0
+        return rate.takeIf { it in 0.5..15.0 }
+    }
+
     private fun fix99PriceByRate(price: Double, joined: String, totalKm: Double): Double {
         if (totalKm <= 0.1) return price
         val m = cardRateRe.find(joined) ?: return price
@@ -493,7 +536,34 @@ object OfferParser {
         return listOf(price / 10.0, price / 100.0).firstOrNull { it >= 4.0 && fits(it) } ?: price
     }
 
-    private val iconDigitTripRe = Regex("""(?<![\d,.])(\d)(\d{2,3})\s*min\s*\((\d+(?:,\d+)?)\s*(km|m)\)""", RegexOption.IGNORE_CASE)
+    private val iconDigitTripRe = Regex("""(?<![\d,.])(\d)(\d{1,3})\s*min\s*\((\d+(?:,\d+)?)\s*(km|m)\)""", RegexOption.IGNORE_CASE)
+
+    // Ícone do trecho lido como letra colada ("O3 min (319 m)") ou como "9" solto ("9 18 min (5,3 km)") — 04/12 no A11
+    private val iconPrefixLegRe = Regex("""^\s*(?:[OoQD@©®]|9\s)\s*(?=\d{1,3}\s*min\s*\()""")
+
+    private fun fix99IconPrefix(t: String): String = iconPrefixLegRe.replace(t, "")
+
+    // Card de oferta da Uber que aparece por cima do painel da 99 (tela dividida em 3 no A11, 04/12): R$ 16,07 e
+    // R$ 25,01 da Uber viraram "ofertas da 99", e o R$ 51,42 da Uber estragou a leitura do R$ 15,38 da 99.
+    private val uberCardMarkerRe = Regex(
+        """\bUber\s?X\b|\bComfort\b|\bUber\s?(?:Black|Flash|Moto|Bag)\b|Est\.?\s*de\s*R|\+\s*R\S{0,2}\s*\d+[.,]\d+\s*inclu[íi]do|Tenho interesse|Radar de Viagens""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val uberCardEndRe = Regex("""^\W{0,2}(?:Aceitar|Tenho interesse)\W{0,2}$""", RegexOption.IGNORE_CASE)
+    private val priceOnlyRe = Regex("""^\W{0,2}\d?\s*R\S{0,2}\s*\d+[.,]?\d*\W{0,2}$""")
+    private val strong99OfferRe = Regex("""pgto|pagto|dinheiro|corridas|negocia|aceitar por|perfil premium|cart[aã]o verif|tarifa base|escolher""", RegexOption.IGNORE_CASE)
+
+    // Tela do próprio Amigão (histórico) lida pelo OCR quando cobre a 99: virava "oferta da 99" de R$ 14,06 (04/12)
+    private val amigaoScreenRe = Regex("""Toque longo no card|\$/Hora:|Busca:\s*[\d.,]+\s*km|HIST[OÓ]RIC\w*\s*\|\s*v1\.\d""", RegexOption.IGNORE_CASE)
+
+    /** Índices dos textos do card da Uber (do nome do produto até o "Aceitar"/"Tenho interesse"). Vazio = sem card. */
+    fun uberCardIndices(texts: List<String>): IntRange {
+        val first = texts.indexOfFirst { uberCardMarkerRe.containsMatchIn(it) }
+        if (first < 0) return IntRange.EMPTY
+        val start = if (first > 0 && priceOnlyRe.matches(texts[first - 1].trim())) first - 1 else first
+        val end = (first until texts.size).firstOrNull { uberCardEndRe.matches(texts[it].trim()) } ?: texts.lastIndex
+        return start..end
+    }
 
     /**
      * 99 (OCR): o ícone do trecho vira um dígito colado ao tempo — 27/11 15:15 "917 min (6,3 km)" = 17 min, descartada
@@ -504,6 +574,8 @@ object OfferParser {
         val (_, rest, dist, unit) = m.destructured
         val km = (dist.replace(',', '.').toDoubleOrNull() ?: return@replace m.value) / (if (unit.equals("m", true)) 1000.0 else 1.0)
         fun plausible(min: Int) = min > 0 && (km / (min / 60.0)) in 3.0..90.0
+        // 2 dígitos: só o "9" do ícone ("99 min (2,9 km)" = 9 min, 04/12 no A11); "19 min (500 m)" fica como está
+        if (rest.length == 1 && m.groupValues[1] != "9") return@replace m.value
         val full = (m.groupValues[1] + rest).toInt()
         if (!plausible(full) && plausible(rest.toInt())) "$rest min ($dist $unit)" else m.value
     }
@@ -520,18 +592,31 @@ object OfferParser {
         inDriveSelectionConfirmed: Boolean = false,
     ): Offer? {
         if (texts.isEmpty()) return reject("sem textos")
+        // Uber 4.60x separa "R$ 47,07" e "17.8 km" com espaço não separável: o \s das regras não casa com ele
+        val plainTexts = texts.map(::normalizeSpaces)
         // OCR (inDrive e 99) costuma ler "R$" como "RS"/"R5" (ex: "RS 10 o Preço justo", "RS7,80")
-        val texts = if (source.equals("inDrive", ignoreCase = true) || source.equals("99", ignoreCase = true)) {
-            texts.map { t -> t.replace(ocrCurrencyRe) { "R\$ " } }
-                .let { l -> if (source.equals("99", ignoreCase = true)) l.map(::fix99IconDigit) else l }
-        } else texts
+        val fixedTexts = if (source.equals("inDrive", ignoreCase = true) || source.equals("99", ignoreCase = true)) {
+            plainTexts.map { t -> t.replace(ocrCurrencyRe) { "R\$ " } }
+                .let { l -> if (source.equals("99", ignoreCase = true)) l.map(::fix99IconDigit).map(::fix99IconPrefix) else l }
+        } else plainTexts
+        if (source.equals("99", ignoreCase = true) && amigaoScreenRe.containsMatchIn(fixedTexts.joinToString(" | "))) {
+            return reject("99: tela do Amigão na área da 99")
+        }
+        val texts = if (source.equals("99", ignoreCase = true)) {
+            val uber = uberCardIndices(fixedTexts)
+            if (uber.isEmpty()) fixedTexts else {
+                val rest = fixedTexts.filterIndexed { i, _ -> i !in uber }
+                if (!strong99OfferRe.containsMatchIn(rest.joinToString(" | "))) return reject("99: só o card da Uber na área da 99")
+                rest
+            }
+        } else fixedTexts
         val joined = texts.joinToString(" | ")
 
         // Regra de Exclusão: Reservas da Uber (Uber Reserve / Próxima reserva / Viagens agendadas futuras)
         // Reservas são agendadas para horários futuros ou dia seguinte. Não devem ser interpretadas como ofertas de corrida instantâneas do dia!
         // Não descarta se for corrida instantânea legítima (UberX, Comfort, 99Pop) apenas com banner informativo no fundo!
         if (isScheduledReservation(texts, joined)) {
-            android.util.Log.i("CoPilot", "Ignorando oferta/card de corrida agendada (Uber Reserve) em $source")
+            android.util.Log.i("amigão", "Ignorando oferta/card de corrida agendada (Uber Reserve) em $source")
             return reject("reserva agendada")
         }
 
@@ -554,6 +639,13 @@ object OfferParser {
                 return reject("tela de navegação (navegar + iniciar/destino de, sem aceitar)")
             }
 
+            // Uber no Modo Destino: a tela inicial navega até o destino do motorista ("15 min | 4,5 km") com o ganho do
+            // dia no topo ("Página inicial | R$ 42,45") — virava oferta de R$ 32,08 a cada 30 s (03/12). Oferta de
+            // verdade nesse modo chega com o botão Aceitar.
+            if (source.equals("Uber", ignoreCase = true) && uberDestinationModeRe.containsMatchIn(joined) &&
+                !joined.contains("aceitar", ignoreCase = true)) {
+                return reject("Uber: Modo Destino (navegação até o destino do motorista, sem oferta)")
+            }
             val isOfferCard = offerCardIndicatorsRe.containsMatchIn(joined)
             // No 99, se não encontrou palavra-chave exata mas tem preço e trechos válidos, permite prosseguir
             if (!isOfferCard && !source.equals("99", ignoreCase = true)) {
@@ -598,11 +690,19 @@ object OfferParser {
         // Leitura absurda = texto que não é card de oferta (ex: tela do próprio Amigão lida como 99:
         // "130 km" de embarque e "3000 min"). Nenhuma oferta real tem embarque > 60 km/120 min ou total > 300 km/360 min.
         if (dt.pickupKm > 60.0 || dt.pickupMin > 120 || totalKm > 300.0 || totalMin > 360) {
-            android.util.Log.w("CoPilot", "Descartando leitura absurda de $source: ${dt.pickupKm}km/${dt.pickupMin}min + ${dt.tripKm}km/${dt.tripMin}min")
+            android.util.Log.w("amigão", "Descartando leitura absurda de $source: ${dt.pickupKm}km/${dt.pickupMin}min + ${dt.tripKm}km/${dt.tripMin}min")
             return reject("leitura absurda")
         }
 
-        if (source.equals("99", ignoreCase = true)) price = fix99PriceByRate(price, joined, totalKm)
+        if (source.equals("99", ignoreCase = true)) {
+            price = fix99PriceByRate(price, joined, totalKm)
+            // O R$/km do próprio card confere os trechos: "47 min (11 km)" no lugar de "7 min (1,1 km)" dava 16,6 km
+            // numa corrida de R$ 26,20 a R$ 3,87/km (6,8 km) — 27/11
+            card99Rate(joined)?.let { rate ->
+                val off = abs(price / totalKm - rate) / rate
+                if (off > 0.4) return reject("99: km não confere com o R$/km do card (%.2f/km lido, card %.2f/km)".format(price / totalKm, rate))
+            }
+        }
 
         // 5. Validação de Sanidade e Detecção de Leitura Parcial:
         val calcPerHour = price / (totalMin / 60.0)
@@ -616,7 +716,7 @@ object OfferParser {
             val hasPickup = (dt.pickupKm > 0.01 || dt.pickupMin > 0)
             val hasTrip = (dt.tripKm > 0.05 && dt.tripMin > 0)
             if (!hasPickup || !hasTrip) {
-                android.util.Log.w("CoPilot", "Descartando leitura parcial da Uber (requer Embarque + Viagem): pickup=${dt.pickupKm}km/${dt.pickupMin}min, trip=${dt.tripKm}km/${dt.tripMin}min")
+                android.util.Log.w("amigão", "Descartando leitura parcial da Uber (requer Embarque + Viagem): pickup=${dt.pickupKm}km/${dt.pickupMin}min, trip=${dt.tripKm}km/${dt.tripMin}min")
                 return reject("Uber: falta embarque ou viagem")
             }
         }
@@ -627,7 +727,7 @@ object OfferParser {
             val hasPickup = (dt.pickupKm > 0.01 && dt.pickupMin > 0)
             val hasTrip = (dt.tripKm > 0.05 && dt.tripMin > 0)
             if (!hasPickup || !hasTrip) {
-                android.util.Log.w("CoPilot", "Descartando leitura parcial do inDrive (requer 2 leituras de tempo e 2 de deslocamento): pickup=${dt.pickupKm}km/${dt.pickupMin}min, trip=${dt.tripKm}km/${dt.tripMin}min")
+                android.util.Log.w("amigão", "Descartando leitura parcial do inDrive (requer 2 leituras de tempo e 2 de deslocamento): pickup=${dt.pickupKm}km/${dt.pickupMin}min, trip=${dt.tripKm}km/${dt.tripMin}min")
                 return reject("inDrive: falta embarque ou viagem")
             }
         }
@@ -636,7 +736,7 @@ object OfferParser {
         // é comprovadamente leitura parcial do embarque:
         if (source.equals("99", ignoreCase = true)) {
             if ((dt.pickupKm <= 0.01 || dt.pickupMin <= 0) && dt.tripKm < 1.2 && price >= 12.0) {
-                android.util.Log.w("CoPilot", "Descartando leitura parcial da 99 (preço R$ $price com trecho único de ${dt.tripKm}km)")
+                android.util.Log.w("amigão", "Descartando leitura parcial da 99 (preço R$ $price com trecho único de ${dt.tripKm}km)")
                 return reject("99: só trecho minúsculo com preço alto")
             }
         }
@@ -708,7 +808,7 @@ object OfferParser {
 
     /**
      * Ganhos de HOJE na tela inicial da Uber ("Página inicial | R$ 87,39 | HOJE"). Quando sobe, a corrida com
-     * aquele valor foi paga = realizada (22/11 14:21: R$ 79,32 → R$ 87,39 = R$ 8,07). Null fora dessa tela.
+     * aquele valor foi paga = concluída (22/11 14:21: R$ 79,32 → R$ 87,39 = R$ 8,07). Null fora dessa tela.
      */
     fun uberDayEarnings(texts: List<String>): Double? {
         val head = texts.take(4).map { it.trim() }
@@ -811,7 +911,7 @@ object OfferParser {
     private val ratingNotRequestRe = Regex("""voc[eê]\s+avaliou|avalie\s+(?:o\s+)?(?:app|aplicativo|o\s+inDrive|a\s+99|a\s+uber)""", RegexOption.IGNORE_CASE)
 
     /**
-     * A plataforma pede a AVALIAÇÃO DO PASSAGEIRO — o único sinal definitivo de corrida realizada.
+     * A plataforma pede a AVALIAÇÃO DO PASSAGEIRO — o único sinal definitivo de corrida concluída.
      * "Você avaliou" (detalhes de corrida antiga) e "Avalie o app" não contam.
      */
     fun isPassengerRatingRequest(text: String): Boolean {
@@ -1138,6 +1238,20 @@ object OfferParser {
                 if (p != null && p >= 4.0) return p
             }
             return null
+        }
+
+        // 99 "Negocia": o card lista o valor e as contrapropostas (+5/10/15%: "R$14,92 R$15,63 R$16,34") — o último
+        // preço da tela era a contraproposta mais alta (04/12 no A11). Vale o "Aceitar por R$ X" ou o valor com o
+        // multiplicador ao lado ("R$14,21 1,9x").
+        if (source.equals("99", ignoreCase = true)) {
+            for (re in listOf(inDriveSelectedPriceRe, price99WithMultiplierRe)) {
+                re.find(joined)?.let { m ->
+                    val intPart = m.groupValues[1].replace(".", "")
+                    val cents = m.groupValues[2].padEnd(2, '0').ifEmpty { "00" }
+                    val p = "$intPart.$cents".toDoubleOrNull()
+                    if (p != null && p >= 4.0) return p
+                }
+            }
         }
 
         val candidatePrices = ArrayList<Double>()

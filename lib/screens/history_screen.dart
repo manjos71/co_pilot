@@ -189,7 +189,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         return o.overallStatus.toUpperCase() == 'PURPLE' ||
             (o.matchedBlacklist != null && o.matchedBlacklist!.isNotEmpty) ||
             (o.badReason != null &&
-                o.badReason!.toLowerCase().contains('indesejado'));
+                (o.badReason!.toLowerCase().contains('indesejado') || o.badReason!.toLowerCase().contains('área de risco')));
       case 'long_pickup':
         return o.overallStatus.toUpperCase() == 'BROWN' ||
             (o.badReason != null &&
@@ -197,7 +197,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       case 'accepted':
         return o.accepted;
       case 'completed':
-        // Realizadas: aceitas, chegaram ao destino final (fim registrado) e sem cancelamento
+        // Concluídas: aceitas, chegaram ao destino final (fim registrado) e sem cancelamento
         return o.isCompleted;
       case 'faster':
         return o.durationArrow == 'UP';
@@ -490,7 +490,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     subtitle: Text(
                       item.accepted
                           ? 'Remover status de aceita'
-                          : 'Registrar que esta corrida foi realizada',
+                          : 'Registrar que esta corrida foi concluída',
                       style: TextStyle(color: Neon.textDim, fontSize: 12),
                     ),
                     onTap: () => Navigator.pop(ctx, 'toggle'),
@@ -873,7 +873,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             ),
           ),
 
-          // Linha 2: Filtro de Status (Todas, Boas, Atenção, Ruins, Locais Indesejados, Embarque Longo, Aceitas) - Multi-seleção
+          // Linha 2: Filtro de Status (Todas, Boas, Atenção, Ruins, Áreas de Risco, Embarque Longo, Aceitas) - Multi-seleção
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
@@ -909,7 +909,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 ),
                 _buildFilterChip(
                   id: 'unwanted',
-                  label: 'Locais Indesejados',
+                  label: 'Áreas de Risco',
                   count: _countForStatus('unwanted'),
                   activeColor: Neon.purple,
                   icon: Icons.block_rounded,
@@ -931,7 +931,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 ),
                 _buildFilterChip(
                   id: 'completed',
-                  label: 'Realizadas',
+                  label: 'Concluídas',
                   count: _countForStatus('completed'),
                   activeColor: const Color(0xFF38BDF8),
                   icon: Icons.flag_rounded,
