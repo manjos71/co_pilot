@@ -43,3 +43,11 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Chaves locais (ElevenLabs etc.) — nunca versionar
+.env
+.env.local
+.env.*.local
+
+# cópias dos dados dos aparelhos (dados pessoais)
+tools/backup-*/

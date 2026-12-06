@@ -3,6 +3,7 @@ package ai.gcodeflow
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings as AndroidSettings
 import com.google.mlkit.vision.common.InputImage
@@ -14,11 +15,45 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var pendingResult: MethodChannel.Result? = null
+    private var pendingFolderResult: MethodChannel.Result? = null
+    private var pendingBackupPickResult: MethodChannel.Result? = null
+    private var pendingSpeechResult: MethodChannel.Result? = null
+    private var pendingAttachmentResult: MethodChannel.Result? = null
+    private var pendingTripResult: MethodChannel.Result? = null
+    private var pendingTripPrintsResult: MethodChannel.Result? = null
+    private var pendingGoogleResult: MethodChannel.Result? = null
     private lateinit var store: Store
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Celular: só retrato. Tablet (menor lado >= 600dp): retrato e paisagem.
+        requestedOrientation = if (resources.configuration.smallestScreenWidthDp >= 600)
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         store = Store(this)
+        ScreenshotHelper.ensureFoldersExist(this)
+    }
+
+    // Visível de verdade (onStart/onStop): no tablet com várias janelas o Amigão segue "ativo" mesmo coberto pela corrida
+    override fun onStart() {
+        super.onStart()
+        AmigaoBubble.uiVisible = true
+        AmigaoBubble.refresh(this, visible = false)
+    }
+
+    override fun onStop() {
+        AmigaoBubble.uiVisible = false
+        AmigaoBubble.refresh(this, visible = true)
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        // Fechado nos recentes: o botão fica para trazê-lo de volta
+        if (!isChangingConfigurations) {
+            AmigaoBubble.uiVisible = false
+            AmigaoBubble.refresh(this, visible = true)
+        }
+        super.onDestroy()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -31,6 +66,144 @@ class MainActivity : FlutterActivity() {
                 return
             }
             processScreenshotUri(uri)
+        } else if (requestCode == DriveBackup.RC_SIGN_IN) {
+            val cb = pendingGoogleResult
+            pendingGoogleResult = null
+            try {
+                val acc = com.google.android.gms.auth.api.signin.GoogleSignIn.getSignedInAccountFromIntent(data)
+                    .getResult(com.google.android.gms.common.api.ApiException::class.java)
+                DiagLog.log("BACKUP", "conta Google conectada")
+                cb?.success(mapOf("success" to true, "email" to acc?.email))
+            } catch (e: com.google.android.gms.common.api.ApiException) {
+                // 10 = cliente OAuth (pacote/SHA-1) não confere; 12501 = cancelado pelo usuário
+                val msg = when (e.statusCode) {
+                    12501 -> "Login cancelado."
+                    10 -> "O Google recusou o app (código 10): confira o pacote e o SHA-1 do cliente Android no Google Cloud."
+                    7 -> "Sem internet para entrar na conta Google."
+                    else -> "Falha no login Google (código ${e.statusCode})."
+                }
+                DiagLog.log("BACKUP", "login Google falhou: ${e.statusCode}")
+                cb?.success(mapOf("success" to false, "message" to msg))
+            }
+        } else if (requestCode == REQUEST_CODE_PICK_TRIP_PRINTS) {
+            val cb = pendingTripPrintsResult
+            pendingTripPrintsResult = null
+            val uris = ArrayList<Uri>()
+            data?.clipData?.let { c -> for (i in 0 until c.itemCount) uris.add(c.getItemAt(i).uri) }
+            if (uris.isEmpty()) data?.data?.let { uris.add(it) }
+            if (resultCode != Activity.RESULT_OK || uris.isEmpty()) {
+                cb?.success(mapOf("success" to false, "canceled" to true, "message" to "Nenhum print selecionado."))
+                return
+            }
+            readTripPrints(uris.take(3), cb)
+        } else if (requestCode == REQUEST_CODE_PICK_TRIP) {
+            val cb = pendingTripResult
+            pendingTripResult = null
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                cb?.success(mapOf("success" to false, "canceled" to true, "message" to "Nenhum print selecionado."))
+                return
+            }
+            readTripImage(uri, cb)
+        } else if (requestCode == REQUEST_CODE_PICK_FOLDER) {
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                pendingFolderResult?.success(mapOf("success" to false, "message" to "Nenhuma pasta selecionada."))
+                pendingFolderResult = null
+                return
+            }
+
+            try {
+                // Concede permissão persistente de leitura e escrita para esta pasta se suportado
+                val takeFlags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                try {
+                    contentResolver.takePersistableUriPermission(uri, takeFlags)
+                } catch (e: Exception) {
+                    android.util.Log.w("amigão", "takePersistableUriPermission falhou ou não necessário: ${e.message}")
+                }
+
+                val displayPath = formatFolderDisplayPath(uri)
+                val current = store.settings()
+                val updated = current.copy(
+                    customStorageDirUri = uri.toString(),
+                    customStorageDirPath = displayPath,
+                )
+                store.save(updated)
+                ScreenshotHelper.ensureFoldersExist(this)
+
+                pendingFolderResult?.success(mapOf(
+                    "success" to true,
+                    "uri" to uri.toString(),
+                    "displayPath" to displayPath,
+                ))
+            } catch (e: Exception) {
+                pendingFolderResult?.success(mapOf(
+                    "success" to false,
+                    "message" to "Erro ao configurar permissões da pasta: ${e.message}",
+                ))
+            } finally {
+                pendingFolderResult = null
+            }
+        } else if (requestCode == REQUEST_CODE_PICK_BACKUP) {
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                pendingBackupPickResult?.success(mapOf("success" to false, "message" to "Nenhum arquivo selecionado."))
+                pendingBackupPickResult = null
+                return
+            }
+            try {
+                val inputStream = contentResolver.openInputStream(uri)
+                val content = inputStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                if (content.isEmpty()) {
+                    pendingBackupPickResult?.success(mapOf("success" to false, "message" to "O arquivo selecionado está vazio."))
+                } else {
+                    pendingBackupPickResult?.success(mapOf(
+                        "success" to true,
+                        "content" to content,
+                    ))
+                }
+            } catch (e: Exception) {
+                pendingBackupPickResult?.success(mapOf("success" to false, "message" to "Erro ao ler arquivo: ${e.message}"))
+            } finally {
+                pendingBackupPickResult = null
+            }
+        } else if (requestCode == REQUEST_CODE_SPEECH_INPUT) {
+            val callback = pendingSpeechResult
+            pendingSpeechResult = null
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                val results = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+                val text = results?.firstOrNull() ?: ""
+                if (text.isNotEmpty()) {
+                    callback?.success(mapOf("success" to true, "text" to text))
+                } else {
+                    callback?.success(mapOf("success" to false, "message" to "Nenhuma fala detectada."))
+                }
+            } else {
+                callback?.success(mapOf("success" to false, "message" to "Gravação cancelada."))
+            }
+        } else if (requestCode == REQUEST_CODE_PICK_ATTACHMENT) {
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                pendingAttachmentResult?.success(mapOf("success" to false, "message" to "Nenhum anexo selecionado."))
+                pendingAttachmentResult = null
+                return
+            }
+            processAttachmentUri(uri)
+        }
+    }
+
+    /** Android 12+: a ligação por Bluetooth precisa da permissão BLUETOOTH_CONNECT (pedida na 1ª vez). */
+    private fun requestLinkBluetoothPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val s = store.settings().linkTransport
+        if (s == "wifi") return
+        if (checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            runOnUiThread {
+                requestPermissions(
+                    arrayOf(android.Manifest.permission.BLUETOOTH_CONNECT, android.Manifest.permission.BLUETOOTH_SCAN),
+                    902,
+                )
+            }
         }
     }
 
@@ -56,8 +229,13 @@ class MainActivity : FlutterActivity() {
                 "saveSettings" -> {
                     val args = call.arguments as? Map<*, *>
                     if (args != null) {
+                        val before = store.settings()
                         val s = Settings.fromMap(args)
                         store.save(s)
+                        // Modo de trabalho, Street View/Rota e GPS padrão valem na hora no outro aparelho
+                        if (before.workMode != s.workMode || before.mapMode != s.mapMode || before.gpsApp != s.gpsApp) {
+                            LinkManager.pushRoleSettings(this, s)
+                        }
                     }
                     result.success(null)
                 }
@@ -68,6 +246,7 @@ class MainActivity : FlutterActivity() {
                     val totalKm = call.argument<Double>("totalKm") ?: 10.2
                     val totalMin = call.argument<Int>("totalMin") ?: 23
                     val rating = call.argument<Double>("rating") ?: 5.0
+                    val rawTexts = (call.argument<List<*>>("rawTexts"))?.mapNotNull { it?.toString() } ?: emptyList()
 
                     val offer = Offer(
                         source = source,
@@ -77,6 +256,7 @@ class MainActivity : FlutterActivity() {
                         tripKm = totalKm,
                         tripMin = totalMin,
                         rating = rating,
+                        rawTexts = rawTexts,
                     )
 
                     val settings = store.settings()
@@ -88,6 +268,101 @@ class MainActivity : FlutterActivity() {
                         result.success(mapOf("shown" to true, "message" to "Tarja exibida no topo da tela!"))
                     } else {
                         result.success(mapOf("shown" to false, "message" to "Ative a Acessibilidade para ver a tarja flutuante."))
+                    }
+                }
+
+                "diagLog" -> {
+                    DiagLog.init(this)
+                    DiagLog.log(call.argument<String>("tag") ?: "APP", (call.argument<String>("message") ?: "").replace("\n", " ⏎ "))
+                    result.success(null)
+                }
+
+                "saveTextFile" -> {
+                    // Assistente: salva texto (resumo, relatório) em Downloads/Amigão
+                    val name = (call.argument<String>("name") ?: "amigao.txt").replace(Regex("""[\\/:*?"<>|]"""), "_")
+                        .let { if (it.contains('.')) it else "$it.txt" }
+                    val content = call.argument<String>("content") ?: ""
+                    Thread {
+                        val path = try { saveTextToDownloads(name, content) } catch (e: Exception) {
+                            android.util.Log.w("amigão", "Falha ao salvar texto: ${e.message}"); null
+                        }
+                        runOnUiThread { result.success(path) }
+                    }.start()
+                }
+
+                // ---- Conta Google e backup no Drive (pasta oculta do app)
+                "googleStatus" -> result.success(mapOf("email" to DriveBackup.email(this)))
+                "googleSignIn" -> {
+                    pendingGoogleResult = result
+                    try {
+                        startActivityForResult(DriveBackup.client(this).signInIntent, DriveBackup.RC_SIGN_IN)
+                    } catch (e: Exception) {
+                        pendingGoogleResult = null
+                        result.success(mapOf("success" to false, "message" to "Não foi possível abrir o login: ${e.message}"))
+                    }
+                }
+                "googleSignOut" -> {
+                    DriveBackup.signOut(this)
+                    result.success(true)
+                }
+                "driveBackup" -> {
+                    val kind = call.argument<String>("kind") ?: "geral"
+                    Thread {
+                        val r = try {
+                            val name = DriveBackup.backup(this, store, kind)
+                            DiagLog.log("BACKUP", "backup '$kind' salvo na conta Google ($name)")
+                            mapOf("success" to true, "message" to "Backup ${if (kind == "historico") "do histórico" else "geral"} salvo na sua conta Google.")
+                        } catch (e: Exception) {
+                            DiagLog.log("BACKUP", "backup '$kind' no Drive falhou: ${e.message}")
+                            mapOf("success" to false, "message" to (e.message ?: "Falha ao salvar no Google Drive."))
+                        }
+                        runOnUiThread { result.success(r) }
+                    }.start()
+                }
+                "driveRestore" -> {
+                    val kind = call.argument<String>("kind") ?: "geral"
+                    Thread {
+                        val r: Map<String, Any> = try {
+                            DriveBackup.restore(this, store, kind).also { DiagLog.log("BACKUP", "backup '$kind' restaurado da conta Google: $it") }
+                        } catch (e: Exception) {
+                            DiagLog.log("BACKUP", "restauração '$kind' do Drive falhou: ${e.message}")
+                            mapOf("success" to false, "message" to (e.message ?: "Falha ao restaurar do Google Drive."))
+                        }
+                        runOnUiThread { result.success(r) }
+                    }.start()
+                }
+
+                "pickTripPrints" -> {
+                    // Completar card: 1 ou 2 prints da tela de DETALHES (escolhidos juntos), abrindo em DCIM/Screenshots
+                    pendingTripPrintsResult = result
+                    try {
+                        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            type = "image/*"
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                                putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                                    android.provider.DocumentsContract.buildDocumentUri(
+                                        "com.android.externalstorage.documents", "primary:DCIM/Screenshots"))
+                            }
+                        }, REQUEST_CODE_PICK_TRIP_PRINTS)
+                    } catch (e: Exception) {
+                        pendingTripPrintsResult = null
+                        result.success(mapOf("success" to false, "message" to "Não foi possível abrir os prints: ${e.message}"))
+                    }
+                }
+
+                "importTripImage" -> {
+                    // Histórico, caminho reverso: print dos DETALHES de uma corrida feita → campos do card
+                    pendingTripResult = result
+                    try {
+                        startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply {
+                            type = "image/*"
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                        }, REQUEST_CODE_PICK_TRIP)
+                    } catch (e: Exception) {
+                        pendingTripResult = null
+                        result.success(mapOf("success" to false, "message" to "Não foi possível abrir a galeria: ${e.message}"))
                     }
                 }
 
@@ -105,15 +380,398 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
-                "getHistory" -> result.success(store.history())
+                "pickStorageFolder" -> {
+                    pendingFolderResult = result
+                    try {
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                            addFlags(
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                                Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+                            )
+                        }
+                        startActivityForResult(intent, REQUEST_CODE_PICK_FOLDER)
+                    } catch (e: Exception) {
+                        pendingFolderResult = null
+                        result.success(mapOf("success" to false, "message" to "Não foi possível abrir o seletor de pastas: ${e.message}"))
+                    }
+                }
+
+                "resetStorageFolder" -> {
+                    val current = store.settings()
+                    val updated = current.copy(
+                        customStorageDirUri = null,
+                        customStorageDirPath = null,
+                    )
+                    store.save(updated)
+                    ScreenshotHelper.ensureFoldersExist(this)
+                    result.success(mapOf("success" to true))
+                }
+
+                "getHistory" -> {
+                    // Leitura/conversão do histórico (até 200 itens) fora da main thread: travava a UI ~1,2s
+                    Thread {
+                        val h = try { store.history() } catch (e: Exception) { emptyList() }
+                        runOnUiThread { result.success(h) }
+                    }.start()
+                }
+
+                "linkSend" -> {
+                    // Envia endereço ao OUTRO aparelho: action "navigate" (GPS padrão) ou "map" (mapa/Street View)
+                    val action = call.argument<String>("action") ?: "navigate"
+                    val address = call.argument<String>("address") ?: ""
+                    requestLinkBluetoothPermissionIfNeeded()
+                    LinkManager.sendAsync(this, action, address) { r ->
+                        runOnUiThread { result.success(mapOf("success" to r.success, "message" to r.message)) }
+                    }
+                }
+
+                "openMap" -> {
+                    // Botão de mapa: o nativo decide onde abrir (celular ligado ou este aparelho)
+                    val address = call.argument<String>("address") ?: ""
+                    requestLinkBluetoothPermissionIfNeeded()
+                    Thread {
+                        val r = try { LinkManager.openMap(this, address) } catch (_: Exception) { LinkManager.Result(false, "Não foi possível abrir o mapa") }
+                        runOnUiThread { result.success(mapOf("success" to r.success, "message" to r.message)) }
+                    }.start()
+                }
+
+                "linkTest" -> {
+                    requestLinkBluetoothPermissionIfNeeded()
+                    Thread {
+                        val r = LinkManager.test(this)
+                        runOnUiThread { result.success(mapOf("success" to r.success, "message" to r.message)) }
+                    }.start()
+                }
+
+                "openLocal" -> {
+                    val action = call.argument<String>("action") ?: "navigate"
+                    val address = call.argument<String>("address") ?: ""
+                    // Fora da main thread: o Street View converte o endereço em coordenada (rede) antes de abrir
+                    Thread {
+                        val ok = try { LinkManager.openLocal(this, action, address) } catch (_: Exception) { false }
+                        runOnUiThread { result.success(ok) }
+                    }.start()
+                }
+
+                "streetsInContour" -> {
+                    val poly = (call.argument<List<List<Number>>>("points") ?: emptyList())
+                        .filter { it.size >= 2 }.map { ContourStreets.Pt(it[0].toDouble(), it[1].toDouble()) }
+                    Thread {
+                        val r = try { ContourStreets.find(this, poly) } catch (_: Exception) { emptyList() }
+                        runOnUiThread { result.success(r) }
+                    }.start()
+                }
+
+                "updateHistoryItem" -> {
+                    val time = (call.argument<Number>("time"))?.toLong() ?: 0L
+                    val data = call.argument<Map<String, Any?>>("data") ?: emptyMap()
+                    result.success(store.updateHistoryItem(time, data))
+                }
+
+                "toggleCanceled" -> {
+                    val time = (call.argument<Number>("time"))?.toLong() ?: 0L
+                    val canceled = store.toggleCanceled(time)
+                    if (canceled && DeviceRole.of(this).sendsRides) RideRelay.cancelRide(this, time, null)
+                    if (canceled) {
+                        sendBroadcast(Intent("ai.gcodeflow.CANCEL_NOTIFICATION").apply { setPackage(packageName) })
+                    }
+                    result.success(canceled)
+                }
+
+                "addManualHistoryEntry" -> {
+                    val data = call.arguments as? Map<*, *>
+                    if (data == null) {
+                        result.error("ARG", "Dados do card ausentes", null)
+                    } else {
+                        result.success(store.addManualEntry(data))
+                    }
+                }
+
+                "getLocalIp" -> {
+                    result.success(DeviceSyncManager.getLocalIpAddress())
+                }
 
                 "clearHistory" -> {
+                    val n = try { org.json.JSONArray(store.getHistoryRawJson()).length() } catch (_: Exception) { -1 }
                     store.clearHistory()
+                    DiagLog.log("HISTORICO", "histórico APAGADO pelo botão da lixeira (confirmado): $n card(s)")
                     result.success(null)
+                }
+
+                "syncHistory" -> {
+                    val method = call.argument<String>("method") ?: store.settings().syncMethod
+                    val peerIp = call.argument<String>("peerIp") ?: store.settings().peerSyncIp
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && method == "bluetooth") {
+                        val hasConnect = checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                        if (!hasConnect) {
+                            requestPermissions(
+                                arrayOf(
+                                    android.Manifest.permission.BLUETOOTH_CONNECT,
+                                    android.Manifest.permission.BLUETOOTH_SCAN
+                                ),
+                                901
+                            )
+                            result.success(
+                                mapOf(
+                                    "success" to false,
+                                    "message" to "Permissão de Bluetooth solicitada. Permita o acesso e tente novamente."
+                                )
+                            )
+                            return@setMethodCallHandler
+                        }
+                    }
+                    // 1º: pela ligação entre os aparelhos — basta apertar o botão em UM aparelho. Se o outro não
+                    // responder, cai no método antigo (que exige apertar nos dois).
+                    Thread {
+                        val viaLink = try { LinkManager.syncHistory(this, store) } catch (e: Exception) { null }
+                        if (viaLink != null && viaLink.success) {
+                            runOnUiThread { result.success(mapOf("success" to true, "message" to viaLink.message)) }
+                        } else {
+                            DeviceSyncManager.sync(this, store, method, peerIp) { res ->
+                                runOnUiThread { result.success(res) }
+                            }
+                        }
+                    }.start()
+                }
+
+                "toggleAccepted" -> {
+                    val time = (call.argument<Number>("time"))?.toLong() ?: 0L
+                    val newStatus = store.toggleAccepted(time)
+                    if (newStatus) {
+                        sendBroadcast(Intent("ai.gcodeflow.NOTIFY_ACCEPTED_ITEM").apply {
+                            putExtra("time", time)
+                            setPackage(packageName)
+                        })
+                    } else {
+                        sendBroadcast(Intent("ai.gcodeflow.CANCEL_NOTIFICATION").apply {
+                            setPackage(packageName)
+                        })
+                    }
+                    result.success(newStatus)
+                }
+
+                "deleteHistoryItem" -> {
+                    val time = (call.argument<Number>("time"))?.toLong() ?: 0L
+                    val deleted = store.deleteHistoryItem(time)
+                    result.success(deleted)
+                }
+
+                "getSavedPrompts" -> result.success(store.getSavedPrompts())
+
+                // Últimos valores dos campos variáveis dos prompts ({litro}, {km/l}…)
+                "getAppTheme" -> result.success(
+                    getSharedPreferences("copilot", MODE_PRIVATE).getString("app_theme", "neon") ?: "neon"
+                )
+                "setAppTheme" -> {
+                    getSharedPreferences("copilot", MODE_PRIVATE).edit()
+                        .putString("app_theme", call.argument<String>("name") ?: "neon").apply()
+                    result.success(true)
+                }
+                "getPromptVars" -> result.success(
+                    getSharedPreferences("copilot", MODE_PRIVATE).getString("prompt_vars", "{}") ?: "{}"
+                )
+                "savePromptVars" -> {
+                    getSharedPreferences("copilot", MODE_PRIVATE).edit()
+                        .putString("prompt_vars", call.argument<String>("json") ?: "{}").apply()
+                    result.success(true)
+                }
+
+                "savePrompt" -> {
+                    val prompt = call.argument<String>("prompt") ?: ""
+                    result.success(store.savePrompt(prompt))
+                }
+
+                "deleteSavedPrompt" -> {
+                    val prompt = call.argument<String>("prompt") ?: ""
+                    result.success(store.deleteSavedPrompt(prompt))
+                }
+
+                "exportBackup" -> {
+                    try {
+                        // "geral" (sem histórico) | "historico" | "completo"
+                        val kind = call.argument<String>("kind") ?: "completo"
+                        val backupJson = store.exportBackupJson(kind)
+                        val sdf = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+                        val filename = "amigao_backup_${kind}_${sdf.format(java.util.Date())}.json"
+
+                        val cacheFile = java.io.File(cacheDir, filename)
+                        cacheFile.writeText(backupJson, Charsets.UTF_8)
+
+                        val uri = androidx.core.content.FileProvider.getUriForFile(
+                            this,
+                            "$packageName.fileprovider",
+                            cacheFile
+                        )
+
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/json"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_SUBJECT, "Backup Amigão (${if (kind == "historico") "histórico" else if (kind == "geral") "geral" else "completo"}) - ${java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault()).format(java.util.Date())}")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+
+                        val chooser = Intent.createChooser(sendIntent, "Salvar backup — escolha \"Salvar no Drive\" para guardar na sua conta Google")
+                        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(chooser)
+
+                        result.success(mapOf("success" to true, "filename" to filename))
+                    } catch (e: Exception) {
+                        result.success(mapOf("success" to false, "message" to "Erro ao exportar backup: ${e.message}"))
+                    }
+                }
+
+                "pickBackupFile" -> {
+                    pendingBackupPickResult = result
+                    try {
+                        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                            type = "*/*"
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                        }
+                        startActivityForResult(intent, REQUEST_CODE_PICK_BACKUP)
+                    } catch (e: Exception) {
+                        pendingBackupPickResult = null
+                        result.success(mapOf("success" to false, "message" to "Não foi possível abrir seletor: ${e.message}"))
+                    }
+                }
+
+                "restoreBackup" -> {
+                    val jsonStr = call.argument<String>("json") ?: ""
+                    val res = store.restoreBackupJson(jsonStr)
+                    result.success(res)
+                }
+
+                "getAppVersion" -> {
+                    try {
+                        val pInfo = packageManager.getPackageInfo(packageName, 0)
+                        val vName = pInfo.versionName ?: "1.0.0"
+                        val vCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                            pInfo.longVersionCode
+                        } else {
+                            @Suppress("DEPRECATION")
+                            pInfo.versionCode.toLong()
+                        }
+                        result.success(mapOf(
+                            "versionName" to vName,
+                            "versionCode" to vCode,
+                            "versionDisplay" to "v$vName ($vCode)"
+                        ))
+                    } catch (e: Exception) {
+                        result.success(mapOf(
+                            "versionName" to "1.0.0",
+                            "versionCode" to 1L,
+                            "versionDisplay" to "v1.0.0 (1)"
+                        ))
+                    }
+                }
+
+                "startSpeechInput" -> {
+                    pendingSpeechResult = result
+                    try {
+                        val intent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+                            putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Fale sua pergunta para o Assistente amigão...")
+                        }
+                        startActivityForResult(intent, REQUEST_CODE_SPEECH_INPUT)
+                    } catch (e: Exception) {
+                        pendingSpeechResult = null
+                        result.success(mapOf("success" to false, "message" to "Reconhecimento de voz não disponível no aparelho: ${e.message}"))
+                    }
+                }
+
+                "pickAttachment" -> {
+                    pendingAttachmentResult = result
+                    try {
+                        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                            type = "image/*"
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                        }
+                        startActivityForResult(intent, REQUEST_CODE_PICK_ATTACHMENT)
+                    } catch (e: Exception) {
+                        pendingAttachmentResult = null
+                        result.success(mapOf("success" to false, "message" to "Não foi possível abrir a galeria: ${e.message}"))
+                    }
                 }
 
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    private fun saveTextToDownloads(name: String, content: String): String {
+        val folder = "Amigão"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
+                put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain")
+                put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_DOWNLOADS}/$folder")
+            }
+            val uri = contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("MediaStore recusou")
+            contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+            return "Downloads/$folder/$name"
+        }
+        @Suppress("DEPRECATION")
+        val dir = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), folder)
+        dir.mkdirs()
+        java.io.File(dir, name).writeText(content)
+        return "Downloads/$folder/$name"
+    }
+
+    /** OCR do print de detalhes da corrida e leitura dos campos ([TripDetailsParser]). */
+    /** OCR de cada print e junção (o 1º manda, os outros preenchem o que faltou: Uber/99 usam 2 telas). */
+    private fun readTripPrints(uris: List<Uri>, cb: MethodChannel.Result?) {
+        val parsed = ArrayList<TripDetailsParser.TripImport>()
+        fun next(i: Int) {
+            if (i >= uris.size) {
+                if (parsed.isEmpty()) {
+                    cb?.success(mapOf("success" to false, "message" to "Não consegui ler os prints."))
+                    return
+                }
+                val m = parsed.reduce { a, b -> TripDetailsParser.merge(a, b) }
+                DiagLog.log("IMPORT", "completar card por ${parsed.size} print(s): ${m.toMap()}")
+                cb?.success(mapOf("success" to true, "count" to parsed.size) + m.toMap())
+                return
+            }
+            try {
+                val image = InputImage.fromFilePath(this, uris[i])
+                TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image)
+                    .addOnSuccessListener { vt ->
+                        val lines = vt.textBlocks.flatMap { it.lines }.mapNotNull { ln ->
+                            val b = ln.boundingBox ?: return@mapNotNull null
+                            TripDetailsParser.Line(ln.text, b.left, b.top, b.right, b.bottom)
+                        }
+                        DiagLog.log("IMPORT", "print ${i + 1}: ${lines.take(40).map { it.text }}")
+                        parsed.add(TripDetailsParser.parse(lines, image.height))
+                        next(i + 1)
+                    }
+                    .addOnFailureListener { next(i + 1) }
+            } catch (e: Exception) {
+                next(i + 1)
+            }
+        }
+        next(0)
+    }
+
+    private fun readTripImage(uri: Uri, cb: MethodChannel.Result?) {
+        try {
+            val image = InputImage.fromFilePath(this, uri)
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image)
+                .addOnSuccessListener { vt ->
+                    val lines = vt.textBlocks.flatMap { it.lines }.mapNotNull { ln ->
+                        val b = ln.boundingBox ?: return@mapNotNull null
+                        TripDetailsParser.Line(ln.text, b.left, b.top, b.right, b.bottom)
+                    }
+                    val r = TripDetailsParser.parse(lines, image.height)
+                    DiagLog.log("IMPORT", "print de detalhes: ${r.toMap()} | ${lines.take(40).map { it.text }}")
+                    cb?.success(mapOf("success" to true) + r.toMap())
+                }
+                .addOnFailureListener { e ->
+                    cb?.success(mapOf("success" to false, "message" to "Não consegui ler o print: ${e.message}"))
+                }
+        } catch (e: Exception) {
+            cb?.success(mapOf("success" to false, "message" to "Não consegui abrir o print: ${e.message}"))
         }
     }
 
@@ -155,7 +813,12 @@ class MainActivity : FlutterActivity() {
                         joined.contains("indrive", ignoreCase = true) ||
                         joined.contains("sinet", ignoreCase = true) ||
                         joined.contains("aceitar por", ignoreCase = true) ||
-                        joined.contains("passageiro oferece", ignoreCase = true) -> "inDrive"
+                        joined.contains("passageiro oferece", ignoreCase = true) ||
+                        joined.contains("pedido de viagem", ignoreCase = true) ||
+                        joined.contains("preço justo", ignoreCase = true) ||
+                        joined.contains("preco justo", ignoreCase = true) ||
+                        joined.contains("ofereça sua tarifa", ignoreCase = true) ||
+                        joined.contains("ofereca sua tarifa", ignoreCase = true) -> "inDrive"
 
                         // 3. 99: categorias da 99 ou identificador do app
                         joined.contains("99pop", ignoreCase = true) ||
@@ -167,7 +830,11 @@ class MainActivity : FlutterActivity() {
                         joined.contains("99 poupa", ignoreCase = true) ||
                         joined.contains("99", ignoreCase = true) ||
                         joined.contains("didi", ignoreCase = true) ||
-                        joined.contains("recusar", ignoreCase = true) -> "99"
+                        joined.contains("recusar", ignoreCase = true) ||
+                        joined.contains("tarifa base", ignoreCase = true) ||
+                        joined.contains("pqto", ignoreCase = true) ||
+                        joined.contains("pgto", ignoreCase = true) ||
+                        joined.contains("corridas", ignoreCase = true) -> "99"
 
                         else -> "Uber"
                     }
@@ -176,7 +843,11 @@ class MainActivity : FlutterActivity() {
                     if (offer != null) {
                         val settings = store.settings()
                         val eval = DecisionEngine.evaluate(offer, settings)
+                        android.util.Log.d("amigãoOCR", "Sucesso: $source | R$ ${offer.price} | Emb: ${offer.pickupKm}km ${offer.pickupMin}min | Viag: ${offer.tripKm}km ${offer.tripMin}min | Total: ${eval.totalKm}km ${eval.totalMin}min | $/km: ${eval.perKm}")
                         store.addHistory(offer, eval)
+
+                        // Salva cópia do print categorizado na galeria (Pictures/amigão/<Platform>/)
+                        ScreenshotHelper.copyFromUri(this, uri, offer.source, offer)
 
                         // Tenta disparar a tarja na tela se a acessibilidade estiver ativa
                         OfferAccessibilityService.instance?.showTestOverlay(offer, eval)
@@ -224,6 +895,115 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun processAttachmentUri(uri: Uri) {
+        val resultCallback = pendingAttachmentResult
+        pendingAttachmentResult = null
+
+        try {
+            // 1. Salva cópia no cacheDir para que o Flutter possa exibir o thumbnail no chat
+            val cacheFile = java.io.File(cacheDir, "copilot_attach_${System.currentTimeMillis()}.jpg")
+            contentResolver.openInputStream(uri)?.use { input ->
+                cacheFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+
+            // 2. Extrai texto e parâmetros da oferta via Google ML Kit
+            val image = InputImage.fromFilePath(this, uri)
+            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            recognizer.process(image)
+                .addOnSuccessListener { visionText ->
+                    val texts = ArrayList<String>()
+                    for (block in visionText.textBlocks) {
+                        for (line in block.lines) {
+                            val txt = line.text.trim()
+                            if (txt.isNotEmpty()) texts.add(txt)
+                        }
+                    }
+
+                    val joined = texts.joinToString(" ")
+                    val source = when {
+                        joined.contains("uber", ignoreCase = true) ||
+                        joined.contains("est. de r$", ignoreCase = true) ||
+                        joined.contains("est de r$", ignoreCase = true) ||
+                        joined.contains("fazer viagem", ignoreCase = true) -> "Uber"
+
+                        joined.contains("indrive", ignoreCase = true) ||
+                        joined.contains("sinet", ignoreCase = true) ||
+                        joined.contains("aceitar por", ignoreCase = true) ||
+                        joined.contains("passageiro oferece", ignoreCase = true) ||
+                        joined.contains("pedido de viagem", ignoreCase = true) ||
+                        joined.contains("preço justo", ignoreCase = true) ||
+                        joined.contains("preco justo", ignoreCase = true) ||
+                        joined.contains("ofereça sua tarifa", ignoreCase = true) ||
+                        joined.contains("ofereca sua tarifa", ignoreCase = true) -> "inDrive"
+
+                        joined.contains("99pop", ignoreCase = true) ||
+                        joined.contains("99moto", ignoreCase = true) ||
+                        joined.contains("99plus", ignoreCase = true) ||
+                        joined.contains("99taxi", ignoreCase = true) ||
+                        joined.contains("99negocia", ignoreCase = true) ||
+                        joined.contains("99entrega", ignoreCase = true) ||
+                        joined.contains("99 poupa", ignoreCase = true) ||
+                        joined.contains("99", ignoreCase = true) ||
+                        joined.contains("didi", ignoreCase = true) ||
+                        joined.contains("recusar", ignoreCase = true) ||
+                        joined.contains("tarifa base", ignoreCase = true) ||
+                        joined.contains("pqto", ignoreCase = true) ||
+                        joined.contains("pgto", ignoreCase = true) ||
+                        joined.contains("corridas", ignoreCase = true) -> "99"
+
+                        else -> "Uber"
+                    }
+
+                    val offer = OfferParser.parse(texts, source)
+                    if (offer != null) {
+                        val settings = store.settings()
+                        val eval = DecisionEngine.evaluate(offer, settings)
+                        resultCallback?.success(mapOf(
+                            "success" to true,
+                            "filePath" to cacheFile.absolutePath,
+                            "ocrText" to joined,
+                            "hasOffer" to true,
+                            "source" to offer.source,
+                            "price" to offer.price,
+                            "pickupKm" to offer.pickupKm,
+                            "pickupMin" to offer.pickupMin,
+                            "tripKm" to offer.tripKm,
+                            "tripMin" to offer.tripMin,
+                            "totalKm" to eval.totalKm,
+                            "totalMin" to eval.totalMin,
+                            "perKm" to eval.perKm,
+                            "perHour" to eval.perHour,
+                            "score" to eval.score,
+                            "verdict" to eval.verdict.name,
+                            "overallStatus" to eval.overallStatus.name,
+                        ))
+                    } else {
+                        resultCallback?.success(mapOf(
+                            "success" to true,
+                            "filePath" to cacheFile.absolutePath,
+                            "ocrText" to joined,
+                            "hasOffer" to false,
+                        ))
+                    }
+                }
+                .addOnFailureListener {
+                    resultCallback?.success(mapOf(
+                        "success" to true,
+                        "filePath" to cacheFile.absolutePath,
+                        "ocrText" to "",
+                        "hasOffer" to false,
+                    ))
+                }
+        } catch (e: Exception) {
+            resultCallback?.success(mapOf(
+                "success" to false,
+                "message" to "Erro ao processar anexo: ${e.message}",
+            ))
+        }
+    }
+
     private fun isAccessibilityEnabled(): Boolean {
         val enabled = AndroidSettings.Secure.getString(
             contentResolver,
@@ -233,8 +1013,33 @@ class MainActivity : FlutterActivity() {
         return enabled.split(':').any { it.equals(id, ignoreCase = true) }
     }
 
+    private fun formatFolderDisplayPath(uri: Uri): String {
+        return try {
+            val docId = android.provider.DocumentsContract.getTreeDocumentId(uri)
+            when {
+                docId.startsWith("primary:") -> {
+                    val sub = docId.removePrefix("primary:").trim('/')
+                    if (sub.isEmpty()) "Armazenamento Principal" else "Armazenamento Principal > " + sub.replace("/", " > ")
+                }
+                docId.contains(":") -> {
+                    val parts = docId.split(":", limit = 2)
+                    "Cartão SD (${parts[0]}) > " + parts[1].trim('/').replace("/", " > ")
+                }
+                else -> docId.replace("/", " > ")
+            }
+        } catch (_: Exception) {
+            uri.lastPathSegment ?: "Pasta Personalizada"
+        }
+    }
+
     private companion object {
         const val CHANNEL = "ai.gcodeflow/native"
         const val REQUEST_CODE_PICK_IMAGE = 1001
+        const val REQUEST_CODE_PICK_FOLDER = 1002
+        const val REQUEST_CODE_PICK_BACKUP = 1003
+        const val REQUEST_CODE_SPEECH_INPUT = 1004
+        const val REQUEST_CODE_PICK_ATTACHMENT = 1005
+        const val REQUEST_CODE_PICK_TRIP = 1006
+        const val REQUEST_CODE_PICK_TRIP_PRINTS = 1007
     }
 }

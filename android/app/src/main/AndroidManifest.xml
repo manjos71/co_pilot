@@ -1,15 +1,34 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Permissão para exibir a tarja flutuante (Semáforo) sobre os apps de corrida -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Tablet: ler a navegação que os apps de corrida abrem no Maps (liberada pelo adb; NavRelay.kt) -->
+    <uses-permission android:name="android.permission.READ_LOGS" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.DUMP" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+    <!-- Permissão de microfone para comandos de voz no Assistente IA -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Permissões para Sincronização entre Aparelhos (Bluetooth e Wi-Fi Local) -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" tools:targetApi="s" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" tools:targetApi="s" />
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" tools:targetApi="tiramisu" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
-        android:label="Co Pilot"
+        android:label="Amigão"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
 
         <activity
-            android:name=".MainActivity"
+            android:name="ai.gcodeflow.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:taskAffinity=""
@@ -26,8 +45,41 @@
             </intent-filter>
         </activity>
 
+        <!-- Popup "sem corridas há X min" (envia local de demanda ao GPS do outro aparelho) -->
+        <activity
+            android:name="ai.gcodeflow.IdlePopupActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="ai.gcodeflow.idle"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar"
+            android:windowSoftInputMode="stateVisible|adjustResize" />
+
+        <!-- Celular: popup com os endereços da corrida aceita no tablet (um botão por endereço para o GPS) -->
+        <activity
+            android:name="ai.gcodeflow.RidePopupActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="ai.gcodeflow.ride"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar" />
+
+        <!-- Botão de mapa da notificação: abre o Street View/mapa do endereço neste aparelho e se fecha -->
+        <activity
+            android:name="ai.gcodeflow.MapOpenActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="ai.gcodeflow.mapopen"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Botões de mapa das notificações enviando ao outro aparelho -->
+        <receiver
+            android:name="ai.gcodeflow.LinkActionReceiver"
+            android:exported="false" />
+
         <service
-            android:name=".OfferAccessibilityService"
+            android:name="ai.gcodeflow.OfferAccessibilityService"
             android:exported="true"
             android:label="@string/accessibility_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
@@ -47,12 +99,48 @@
         <meta-data
             android:name="com.google.mlkit.vision.DEPENDENCIES"
             android:value="ocr" />
+
+        <!-- FileProvider para exportação segura de backups locais e nuvem (Drive, WhatsApp, etc) -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
     <queries>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT" />
             <data android:mimeType="text/plain" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <package android:name="com.google.android.apps.maps" />
+        <package android:name="com.waze" />
+        <!-- Apps de corrida: sem isto o Android esconde o nome deles e a navegação pedida ao Maps não é reconhecida (NavRelay) -->
+        <package android:name="com.ubercab.driver" />
+        <package android:name="com.app99.driver" />
+        <package android:name="sinet.startup.inDriver" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="geo" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="google.navigation" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="google.streetview" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
         </intent>
     </queries>
 </manifest>
