@@ -61,4 +61,28 @@ class OfferParserAddressTest {
         assertEquals("Rua Ângela Papotto, Morros, Guarulhos", pickup)
         assertEquals("Rua Joaquina de Jesus, 789, Taboão, Guarulhos", dropoff)
     }
+
+    @Test
+    fun uberAvisosDoCardNaoEntramNoDestino() {
+        // 06/12 11:04 fila do aeroporto: o destino virou "…, Guarulhos, Ganhe acesso prioritário à fila"
+        val fila = listOf(
+            "UberX", "R$ 26,08", "Est. de R$1,64/km", "4,85 (438)", "8 min (1.8 km)", "Terminal 2, Setor D1, Cumbica",
+            "22 minutos (14.1 km)", "R. Terceiro-Sargento Francisco Luís Ribeiro Boennin, 80, Bosque Maia, Guarulhos",
+            "Ganhe acesso prioritário à fila", "Tenho interesse",
+        )
+        val (pickup, dropoff) = OfferParser.extractAddresses(fila, "Uber")
+        assertEquals("Terminal 2, Setor D1, Cumbica", pickup)
+        assertEquals("R. Terceiro-Sargento Francisco Luís Ribeiro Boennin, 80, Bosque Maia, Guarulhos", dropoff)
+        // 04/12 Radar de Viagens: "Viagem longa (mais de 45 min)" depois do destino
+        val longa = listOf(
+            "Novas solicitações", "UberX", "R$ 54,68", "1 h e 14 min • 27.6 km • Est. de R$1,98/km", "4,92 (783)",
+            "+R$ 2,00 incluído", "6 min (1.7 km)", "Rua Vicenta Robles, Morros, Guarulhos",
+            "1 h e 8 min (25.9 km)", "R. Santo Amaro, 503, Bela Vista, São Paulo", "Viagem longa (mais de 45 min)",
+            "Tenho interesse",
+        )
+        assertEquals("R. Santo Amaro, 503, Bela Vista, São Paulo", OfferParser.parse(longa, "Uber")!!.dropoffAddress)
+        // O aviso grudado no mesmo texto do endereço também sai
+        assertEquals("Rua Oscar Barbosa, 187, Cabuçú, Guarulhos",
+            OfferParser.cleanAddress("Rua Oscar Barbosa, 187, Cabuçú, Guarulhos, Ganhe acesso prioritário à fila"))
+    }
 }

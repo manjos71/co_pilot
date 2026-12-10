@@ -20,6 +20,9 @@ data class Offer(
     val stopAddresses: List<String> = emptyList(),
     /** Quantas paradas a corrida tem (Uber/99 mostram só a quantidade no card; o endereço vem depois). */
     val stopCount: Int = 0,
+    /** Corridas do passageiro no card ("4,85 (438)" → 438; "+999 corridas" → 999 com [passengerTripsPlus]; novo → 0). */
+    val passengerTrips: Int? = null,
+    val passengerTripsPlus: Boolean = false,
 ) {
     /** Assinatura usada para ignorar a mesma oferta lida repetidas vezes seguidas. */
     fun signature(): String = "$source|$price|$pickupKm|$pickupMin|$tripKm|$tripMin|${rating ?: 0.0}|${pickupAddress ?: ""}|${dropoffAddress ?: ""}"
@@ -556,6 +559,9 @@ object OfferParser {
     // Tela do próprio Amigão (histórico) lida pelo OCR quando cobre a 99: virava "oferta da 99" de R$ 14,06 (04/12)
     private val amigaoScreenRe = Regex("""Toque longo no card|\$/Hora:|Busca:\s*[\d.,]+\s*km|HIST[OÓ]RIC\w*\s*\|\s*v1\.\d""", RegexOption.IGNORE_CASE)
 
+    /** Tela do próprio Amigão lida no lugar da plataforma (histórico com "CORRIDA ACEITA" nos cards: 07/12 04:19 e 06:23). */
+    fun isAmigaoScreen(texts: List<String>): Boolean = amigaoScreenRe.containsMatchIn(texts.joinToString(" | "))
+
     /** Índices dos textos do card da Uber (do nome do produto até o "Aceitar"/"Tenho interesse"). Vazio = sem card. */
     fun uberCardIndices(texts: List<String>): IntRange {
         val first = texts.indexOfFirst { uberCardMarkerRe.containsMatchIn(it) }
@@ -665,6 +671,7 @@ object OfferParser {
 
         // 3. Extração da Nota do Passageiro
         val rating = parseRating(joined)
+        val trips = passengerTrips(joined)
 
         // 4a. 99 — card compacto ("Solicitações (1) Nova"): só o trecho de EMBARQUE + R$/km da corrida inteira.
         // Antes, o embarque era tomado como a corrida toda (R$ 24,80 / 1,4 km = R$ 17,7/km → descartada).
@@ -789,7 +796,27 @@ object OfferParser {
             pickupAddress = pickupAddr,
             dropoffAddress = dropoffAddr,
             stopCount = if (source.equals("inDrive", ignoreCase = true)) 0 else countStops(texts.joinToString(" | ")),
+            passengerTrips = trips?.count,
+            passengerTripsPlus = trips?.plus ?: false,
         )
+    }
+
+    /** Corridas do passageiro: [count] e se é "mais de" ("+999 corridas"). */
+    data class PassengerTrips(val count: Int, val plus: Boolean)
+
+    // Depois da nota: "4,85 (438)" / "t4.94 (589)" (Uber/inDrive), "4,97 * +999 corridas" / "4,94*613 corridas" (99; o OCR lê a estrela como * ou t)
+    private val passengerTripsRe = Regex(
+        """(?<![\d.,])[345][.,]\d{1,2}\s*[*★⭐]?\s*(?:\((\d{1,5})\)|(\+)?\s*(\d{1,5})\s*corridas\b)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val newPassengerRe = Regex("""\bpassageir[oa]\s+nov[oa]\b|\bnov[oa]\s+passageir[oa]\b""", RegexOption.IGNORE_CASE)
+
+    fun passengerTrips(text: String): PassengerTrips? {
+        passengerTripsRe.find(text)?.let { m ->
+            m.groupValues[1].toIntOrNull()?.let { return PassengerTrips(it, false) }
+            m.groupValues[3].toIntOrNull()?.let { return PassengerTrips(it, m.groupValues[2].isNotEmpty()) }
+        }
+        return if (newPassengerRe.containsMatchIn(text)) PassengerTrips(0, false) else null
     }
 
     private val pinRequestRe = Regex(
@@ -899,6 +926,22 @@ object OfferParser {
         val t = text?.trim() ?: return null
         return Regex("""\bpin\s+d[eoa]\s+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'\-]{1,30})""", RegexOption.IGNORE_CASE).find(t)
             ?.groupValues?.get(1)?.takeIf { it.lowercase() !in setOf("passageiro", "passageira", "usuario", "usuário", "cliente", "seguranca", "segurança", "verificacao", "verificação") }
+    }
+
+    /**
+     * inDrive, tela da corrida ("Cancelar viagem"): o nome vem logo antes da nota e do nº de avaliações —
+     * [..., "Safety Icon", "Karen", "4.96", "(112)", endereço...] → "Karen". null se o padrão não aparecer.
+     */
+    fun inDriveRidePassenger(texts: List<String>): String? {
+        val t = texts.map { it.trim() }
+        for (i in 1 until t.size - 1) {
+            if (!Regex("""^[1-5][.,]\d{1,2}$""").matches(t[i]) || !Regex("""^\(\d+\)$""").matches(t[i + 1])) continue
+            val name = t[i - 1]
+            if (name.length !in 2..40 || !Regex("""^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'.\- ]*$""").matches(name)) return null
+            if (name.lowercase() in setOf("safety icon", "navegar", "cancelar viagem", "mapa do google")) return null
+            return name
+        }
+        return null
     }
 
     private val ratingRequestRe = Regex(
@@ -1123,6 +1166,8 @@ object OfferParser {
         s = s.replace(Regex("""^[•●·◦]\s*"""), "")
         // Uber: "…, Guarulhos, 15 minutos do destino" — é o tempo da viagem, não parte do endereço
         s = s.replace(Regex(""",?\s*\d+\s*minutos?\s+do\s+destino.*$""", RegexOption.IGNORE_CASE), "")
+        // Uber: avisos do card logo abaixo do destino ("Ganhe acesso prioritário à fila", "Viagem longa (mais de 45 min)")
+        s = s.replace(uberCardNoticeTailRe, "")
         s = s.replace(Regex("""\s*(?:Tenho\s*interesse|parada\s+.*|Aceitar\s*por.*|Pular|PIX|Dinheiro|Agora\s*mesmo|\d+\s*seg\.?).*$""", RegexOption.IGNORE_CASE), "")
         return s.trim()
     }
@@ -1132,7 +1177,11 @@ object OfferParser {
         RegexOption.IGNORE_CASE,
     )
     private val addressStopRe = Regex(
-        """^(aceitar|recusar|pular|tenho interesse|x|\d{1,2}|[a-z]|pgto\.?.*|r\$.*|.*corridas.*|perfil.*|verificad[oa].*)$""",
+        """^(aceitar|recusar|pular|tenho interesse|iniciar navega[cç][aã]o|ganhe\s.*|viagem longa.*|x|\d{1,2}|[a-z]|pgto\.?.*|r\$.*|.*corridas.*|perfil.*|verificad[oa].*)$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val uberCardNoticeTailRe = Regex(
+        """,?\s*(?:Ganhe\s+acesso\s+priorit[aá]rio.*|Viagem\s+longa\s*\(.*)$""",
         RegexOption.IGNORE_CASE,
     )
 

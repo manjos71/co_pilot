@@ -10,6 +10,13 @@
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <!-- Permissão de microfone para comandos de voz no Assistente IA -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Câmera de segurança do interior (SecurityCameraService): grava em segundo plano com a câmera e o microfone -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
     <!-- Permissões para Sincronização entre Aparelhos (Bluetooth e Wi-Fi Local) -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
@@ -54,6 +61,16 @@
             android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar"
             android:windowSoftInputMode="stateVisible|adjustResize" />
 
+        <!-- Pop-up "Preencher card": aceite visto sem oferta lida → card vazio (valor, distância, tempo) -->
+        <activity
+            android:name="ai.gcodeflow.FillCardActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="ai.gcodeflow.fill"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar"
+            android:windowSoftInputMode="stateHidden|adjustResize" />
+
         <!-- Celular: popup com os endereços da corrida aceita no tablet (um botão por endereço para o GPS) -->
         <activity
             android:name="ai.gcodeflow.RidePopupActivity"
@@ -77,6 +94,12 @@
         <receiver
             android:name="ai.gcodeflow.LinkActionReceiver"
             android:exported="false" />
+
+        <!-- Câmera de segurança do interior: gravação contínua em trechos (Movies/amigão/CameraSeguranca) -->
+        <service
+            android:name="ai.gcodeflow.SecurityCameraService"
+            android:exported="false"
+            android:foregroundServiceType="camera|microphone" />
 
         <service
             android:name="ai.gcodeflow.OfferAccessibilityService"

@@ -23,6 +23,7 @@ class MainActivity : FlutterActivity() {
     private var pendingTripPrintsResult: MethodChannel.Result? = null
     private var pendingGoogleResult: MethodChannel.Result? = null
     private lateinit var store: Store
+    private var pendingCameraResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -31,6 +32,8 @@ class MainActivity : FlutterActivity() {
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         store = Store(this)
+        // Ajuste dos marcadores de 09/12 (uma vez): antes de a tela do Semáforo ler as configurações
+        try { store.migrateRideMarkers1570() } catch (_: Exception) {}
         ScreenshotHelper.ensureFoldersExist(this)
     }
 
@@ -39,6 +42,46 @@ class MainActivity : FlutterActivity() {
         super.onStart()
         AmigaoBubble.uiVisible = true
         AmigaoBubble.refresh(this, visible = false)
+        resumeSecurityCamera()
+    }
+
+    /**
+     * Câmera de segurança ligada nos ajustes mas parada (aparelho reiniciado, app fechado): volta a gravar ao abrir o
+     * app — o Android só libera a câmera para o serviço com o app na frente.
+     */
+    private fun resumeSecurityCamera() {
+        try {
+            if (store.settings().securityCamera && !SecurityCameraService.running && SecurityCameraService.canRecord(this)) {
+                SecurityCameraService.start(this)
+            }
+        } catch (e: Exception) {
+            DiagLog.log("CAMERA", "não retomou a gravação: ${e.message}")
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_CODE_CAMERA) return
+        val result = pendingCameraResult ?: return
+        pendingCameraResult = null
+        result.success(startSecurityCamera())
+    }
+
+    /** Liga a gravação se a câmera foi permitida (o microfone é opcional: sem ele, vídeo sem áudio). */
+    private fun startSecurityCamera(): Map<String, Any?> {
+        if (!SecurityCameraService.canRecord(this)) {
+            return mapOf("ok" to false, "message" to "Sem permissão da câmera: libere em Configurações do Android > Apps > Amigão > Permissões.")
+        }
+        val audio = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        return try {
+            SecurityCameraService.start(this)
+            DiagLog.init(this)
+            DiagLog.log("CAMERA", "ligada pelo app (${if (audio) "com" else "sem"} áudio)")
+            mapOf("ok" to true, "audio" to audio,
+                "message" to if (audio) "Gravando o interior (com áudio)." else "Gravando o interior sem áudio (microfone não permitido).")
+        } catch (e: Exception) {
+            mapOf("ok" to false, "message" to "Não foi possível ligar a câmera: ${e.message}")
+        }
     }
 
     override fun onStop() {
@@ -207,12 +250,47 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /** Métodos que salvam algo que o outro aparelho também deve ter → texto do diário da sincronização automática. */
+    // O histórico vai ao outro aparelho sozinho, em tempo real (HistoryPush, a cada gravação); aqui ficam só os
+    // prompts e o backup restaurado, que seguem pela sincronização completa
+    private fun autoSyncLabel(method: String): String? = when (method) {
+        "savePrompt" -> "prompt salvo"
+        "restoreBackup" -> "backup restaurado"
+        else -> null
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
+            // Salvou prompts/backup: o outro aparelho recebe sozinho em 3 s (AutoSync espera o salvamento
+            // terminar; vários salvamentos seguidos viram uma sincronização só)
+            autoSyncLabel(call.method)?.let { AutoSync.afterSave(this, it) }
             when (call.method) {
                 "isAccessibilityEnabled" -> result.success(isAccessibilityEnabled())
+
+                "securityCameraStart" -> {
+                    val missing = SecurityCameraService.missingPermissions(this)
+                    if (missing.isEmpty()) {
+                        result.success(startSecurityCamera())
+                    } else {
+                        pendingCameraResult?.success(mapOf("ok" to false, "message" to "Pedido substituído"))
+                        pendingCameraResult = result
+                        requestPermissions(missing.toTypedArray(), REQUEST_CODE_CAMERA)
+                    }
+                }
+
+                "securityCameraStop" -> {
+                    SecurityCameraService.stop(this)
+                    result.success(true)
+                }
+
+                "securityCameraStatus" -> result.success(SecurityCameraService.status())
+
+                // Histórico em tempo real com o outro aparelho: último envio confirmado e se há algo pendente
+                "historyPushStatus" -> result.success(store.historyPushStatus())
+
+                "rideMarkerDefaults" -> result.success(RideMarkers.DEFAULT_JSON)
 
                 "openAccessibilitySettings" -> {
                     startActivity(
@@ -230,8 +308,17 @@ class MainActivity : FlutterActivity() {
                     val args = call.arguments as? Map<*, *>
                     if (args != null) {
                         val before = store.settings()
+                        val sharedBefore = store.sharedSettingsAt()
                         val s = Settings.fromMap(args)
                         store.save(s)
+                        // Mudou algo que vale para os dois aparelhos (semáforo, marcadores, mapas, taxa…): vai sozinho
+                        if (store.sharedSettingsAt() != sharedBefore) AutoSync.afterSave(this, "configurações salvas")
+                        // Notificações com mapa desligadas neste aparelho: some com as que estão na bandeja
+                        val tablet = LinkManager.isTablet(this)
+                        if (OfferNotificationController.enabledFor(tablet, before.mapNotifTablet, before.mapNotifPhone) &&
+                            !OfferNotificationController.enabledFor(tablet, s.mapNotifTablet, s.mapNotifPhone)) {
+                            OfferNotificationController(this).cancel()
+                        }
                         // Modo de trabalho, Street View/Rota e GPS padrão valem na hora no outro aparelho
                         if (before.workMode != s.workMode || before.mapMode != s.mapMode || before.gpsApp != s.gpsApp) {
                             LinkManager.pushRoleSettings(this, s)
@@ -257,6 +344,9 @@ class MainActivity : FlutterActivity() {
                         tripMin = totalMin,
                         rating = rating,
                         rawTexts = rawTexts,
+                        // Exemplo real (09/12): a Uber pôs "Taboão"; para os Correios é Jardim Paraíso → linha 📮 no topo
+                        pickupAddress = call.argument<String>("pickupAddress") ?: "Avenida Silvestre Pires de Freitas, Taboão, Guarulhos",
+                        dropoffAddress = call.argument<String>("dropoffAddress") ?: "Rua Marli, 316, Bananal, Guarulhos",
                     )
 
                     val settings = store.settings()
@@ -323,7 +413,10 @@ class MainActivity : FlutterActivity() {
                     val kind = call.argument<String>("kind") ?: "geral"
                     Thread {
                         val r: Map<String, Any> = try {
-                            DriveBackup.restore(this, store, kind).also { DiagLog.log("BACKUP", "backup '$kind' restaurado da conta Google: $it") }
+                            DriveBackup.restore(this, store, kind).also {
+                                DiagLog.log("BACKUP", "backup '$kind' restaurado da conta Google: $it")
+                                AutoSync.afterSave(this, "backup restaurado")
+                            }
                         } catch (e: Exception) {
                             DiagLog.log("BACKUP", "restauração '$kind' do Drive falhou: ${e.message}")
                             mapOf("success" to false, "message" to (e.message ?: "Falha ao restaurar do Google Drive."))
@@ -557,15 +650,44 @@ class MainActivity : FlutterActivity() {
                     result.success(deleted)
                 }
 
+                "deleteHistoryItems" -> {
+                    val times = (call.argument<List<Any?>>("times") ?: emptyList())
+                        .mapNotNull { (it as? Number)?.toLong() }
+                    Thread {
+                        val n = try { store.deleteHistoryItems(times) } catch (_: Exception) { 0 }
+                        runOnUiThread { result.success(n) }
+                        // O outro aparelho apaga os mesmos cards em instantes (HistoryPush, em tempo real)
+                    }.start()
+                }
+
                 "getSavedPrompts" -> result.success(store.getSavedPrompts())
 
                 // Últimos valores dos campos variáveis dos prompts ({litro}, {km/l}…)
-                "getAppTheme" -> result.success(
-                    getSharedPreferences("copilot", MODE_PRIVATE).getString("app_theme", "neon") ?: "neon"
-                )
+                "getAppTheme" -> {
+                    // Padrão novo: "sistema" (claro/escuro do aparelho). Instalação que já vinha sendo usada sem
+                    // tema escolhido estava no Neon (padrão antigo): grava "neon" para não mudar o visual dela.
+                    val p = getSharedPreferences("copilot", MODE_PRIVATE)
+                    val saved = p.getString("app_theme", null)
+                    val theme = saved ?: run {
+                        val used = (p.getString("history", null)?.length ?: 0) > 2
+                        (if (used) "neon" else "sistema").also { p.edit().putString("app_theme", it).apply() }
+                    }
+                    result.success(theme)
+                }
                 "setAppTheme" -> {
                     getSharedPreferences("copilot", MODE_PRIVATE).edit()
-                        .putString("app_theme", call.argument<String>("name") ?: "neon").apply()
+                        .putString("app_theme", call.argument<String>("name") ?: "sistema").apply()
+                    result.success(true)
+                }
+                // Marcas da interface (ex.: dica já vista), só deste aparelho
+                "uiFlag" -> result.success(
+                    getSharedPreferences("copilot", MODE_PRIVATE)
+                        .getBoolean("ui_flag_" + (call.argument<String>("name") ?: ""), false)
+                )
+                "setUiFlag" -> {
+                    getSharedPreferences("copilot", MODE_PRIVATE).edit()
+                        .putBoolean("ui_flag_" + (call.argument<String>("name") ?: ""), call.argument<Boolean>("value") ?: true)
+                        .apply()
                     result.success(true)
                 }
                 "getPromptVars" -> result.success(
@@ -607,11 +729,13 @@ class MainActivity : FlutterActivity() {
                         val sendIntent = Intent(Intent.ACTION_SEND).apply {
                             type = "application/json"
                             putExtra(Intent.EXTRA_STREAM, uri)
-                            putExtra(Intent.EXTRA_SUBJECT, "Backup Amigão (${if (kind == "historico") "histórico" else if (kind == "geral") "geral" else "completo"}) - ${java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault()).format(java.util.Date())}")
+                            putExtra(Intent.EXTRA_SUBJECT, "Backup Amigão (${when (kind) { "historico" -> "histórico"; "geral" -> "geral"; "mapas" -> "mapas"; else -> "completo" }}) - ${java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault()).format(java.util.Date())}")
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
 
-                        val chooser = Intent.createChooser(sendIntent, "Salvar backup — escolha \"Salvar no Drive\" para guardar na sua conta Google")
+                        val chooser = Intent.createChooser(sendIntent, if (kind == "mapas")
+                            "Compartilhar mapas — WhatsApp, e-mail ou Drive; quem receber usa \"Restaurar mapas\" no Amigão"
+                            else "Salvar backup — escolha \"Salvar no Drive\" para guardar na sua conta Google")
                         chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         startActivity(chooser)
 
@@ -1041,5 +1165,6 @@ class MainActivity : FlutterActivity() {
         const val REQUEST_CODE_PICK_ATTACHMENT = 1005
         const val REQUEST_CODE_PICK_TRIP = 1006
         const val REQUEST_CODE_PICK_TRIP_PRINTS = 1007
+        const val REQUEST_CODE_CAMERA = 903
     }
 }

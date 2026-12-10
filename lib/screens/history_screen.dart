@@ -7,6 +7,20 @@ import '../theme.dart';
 import 'home_screen.dart' show OfferTile;
 import 'manual_entry_screen.dart';
 import 'trip_import.dart';
+import '../widgets/app_sheet.dart';
+import '../widgets/platform_tabs.dart';
+import 'history_filters.dart';
+import '../widgets/ui_states.dart';
+
+/// Atalho "Ofertas antes de hoje" da exclusão em lote: ofertas NÃO aceitas lidas antes de [dayStartMs].
+/// Corrida aceita (inclusive cancelada), bônus e card manual nunca entram.
+List<OfferRecord> offersBefore(Iterable<OfferRecord> all, int dayStartMs) => all
+    .where((o) => o.time < dayStartMs && !o.accepted && !o.isBonus && !o.manual)
+    .toList();
+
+/// Atalho "Tudo antes de hoje": todos os cards lidos antes de [dayStartMs], inclusive corridas aceitas, bônus e manuais.
+List<OfferRecord> allBefore(Iterable<OfferRecord> all, int dayStartMs) =>
+    all.where((o) => o.time < dayStartMs).toList();
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key, required this.active});
@@ -19,17 +33,32 @@ class HistoryScreen extends StatefulWidget {
 
 class _HistoryScreenState extends State<HistoryScreen> {
   List<OfferRecord> _items = const [];
+  // Histórico completo, inclusive as ofertas abaixo de R$ 4 que a lista esconde (entram em "Ofertas antes de hoje")
+  List<OfferRecord> _all = const [];
   final Set<String> _selectedPlatforms = {}; // vazio = todos os apps
   final Set<String> _selectedStatuses = {}; // vazio = todos os status
   String _version = ''; // ex.: v1.5.1 (121) — ao lado do título
   Timer? _timer;
+  // Seleção para excluir em lote: "time" dos cards marcados (sobrevive à atualização automática de 4 s)
+  bool _selecting = false;
+  bool _deleting = false;
+  final Set<int> _selection = {};
+  // Estados da primeira carga (a atualização de 4 s que falhar depois mantém a lista na tela)
+  bool _loaded = false;
+  Object? _loadError;
+  // Dica do toque longo: some depois de "Entendi" ou do primeiro toque longo (começa escondida para não piscar)
+  bool _hintSeen = true;
 
   @override
   void initState() {
     super.initState();
     _load();
+    Native.uiFlag(_hintFlag).then((seen) {
+      if (mounted && !seen) setState(() => _hintSeen = false);
+    });
     Native.getAppVersion().then((v) {
-      if (mounted) setState(() => _version = (v['versionDisplay'] ?? '').toString());
+      if (mounted)
+        setState(() => _version = (v['versionDisplay'] ?? '').toString());
     });
     // Com a aba aberta, o histórico se atualiza sozinho: a oferta lida agora aparece sem sair e voltar da tela
     _timer = Timer.periodic(const Duration(seconds: 4), (_) {
@@ -40,6 +69,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _filterRev.dispose();
     super.dispose();
   }
 
@@ -47,6 +77,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
   void didUpdateWidget(covariant HistoryScreen old) {
     super.didUpdateWidget(old);
     if (widget.active && !old.active) _load();
+    // Saiu da aba: a seleção não fica pendurada (e o "voltar" do Android volta a funcionar normalmente)
+    if (!widget.active && old.active && _selecting) {
+      _selecting = false;
+      _selection.clear();
+    }
   }
 
   Future<void> _load() async {
@@ -54,10 +89,326 @@ class _HistoryScreenState extends State<HistoryScreen> {
       final h = await Native.getHistory();
       // Cards manuais (corrida/bônus) e corridas aceitas sempre aparecem (ex.: PIN sem oferta, valor a preencher);
       // ofertas só lidas abaixo de R$ 4 são ruído de leitura
-      if (mounted)
-        setState(() => _items =
-            h.where((o) => o.manual || o.isBonus || o.accepted || o.price >= 4.0).toList());
+      if (!mounted) return;
+      setState(() {
+        _loaded = true;
+        _loadError = null;
+        _all = h;
+        _items = h
+            .where((o) => o.manual || o.isBonus || o.accepted || o.price >= 4.0)
+            .toList();
+        // Card que sumiu (excluído no outro aparelho) sai da seleção: a contagem fica certa
+        if (_selection.isNotEmpty) {
+          final alive = {for (final o in h) o.time};
+          _selection.retainWhere(alive.contains);
+        }
+      });
+    } catch (e) {
+      if (mounted && !_loaded) setState(() => _loadError = e);
+    }
+  }
+
+  // ───────────── Seleção para excluir em lote ─────────────
+
+  int get _todayStartMs {
+    final n = DateTime.now();
+    return DateTime(n.year, n.month, n.day).millisecondsSinceEpoch;
+  }
+
+  /// Inclui as ofertas abaixo de R$ 4 que a lista não mostra.
+  List<OfferRecord> get _offersBeforeToday => offersBefore(_all, _todayStartMs);
+
+  void _startSelecting([OfferRecord? first]) => setState(() {
+        _selecting = true;
+        if (first != null) _selection.add(first.time);
+      });
+
+  void _stopSelecting() => setState(() {
+        _selecting = false;
+        _selection.clear();
+      });
+
+  void _toggleSelected(OfferRecord o) => setState(() {
+        if (!_selection.remove(o.time)) _selection.add(o.time);
+      });
+
+  /// Marca o grupo inteiro; se já estava todo marcado, desmarca.
+  void _toggleGroup(List<OfferRecord> group) => setState(() {
+        final times = group.map((o) => o.time);
+        if (times.every(_selection.contains)) {
+          _selection.removeAll(times);
+        } else {
+          _selection.addAll(times);
+        }
+      });
+
+  Future<void> _deleteSelected() async {
+    if (_selection.isEmpty || _deleting) return;
+    final byTime = {for (final o in _all) o.time: o};
+    final chosen =
+        _selection.map((t) => byTime[t]).whereType<OfferRecord>().toList();
+    if (chosen.isEmpty) return;
+    final bonus = chosen.where((o) => o.isBonus).length;
+    final rides = chosen.where((o) => !o.isBonus && o.accepted).length;
+    final manual =
+        chosen.where((o) => !o.isBonus && !o.accepted && o.manual).length;
+    final offers = chosen.length - bonus - rides - manual;
+    final visible = {for (final o in _items) o.time};
+    final hidden = chosen.where((o) => !visible.contains(o.time)).length;
+    String plural(int n, String one, String many) => n == 1 ? one : many;
+    // Com dois aparelhos, o app sincroniza logo depois (o outro apaga os mesmos cards)
+    var solo = false;
+    try {
+      solo = (await Native.getSettings()).workMode == 'solo';
     } catch (_) {}
+    if (!mounted) return;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Neon.surface,
+        title: Text(
+            'Excluir ${chosen.length} ${plural(chosen.length, 'card', 'cards')}?',
+            style: TextStyle(color: Neon.red, fontWeight: FontWeight.bold)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (offers > 0)
+              Text(
+                  '• $offers ${plural(offers, 'oferta não aceita', 'ofertas não aceitas')}'
+                  '${hidden > 0 ? ' ($hidden abaixo de R\$ 4, que a lista não mostra)' : ''}',
+                  style: TextStyle(color: Neon.white)),
+            if (rides > 0)
+              Text(
+                  '• $rides ${plural(rides, 'corrida aceita', 'corridas aceitas')}: '
+                  '${plural(rides, 'sai', 'saem')} dos ganhos e dos relatórios',
+                  style: const TextStyle(
+                      color: Color(0xFFF87171), fontWeight: FontWeight.bold)),
+            if (bonus > 0)
+              Text('• $bonus ${plural(bonus, 'bônus', 'bônus')}',
+                  style: const TextStyle(
+                      color: Color(0xFFF87171), fontWeight: FontWeight.bold)),
+            if (manual > 0)
+              Text(
+                  '• $manual ${plural(manual, 'card manual', 'cards manuais')}',
+                  style: TextStyle(color: Neon.white)),
+            const SizedBox(height: 12),
+            Text(
+              solo
+                  ? 'Não pode ser desfeito.'
+                  : 'Não pode ser desfeito. O outro aparelho apaga os mesmos cards: a sincronização começa em seguida.',
+              style: TextStyle(color: Neon.textDim, fontSize: 12.5),
+            ),
+          ],
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('CANCELAR'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text('EXCLUIR',
+                style: TextStyle(color: Neon.red, fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _deleting = true);
+    int n = 0;
+    try {
+      n = await Native.deleteHistoryItems(chosen.map((o) => o.time).toList());
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _deleting = false;
+      _selecting = false;
+      _selection.clear();
+    });
+    await _load();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      duration: const Duration(seconds: 3),
+      backgroundColor: n > 0 ? const Color(0xFF991B1B) : Neon.red,
+      content: Text(n > 0
+          ? '✓ $n ${plural(n, 'card excluído', 'cards excluídos')} do histórico.'
+              '${solo ? '' : ' Sincronizando com o outro aparelho…'}'
+          : 'Nada foi excluído (os cards já não estavam no histórico).'),
+    ));
+  }
+
+  Widget _selectChip({
+    required IconData icon,
+    required String label,
+    required Color color,
+    VoidCallback? onTap,
+    bool on = false,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: GlassChip(
+          icon: on ? Icons.check_box_rounded : icon,
+          label: label,
+          color: color,
+          selected: on,
+          onTap: onTap),
+    );
+  }
+
+  /// Cabeçalho do modo seleção: sair, contagem, EXCLUIR e os atalhos de marcação.
+  Widget _buildSelectionHeader() {
+    final before = _offersBeforeToday;
+    final everything = allBefore(_all, _todayStartMs);
+    final visible = _filteredItems;
+    final beforeOn =
+        before.isNotEmpty && before.every((o) => _selection.contains(o.time));
+    final everythingOn = everything.isNotEmpty &&
+        everything.every((o) => _selection.contains(o.time));
+    final visibleOn =
+        visible.isNotEmpty && visible.every((o) => _selection.contains(o.time));
+    final n = _selection.length;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 8, 12, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              IconButton(
+                onPressed: _deleting ? null : _stopSelecting,
+                tooltip: 'Sair da seleção',
+                icon: Icon(Icons.close_rounded, color: Neon.white, size: 24),
+              ),
+              Expanded(
+                child: Text(
+                  n == 0
+                      ? 'Toque nos cards para marcar'
+                      : '$n ${n == 1 ? 'selecionado' : 'selecionados'}',
+                  style: TextStyle(
+                      color: Neon.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w900),
+                ),
+              ),
+              FilledButton.icon(
+                onPressed: n == 0 || _deleting ? null : _deleteSelected,
+                style: FilledButton.styleFrom(
+                  backgroundColor: Neon.red,
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor: Neon.surfaceHi,
+                  disabledForegroundColor: Neon.textDim,
+                ),
+                icon: _deleting
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.delete_rounded, size: 18),
+                label: const Text('EXCLUIR',
+                    style: TextStyle(fontWeight: FontWeight.w900)),
+              ),
+            ],
+          ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(12, 4, 4, 2),
+            child: Row(
+              children: [
+                _selectChip(
+                  icon: Icons.history_rounded,
+                  label: 'Ofertas antes de hoje (${before.length})',
+                  color: Neon.amber,
+                  on: beforeOn,
+                  onTap: before.isEmpty ? null : () => _toggleGroup(before),
+                ),
+                _selectChip(
+                  icon: Icons.event_busy_rounded,
+                  label: 'Tudo antes de hoje (${everything.length})',
+                  color: const Color(0xFFF87171),
+                  on: everythingOn,
+                  onTap: everything.isEmpty
+                      ? null
+                      : () => _toggleGroup(everything),
+                ),
+                _selectChip(
+                  icon: Icons.select_all_rounded,
+                  label: 'Toda a lista (${visible.length})',
+                  color: Neon.cyan,
+                  on: visibleOn,
+                  onTap: visible.isEmpty ? null : () => _toggleGroup(visible),
+                ),
+                if (n > 0)
+                  _selectChip(
+                    icon: Icons.remove_done_rounded,
+                    label: 'Desmarcar tudo',
+                    color: Neon.textDim,
+                    onTap: () => setState(_selection.clear),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Card da lista; no modo seleção, o toque marca/desmarca (os botões do card ficam inativos).
+  Widget _buildTile(OfferRecord o) {
+    final tile = o.isBonus
+        ? BonusTile(
+            bonus: o,
+            onLongPress: _selecting ? null : () => _showItemOptions(o))
+        : OfferTile(
+            offer: o,
+            onLongPress: _selecting ? null : () => _showItemOptions(o));
+    if (!_selecting) return tile;
+    final sel = _selection.contains(o.time);
+    final radius = BorderRadius.circular(o.isBonus ? 14 : 18);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _toggleSelected(o),
+      onLongPress: () => _toggleSelected(o),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          IgnorePointer(child: Opacity(opacity: sel ? 1.0 : 0.6, child: tile)),
+          if (sel)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Neon.red.withValues(alpha: 0.08),
+                    borderRadius: radius,
+                    border: Border.all(color: Neon.red, width: 2.5),
+                  ),
+                ),
+              ),
+            ),
+          Positioned(
+            top: -4,
+            right: -4,
+            child: Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: sel ? Neon.red : Neon.surface,
+                border:
+                    Border.all(color: sel ? Neon.red : Neon.white60, width: 2),
+              ),
+              child: sel
+                  ? const Icon(Icons.check_rounded,
+                      size: 18, color: Colors.white)
+                  : null,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _importFromPrint() async {
@@ -83,7 +434,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             style: TextStyle(color: Neon.red, fontWeight: FontWeight.bold)),
         content: Text(
           'Isso apaga as ${_items.length} corridas deste aparelho, de todos os dias, e não pode ser desfeito.\n\n'
-          'Para sincronizar com o outro aparelho, use o botão de setas, não a lixeira.',
+          'O outro aparelho recebe as mudanças sozinho, em tempo real: não precisa apagar para sincronizar.',
           style: TextStyle(color: Neon.white),
         ),
         actions: [
@@ -114,7 +465,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
         content: Text(r['success'] == true
             ? '✓ Backup do histórico (${_items.length} cards) salvo na sua conta Google.'
             : (r['message']?.toString() ?? 'Falha ao salvar no Google Drive.')),
-        backgroundColor: r['success'] == true ? const Color(0xFF15803D) : Neon.red,
+        backgroundColor:
+            r['success'] == true ? const Color(0xFF15803D) : Neon.red,
         duration: const Duration(seconds: 5),
       ));
       return;
@@ -125,7 +477,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
       content: Text(res['success'] == true
           ? '✓ Backup do histórico (${_items.length} cards) gerado. Escolha "Salvar no Drive" para guardar na sua conta Google.'
           : (res['message']?.toString() ?? 'Erro ao gerar o backup.')),
-      backgroundColor: res['success'] == true ? const Color(0xFF15803D) : Neon.red,
+      backgroundColor:
+          res['success'] == true ? const Color(0xFF15803D) : Neon.red,
       duration: const Duration(seconds: 5),
     ));
   }
@@ -156,7 +509,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
         return o.overallStatus.toUpperCase() == 'PURPLE' ||
             (o.matchedBlacklist != null && o.matchedBlacklist!.isNotEmpty) ||
             (o.badReason != null &&
-                (o.badReason!.toLowerCase().contains('indesejado') || o.badReason!.toLowerCase().contains('área de risco')));
+                (o.badReason!.toLowerCase().contains('indesejado') ||
+                    o.badReason!.toLowerCase().contains('área de risco')));
       case 'long_pickup':
         return o.overallStatus.toUpperCase() == 'BROWN' ||
             (o.badReason != null &&
@@ -175,14 +529,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
     }
   }
 
-  // Contadores de plataformas
-  int get _countPlatformAll => _items.length;
-  int get _countUber =>
-      _items.where((o) => o.source.toLowerCase() == 'uber').length;
-  int get _count99 =>
-      _items.where((o) => o.source.toLowerCase() == '99').length;
-  int get _countInDrive =>
-      _items.where((o) => o.source.toLowerCase() == 'indrive').length;
+  int _countPlatform(String id) =>
+      _items.where((o) => o.source.toLowerCase() == id.toLowerCase()).length;
 
   // Contador de status considerando as plataformas selecionadas
   int _countForStatus(String statusId) {
@@ -200,176 +548,261 @@ class _HistoryScreenState extends State<HistoryScreen> {
     }).toList();
   }
 
-  Widget _buildPlatformChip({
-    required String id,
-    required String label,
-    required int count,
-    required Color activeColor,
-    IconData? icon,
-  }) {
-    final isSelected = id == 'all'
-        ? _selectedPlatforms.isEmpty
-        : _selectedPlatforms.any((p) => p.toLowerCase() == id.toLowerCase());
+  // ───────────── Filtros ─────────────
+  // Aplicativo: abas deslizantes no cabeçalho (seleção única). Situação: botão "Filtros", que abre a
+  // gaveta no celular e um painel suspenso no tablet.
 
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: InkWell(
-        onTap: () {
-          setState(() {
-            if (id == 'all') {
-              _selectedPlatforms.clear();
-            } else {
-              final exists = _selectedPlatforms
-                  .any((p) => p.toLowerCase() == id.toLowerCase());
-              if (exists) {
-                _selectedPlatforms
-                    .removeWhere((p) => p.toLowerCase() == id.toLowerCase());
-              } else {
-                _selectedPlatforms.add(id);
-              }
-            }
-          });
-        },
-        borderRadius: BorderRadius.circular(10),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? activeColor.withValues(alpha: 0.18)
-                : Neon.surfaceHi,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: isSelected ? activeColor : Neon.white12,
-              width: isSelected ? 1.5 : 1.0,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
+  /// Avisa o painel/gaveta de filtros aberto para redesenhar marcações e contagens.
+  final _filterRev = ValueNotifier<int>(0);
+  final _filterMenu = MenuController();
+  bool _filterOpen = false;
+
+  /// Tela larga (tablet ou celular deitado): cabeçalho numa linha só e filtros em painel suspenso.
+  bool get _wide => MediaQuery.sizeOf(context).width >= 600;
+
+  String? get _platform =>
+      _selectedPlatforms.isEmpty ? null : _selectedPlatforms.first;
+
+  void _setPlatform(String? id) => _changeFilters(() {
+        _selectedPlatforms.clear();
+        if (id != null) _selectedPlatforms.add(id);
+      });
+
+  int get _activeFilterCount => _selectedStatuses.length;
+
+  void _changeFilters(VoidCallback fn) {
+    setState(fn);
+    _filterRev.value++;
+  }
+
+  void _toggleStatus(String id) {
+    if (!_selectedStatuses.remove(id)) _selectedStatuses.add(id);
+  }
+
+  void _clearFilters() {
+    _selectedPlatforms.clear();
+    _selectedStatuses.clear();
+  }
+
+  List<HistoryFilter> get _activeStatusFilters => [
+        for (final g in historyFilterGroups())
+          for (final f in g.filters)
+            if (_selectedStatuses.contains(f.id)) f,
+      ];
+
+  Map<String?, int> get _platformCounts => {
+        null: _items.length,
+        for (final t in PlatformTabs.defaultTabs)
+          if (t.id != null) t.id: _countPlatform(t.id!),
+      };
+
+  String get _filterScope => _platform == null
+      ? 'Contagem em todos os aplicativos'
+      : 'Contagem no $_platform';
+
+  void _setFilterOpen(bool v) {
+    // O menu avisa ao fechar até durante a montagem da tela: atualiza depois do quadro
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _filterOpen != v) setState(() => _filterOpen = v);
+    });
+  }
+
+  Widget _filterGrid({double? width}) => ValueListenableBuilder<int>(
+        valueListenable: _filterRev,
+        builder: (_, __, ___) => FilterGrid(
+          width: width,
+          groups: historyFilterGroups(),
+          count: _countForStatus,
+          isOn: _selectedStatuses.contains,
+          onToggle: (id) => _changeFilters(() => _toggleStatus(id)),
+        ),
+      );
+
+  Widget _filterFooter(VoidCallback close) => ValueListenableBuilder<int>(
+        valueListenable: _filterRev,
+        builder: (_, __, ___) {
+          final n = _filteredItems.length;
+          return Row(
             children: [
-              if (icon != null) ...[
-                Icon(icon,
-                    size: 14, color: isSelected ? activeColor : Neon.textDim),
-                const SizedBox(width: 5),
-              ],
-              Text(
-                label,
-                style: TextStyle(
-                  color: isSelected ? Neon.white : Neon.textDim,
-                  fontSize: 12,
-                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _activeFilterCount == 0
+                      ? null
+                      : () => _changeFilters(_selectedStatuses.clear),
+                  child: const Text('Limpar'),
                 ),
               ),
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? activeColor
-                      : Neon.white.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  '$count',
-                  style: TextStyle(
-                    color: isSelected
-                        ? (activeColor.computeLuminance() > 0.4
-                            ? Neon.onAccent
-                            : Neon.white)
-                        : Neon.textDim,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w900,
-                  ),
+              const SizedBox(width: 12),
+              Expanded(
+                flex: 2,
+                child: FilledButton(
+                  onPressed: close,
+                  child: Text(n == 1 ? 'Ver 1 card' : 'Ver $n cards'),
                 ),
               ),
             ],
-          ),
+          );
+        },
+      );
+
+  Future<void> _openFilters() async {
+    if (_wide) {
+      _filterMenu.isOpen ? _filterMenu.close() : _filterMenu.open();
+      return;
+    }
+    setState(() => _filterOpen = true);
+    await showAppSheet<void>(
+      context,
+      title: 'Filtros',
+      subtitle: _filterScope,
+      icon: Icons.tune_rounded,
+      builder: (ctx) => _filterGrid(),
+      footer: (ctx) => _filterFooter(() => Navigator.pop(ctx)),
+    );
+    if (mounted) setState(() => _filterOpen = false);
+  }
+
+  /// Painel suspenso do tablet: vidro fosco (camada única), grade Bento e rodapé com a ação.
+  Widget _filterPopover() {
+    const width = 440.0;
+    const pad = 16.0;
+    return SizedBox(
+      width: width,
+      child: FrostedGlass(
+        radius: Radii.xl,
+        padding: const EdgeInsets.fromLTRB(pad, 14, pad, pad),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Filtros', style: AppText.title),
+            const SizedBox(height: 2),
+            Text(_filterScope,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppText.caption.copyWith(color: Neon.textDim)),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(context).height * 0.6),
+              child: SingleChildScrollView(
+                  primary: false, // o menu e a lista já usam o controlador principal
+                  child: _filterGrid(width: width - pad * 2)),
+            ),
+            const SizedBox(height: 14),
+            _filterFooter(_filterMenu.close),
+          ],
         ),
       ),
     );
   }
 
-  Widget _buildFilterChip({
-    required String id,
-    required String label,
-    required int count,
-    required Color activeColor,
-    IconData? icon,
-  }) {
-    final isSelected = id == 'all'
-        ? _selectedStatuses.isEmpty
-        : _selectedStatuses.contains(id);
+  Widget _filtersControl({required bool compact}) {
+    final button = FiltersButton(
+      active: _activeStatusFilters,
+      compact: compact,
+      open: _filterOpen,
+      onTap: _openFilters,
+    );
+    if (!_wide) return button;
+    return MenuAnchor(
+      controller: _filterMenu,
+      alignmentOffset: const Offset(0, 8),
+      onOpen: () => _setFilterOpen(true),
+      onClose: () => _setFilterOpen(false),
+      style: const MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(Colors.transparent),
+        shadowColor: WidgetStatePropertyAll(Colors.transparent),
+        surfaceTintColor: WidgetStatePropertyAll(Colors.transparent),
+        elevation: WidgetStatePropertyAll(0),
+        padding: WidgetStatePropertyAll(EdgeInsets.zero),
+      ),
+      menuChildren: [_filterPopover()],
+      child: button,
+    );
+  }
 
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: InkWell(
-        onTap: () {
-          setState(() {
-            if (id == 'all') {
-              _selectedStatuses.clear();
-            } else {
-              if (_selectedStatuses.contains(id)) {
-                _selectedStatuses.remove(id);
-              } else {
-                _selectedStatuses.add(id);
-              }
-            }
-          });
-        },
-        borderRadius: BorderRadius.circular(20),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? activeColor.withValues(alpha: 0.22)
-                : Neon.surfaceHi,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: isSelected ? activeColor : Neon.white12,
-              width: isSelected ? 1.5 : 1.0,
+  /// Fileira de filtros: "Filtros" à esquerda, aplicativos à direita.
+  Widget _filterRow() {
+    final tabs = PlatformTabs(
+      selected: _platform,
+      counts: _platformCounts,
+      onChanged: _setPlatform,
+    );
+    return LayoutBuilder(builder: (context, box) {
+      final room =
+          box.maxWidth - PlatformTabs.widthOf(PlatformTabs.defaultTabs) - 8;
+      return Row(
+        children: [
+          Flexible(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: _filtersControl(compact: room < 150),
             ),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (icon != null) ...[
-                Icon(icon,
-                    size: 14, color: isSelected ? activeColor : Neon.textDim),
-                const SizedBox(width: 4),
-              ],
-              Text(
-                label,
-                style: TextStyle(
-                  color: isSelected ? Neon.white : Neon.textDim,
-                  fontSize: 12,
-                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? activeColor
-                      : Neon.white.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  '$count',
-                  style: TextStyle(
-                    color: isSelected
-                        ? (activeColor.computeLuminance() > 0.4
-                            ? Neon.onAccent
-                            : Neon.white)
-                        : Neon.textDim,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-              ),
-            ],
+          const SizedBox(width: 8),
+          tabs,
+        ],
+      );
+    });
+  }
+
+  Widget _headerActions() => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            onPressed: _addManualEntry,
+            tooltip: 'Adicionar card (corrida ou bônus)',
+            icon: Icon(Icons.add_circle_outline_rounded,
+                color: Neon.lime, size: 26),
           ),
+          const SizedBox(width: 8),
+          IconButton(
+            onPressed: _showMoreMenu,
+            tooltip: 'Mais opções',
+            icon: Icon(Icons.more_horiz_rounded, color: Neon.textDim, size: 26),
+          ),
+        ],
+      );
+
+  /// Cabeçalho adaptável: no celular, título + ações e, embaixo, a fileira de filtros; na tela larga,
+  /// tudo numa linha só.
+  Widget _buildHeader() {
+    final hasItems = _items.isNotEmpty;
+    if (_wide && !_selecting) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 12, 8),
+        child: Row(
+          children: [
+            LargeTitle('Corridas', subtitle: _version),
+            const SizedBox(width: 24),
+            if (hasItems) Expanded(child: _filterRow()) else const Spacer(),
+            const SizedBox(width: 12),
+            _headerActions(),
+          ],
         ),
-      ),
+      );
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (_selecting)
+          _buildSelectionHeader()
+        else
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+            child: Row(
+              children: [
+                Expanded(child: LargeTitle('Corridas', subtitle: _version)),
+                _headerActions(),
+              ],
+            ),
+          ),
+        if (hasItems)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+            child: _filterRow(),
+          ),
+      ],
     );
   }
 
@@ -412,165 +845,97 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   Future<void> _showItemOptions(OfferRecord item) async {
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled:
-          true, // muitas opções: rola em vez de estourar (overflow de 151 px)
-      backgroundColor: Neon.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: ConstrainedBox(
-          constraints:
-              BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.85),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 40,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 12),
-                  decoration: BoxDecoration(
-                    color: Neon.white24,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                if (!item.isBonus)
-                  ListTile(
-                    leading: Icon(
-                      item.accepted
-                          ? Icons.check_circle
-                          : Icons.check_circle_outline,
-                      color: const Color(0xFF22C55E),
-                      size: 24,
-                    ),
-                    title: Text(
-                      item.accepted
-                          ? 'Desmarcar Corrida Aceita'
-                          : 'Marcar como Corrida Aceita',
-                      style: const TextStyle(
-                          fontWeight: FontWeight.bold, fontSize: 14),
-                    ),
-                    subtitle: Text(
-                      item.accepted
-                          ? 'Remover status de aceita'
-                          : 'Registrar que esta corrida foi concluída',
-                      style: TextStyle(color: Neon.textDim, fontSize: 12),
-                    ),
-                    onTap: () => Navigator.pop(ctx, 'toggle'),
-                  ),
-                ListTile(
-                  leading: Icon(Icons.edit_rounded,
-                      color: Neon.cyan, size: 24),
-                  title: Text(item.isBonus ? 'Editar Bônus' : 'Editar Corrida',
-                      style: const TextStyle(
-                          fontWeight: FontWeight.bold, fontSize: 14)),
-                  subtitle: Text(
-                      'Valor, trechos, endereços, horários e observação',
-                      style: TextStyle(color: Neon.textDim, fontSize: 12)),
-                  onTap: () => Navigator.pop(ctx, 'edit'),
-                ),
-                if (!item.isBonus)
-                  ListTile(
-                    leading: Icon(Icons.document_scanner_rounded,
-                        color: Neon.lime, size: 24),
-                    title: const Text('Completar pelo Print',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 14)),
-                    subtitle: Text(
-                        'Escolha 1 ou 2 prints dos detalhes da corrida (Uber, 99, inDrive): preenche valor, km, tempo, endereços e horários que faltam',
-                        style: TextStyle(color: Neon.textDim, fontSize: 12)),
-                    onTap: () => Navigator.pop(ctx, 'print'),
-                  ),
-                if ((item.pickupAddress ?? '').isNotEmpty)
-                  ListTile(
-                    leading: Icon(Icons.send_to_mobile_rounded,
-                        color: Neon.lime, size: 24),
-                    title: const Text('Embarque → GPS do celular',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 14)),
-                    subtitle: Text(item.pickupAddress!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style:
-                            TextStyle(color: Neon.textDim, fontSize: 12)),
-                    onTap: () => Navigator.pop(ctx, 'gps_pickup'),
-                  ),
-                if ((item.dropoffAddress ?? '').isNotEmpty)
-                  ListTile(
-                    leading: Icon(Icons.send_to_mobile_rounded,
-                        color: Neon.magenta, size: 24),
-                    title: const Text('Destino → GPS do celular',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 14)),
-                    subtitle: Text(item.dropoffAddress!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style:
-                            TextStyle(color: Neon.textDim, fontSize: 12)),
-                    onTap: () => Navigator.pop(ctx, 'gps_dropoff'),
-                  ),
-                if ((item.pickupAddress ?? '').isNotEmpty ||
-                    (item.dropoffAddress ?? '').isNotEmpty)
-                  ListTile(
-                    leading: Icon(Icons.streetview_rounded,
-                        color: Neon.amber, size: 24),
-                    title: const Text('Street View no outro aparelho',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 14)),
-                    subtitle: Text(
-                        'Abre o local de embarque no mapa do aparelho ligado',
-                        style: TextStyle(color: Neon.textDim, fontSize: 12)),
-                    onTap: () => Navigator.pop(ctx, 'map_peer'),
-                  ),
-                if (!item.isBonus && item.accepted)
-                  ListTile(
-                    leading: Icon(
-                      item.isCanceled
-                          ? Icons.undo_rounded
-                          : Icons.cancel_outlined,
-                      color: const Color(0xFFF87171),
-                      size: 24,
-                    ),
-                    title: Text(
-                      item.isCanceled
-                          ? 'Desmarcar Cancelamento'
-                          : 'Marcar como Cancelada',
-                      style: const TextStyle(
-                          fontWeight: FontWeight.bold, fontSize: 14),
-                    ),
-                    subtitle: Text('Corrida aceita que foi cancelada',
-                        style: TextStyle(color: Neon.textDim, fontSize: 12)),
-                    onTap: () => Navigator.pop(ctx, 'cancel'),
-                  ),
-                if (!item.isBonus) Divider(color: Neon.white12),
-                ListTile(
-                  leading: Icon(Icons.delete_outline,
-                      color: Neon.red, size: 24),
-                  title: Text(
-                    item.isBonus
-                        ? 'Excluir Bônus do Histórico'
-                        : 'Excluir Corrida do Histórico',
-                    style: TextStyle(
-                        color: Neon.red,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 14),
-                  ),
-                  subtitle: Text(
-                    'Remover esta corrida permanentemente do histórico',
-                    style: TextStyle(color: Neon.textDim, fontSize: 12),
-                  ),
-                  onTap: () => Navigator.pop(ctx, 'delete'),
-                ),
-              ],
-            ),
+    _dismissHint(); // já descobriu o toque longo
+    final hasPickup = (item.pickupAddress ?? '').isNotEmpty;
+    final hasDropoff = (item.dropoffAddress ?? '').isNotEmpty;
+    final action = await showActionSheet<String>(
+      context,
+      title: item.isBonus ? 'Bônus' : 'Corrida',
+      subtitle: [
+        item.source,
+        if (item.price > 0)
+          'R\$ ${item.price.toStringAsFixed(2).replaceAll('.', ',')}',
+      ].where((t) => t.isNotEmpty).join(' · '),
+      actions: [
+        if (!item.isBonus)
+          SheetAction(
+            value: 'toggle',
+            label: item.accepted
+                ? 'Desmarcar corrida aceita'
+                : 'Marcar como corrida aceita',
+            subtitle: item.accepted
+                ? 'Remover status de aceita'
+                : 'Registrar que esta corrida foi aceita',
+            icon:
+                item.accepted ? Icons.check_circle : Icons.check_circle_outline,
+            color: Neon.okGreen,
           ),
+        SheetAction(
+          value: 'edit',
+          label: item.isBonus ? 'Editar bônus' : 'Editar corrida',
+          subtitle: 'Valor, trechos, endereços, horários e observação',
+          icon: Icons.edit_rounded,
+          color: Neon.cyan,
         ),
-      ),
+        if (!item.isBonus)
+          SheetAction(
+            value: 'print',
+            label: 'Completar pelo print',
+            subtitle: '1 ou 2 prints dos detalhes preenchem o que falta',
+            icon: Icons.document_scanner_rounded,
+            color: Neon.lime,
+          ),
+        if (hasPickup)
+          SheetAction(
+            value: 'gps_pickup',
+            label: 'Embarque → GPS do celular',
+            subtitle: item.pickupAddress,
+            icon: Icons.send_to_mobile_rounded,
+            color: Neon.lime,
+          ),
+        if (hasDropoff)
+          SheetAction(
+            value: 'gps_dropoff',
+            label: 'Destino → GPS do celular',
+            subtitle: item.dropoffAddress,
+            icon: Icons.send_to_mobile_rounded,
+            color: Neon.magenta,
+          ),
+        if (hasPickup || hasDropoff)
+          SheetAction(
+            value: 'map_peer',
+            label: 'Street View no outro aparelho',
+            subtitle: 'Abre o local de embarque no aparelho ligado',
+            icon: Icons.streetview_rounded,
+            color: Neon.amber,
+          ),
+        if (!item.isBonus && item.accepted)
+          SheetAction(
+            value: 'cancel',
+            label: item.isCanceled
+                ? 'Desmarcar cancelamento'
+                : 'Marcar como cancelada',
+            subtitle: 'Corrida aceita que foi cancelada',
+            icon: item.isCanceled ? Icons.undo_rounded : Icons.cancel_outlined,
+            color: Neon.red,
+          ),
+        SheetAction(
+          value: 'select',
+          label: 'Selecionar vários para excluir',
+          subtitle: 'Marca este card e outros e exclui de uma vez',
+          icon: Icons.checklist_rounded,
+          color: Neon.amber,
+        ),
+        SheetAction(
+          value: 'delete',
+          label: item.isBonus ? 'Excluir bônus' : 'Excluir corrida',
+          subtitle: 'Remove este card do histórico',
+          icon: Icons.delete_outline,
+          destructive: true,
+        ),
+      ],
     );
+    if (action == null || !mounted) return;
 
     Future<void> linkSend(String act, String address) async {
       final messenger = ScaffoldMessenger.of(context);
@@ -621,68 +986,48 @@ class _HistoryScreenState extends State<HistoryScreen> {
       await _toggleAccepted(item);
     } else if (action == 'delete') {
       await _deleteItem(item);
+    } else if (action == 'select') {
+      _startSelecting(item);
     }
   }
 
   /// "+": escolhe o tipo de card (corrida ou bônus) e abre o formulário.
   Future<void> _addManualEntry() async {
-    final type = await showModalBottomSheet<ManualEntryType>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Neon.surface,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
-      builder: (ctx) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
-                child: Text('Novo card no histórico',
-                    style: TextStyle(
-                        color: Neon.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w900)),
-              ),
-              ListTile(
-                leading: Icon(Icons.local_taxi_rounded, color: Neon.cyan),
-                title: const Text('Corrida',
-                    style: TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text(
-                    'Valor, trechos, nota, endereços, aceite, início e fim',
-                    style: TextStyle(color: Neon.textDim, fontSize: 12)),
-                onTap: () => Navigator.pop(ctx, ManualEntryType.ride),
-              ),
-              ListTile(
-                leading:
-                    Icon(Icons.card_giftcard_rounded, color: Neon.amber),
-                title: const Text('Bônus da plataforma',
-                    style: TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text('Promoções, metas e incentivos',
-                    style: TextStyle(color: Neon.textDim, fontSize: 12)),
-                onTap: () => Navigator.pop(ctx, ManualEntryType.bonus),
-              ),
-              ListTile(
-                leading: Icon(Icons.document_scanner_rounded,
-                    color: Neon.cyan),
-                title: const Text('Importar de print',
-                    style: TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text(
-                    'Print dos detalhes da corrida (Uber, 99, inDrive): o app lê e preenche',
-                    style: TextStyle(color: Neon.textDim, fontSize: 12)),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _importFromPrint();
-                },
-              ),
-              const SizedBox(height: 8),
-            ],
-          ),
+    final choice = await showActionSheet<String>(
+      context,
+      title: 'Novo card no histórico',
+      actions: [
+        SheetAction(
+          value: 'ride',
+          label: 'Corrida',
+          subtitle: 'Valor, trechos, nota, endereços, aceite, início e fim',
+          icon: Icons.local_taxi_rounded,
+          color: Neon.cyan,
         ),
-      ),
+        SheetAction(
+          value: 'bonus',
+          label: 'Bônus da plataforma',
+          subtitle: 'Promoções, metas e incentivos',
+          icon: Icons.card_giftcard_rounded,
+          color: Neon.amber,
+        ),
+        SheetAction(
+          value: 'print',
+          label: 'Importar de print',
+          subtitle: 'Print dos detalhes da corrida: o app lê e preenche',
+          icon: Icons.document_scanner_rounded,
+          color: Neon.lime,
+        ),
+      ],
     );
-    if (type == null || !mounted) return;
+    if (choice == null || !mounted) return;
+    if (choice == 'print') {
+      await _importFromPrint();
+      return;
+    }
+    final type =
+        choice == 'bonus' ? ManualEntryType.bonus : ManualEntryType.ride;
+    if (!mounted) return;
     final saved = await Navigator.push<bool>(
       context,
       MaterialPageRoute(builder: (_) => ManualEntryScreen(type: type)),
@@ -716,8 +1061,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             backgroundColor: Color(0xFF991B1B),
             content: Row(
               children: [
-                Icon(Icons.delete_sweep_outlined,
-                    color: Neon.white, size: 20),
+                Icon(Icons.delete_sweep_outlined, color: Neon.white, size: 20),
                 SizedBox(width: 10),
                 Text('✓ Corrida excluída do histórico!',
                     style: TextStyle(fontWeight: FontWeight.bold)),
@@ -729,288 +1073,161 @@ class _HistoryScreenState extends State<HistoryScreen> {
     } catch (_) {}
   }
 
+  // ───────────── Dica do toque longo (aparece uma vez) ─────────────
+
+  static const _hintFlag = 'corridas_dica_toque_longo';
+
+  void _dismissHint() {
+    if (_hintSeen) return;
+    setState(() => _hintSeen = true);
+    Native.setUiFlag(_hintFlag);
+  }
+
+  Widget _hintCard(IconData icon, Color color, String text,
+      {VoidCallback? onDismiss}) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Container(
+        padding: EdgeInsets.fromLTRB(12, 8, onDismiss == null ? 12 : 4, 8),
+        decoration: Glass.card(),
+        child: Row(
+          children: [
+            Icon(icon, size: 18, color: color),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(text,
+                  style: AppText.caption.copyWith(color: Neon.textDim)),
+            ),
+            if (onDismiss != null) ...[
+              const SizedBox(width: 8),
+              TextButton(onPressed: onDismiss, child: const Text('Entendi')),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// ⋯ do cabeçalho: ações menos usadas do histórico.
+  Future<void> _showMoreMenu() async {
+    final action = await showActionSheet<String>(
+      context,
+      title: 'Corridas',
+      actions: [
+        SheetAction(
+          value: 'backup',
+          label: 'Backup do histórico',
+          subtitle: 'Salvar uma cópia no Google Drive',
+          icon: Icons.cloud_upload_rounded,
+          color: Neon.cyan,
+        ),
+        if (_items.isNotEmpty)
+          SheetAction(
+            value: 'select',
+            label: 'Selecionar cards para excluir',
+            subtitle: 'Ex.: todas as ofertas de antes de hoje',
+            icon: Icons.checklist_rounded,
+            color: Neon.amber,
+          ),
+        if (_items.isNotEmpty)
+          SheetAction(
+            value: 'clear',
+            label: 'Limpar histórico',
+            subtitle: 'Apaga todos os cards deste aparelho',
+            icon: Icons.delete_outline,
+            destructive: true,
+          ),
+      ],
+    );
+    if (!mounted) return;
+    switch (action) {
+      case 'backup':
+        await _backupHistory();
+      case 'select':
+        _startSelecting();
+      case 'clear':
+        await _clear();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final filtered = _filteredItems;
 
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
-          child: Row(
-            children: [
-              // Título e versão empilhados: lado a lado apertavam a linha no celular e os ícones de
-              // sincronizar e limpar ficavam sobrepostos
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        'HISTÓRICO',
-                        style: TextStyle(
-                          color: Neon.cyan,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 2,
-                        ),
-                      ),
-                    ),
-                    if (_version.isNotEmpty)
-                      Text(_version,
-                          style: TextStyle(color: Neon.cyan.withValues(alpha: 0.75), fontSize: 10.5, fontWeight: FontWeight.w700)),
-                  ],
-                ),
+    // No modo seleção, o "voltar" do Android sai da seleção em vez de sair do app
+    return PopScope(
+      canPop: !_selecting && !(_filterOpen && _wide),
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_filterMenu.isOpen) {
+          _filterMenu.close();
+        } else if (_selecting && !_deleting) {
+          _stopSelecting();
+        }
+      },
+      child: Column(
+        children: [
+          _buildHeader(),
+          if (_items.isNotEmpty) ...[
+            if (_selecting)
+              _hintCard(
+                Icons.checklist_rounded,
+                Neon.amber,
+                'Toque nos cards para marcar ou desmarcar. "Ofertas antes de hoje" deixa as corridas aceitas, '
+                'bônus e cards manuais; "Tudo antes de hoje" leva tudo, inclusive as corridas aceitas.',
+              )
+            else if (!_hintSeen)
+              _hintCard(
+                Icons.touch_app_outlined,
+                Neon.cyan,
+                'Toque longo no card: editar, enviar endereço ao GPS do celular, marcar aceita ou cancelada, '
+                'excluir ou selecionar vários.',
+                onDismiss: _dismissHint,
               ),
-              IconButton(
-                onPressed: _addManualEntry,
-                tooltip: 'Adicionar card (corrida ou bônus)',
-                icon: Icon(Icons.add_circle_outline_rounded,
-                    color: Neon.lime, size: 24),
-              ),
-              IconButton(
-                // Sincronizar tudo agora fica em Configurações; aqui, o backup do histórico (Google Drive)
-                onPressed: _backupHistory,
-                tooltip: 'Backup do histórico (salvar no Google Drive)',
-                icon: Icon(Icons.cloud_upload_rounded,
-                    color: Neon.cyan, size: 22),
-              ),
-              if (_items.isNotEmpty) const SizedBox(width: 18),
-              if (_items.isNotEmpty)
-                IconButton(
-                  onPressed: _clear,
-                  tooltip: 'Limpar histórico',
-                  icon: Icon(Icons.delete_outline,
-                      color: Neon.textDim, size: 22),
-                ),
-            ],
-          ),
-        ),
-        if (_items.isNotEmpty) ...[
-          // Linha 1: Filtro de Plataformas (Todos Apps, Uber, 99, inDrive) - Multi-seleção
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
-            child: Row(
-              children: [
-                _buildPlatformChip(
-                  id: 'all',
-                  label: 'Todos Apps',
-                  count: _countPlatformAll,
-                  activeColor: Neon.cyan,
-                  icon: Icons.apps_rounded,
-                ),
-                _buildPlatformChip(
-                  id: 'Uber',
-                  label: 'Uber',
-                  count: _countUber,
-                  activeColor: Neon.white,
-                  icon: Icons.directions_car,
-                ),
-                _buildPlatformChip(
-                  id: '99',
-                  label: '99',
-                  count: _count99,
-                  activeColor: const Color(0xFFFFC800),
-                  icon: Icons.local_taxi,
-                ),
-                _buildPlatformChip(
-                  id: 'inDrive',
-                  label: 'inDrive',
-                  count: _countInDrive,
-                  activeColor: const Color(0xFF76BC21),
-                  icon: Icons.speed,
-                ),
-              ],
-            ),
-          ),
-
-          // Linha 2: Filtro de Status (Todas, Boas, Atenção, Ruins, Áreas de Risco, Embarque Longo, Aceitas) - Multi-seleção
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-            child: Row(
-              children: [
-                _buildFilterChip(
-                  id: 'all',
-                  label: 'Todas',
-                  count: _countForStatus('all'),
-                  activeColor: Neon.cyan,
-                  icon: Icons.list_rounded,
-                ),
-                _buildFilterChip(
-                  id: 'good',
-                  label: 'Boas',
-                  count: _countForStatus('good'),
-                  activeColor: const Color(0xFF22C55E),
-                  icon: Icons.check_circle_outline_rounded,
-                ),
-                _buildFilterChip(
-                  id: 'regular',
-                  label: 'Atenção',
-                  count: _countForStatus('regular'),
-                  activeColor: const Color(0xFFF59E0B),
-                  icon: Icons.warning_amber_rounded,
-                ),
-                _buildFilterChip(
-                  id: 'bad',
-                  label: 'Ruins',
-                  count: _countForStatus('bad'),
-                  activeColor: const Color(0xFFEF4444),
-                  icon: Icons.cancel_outlined,
-                ),
-                _buildFilterChip(
-                  id: 'unwanted',
-                  label: 'Áreas de Risco',
-                  count: _countForStatus('unwanted'),
-                  activeColor: Neon.purple,
-                  icon: Icons.block_rounded,
-                ),
-                if (_countForStatus('long_pickup') > 0)
-                  _buildFilterChip(
-                    id: 'long_pickup',
-                    label: 'Embarque Longo',
-                    count: _countForStatus('long_pickup'),
-                    activeColor: const Color(0xFFD97706),
-                    icon: Icons.timer_outlined,
-                  ),
-                _buildFilterChip(
-                  id: 'accepted',
-                  label: 'Aceitas',
-                  count: _countForStatus('accepted'),
-                  activeColor: Neon.lime,
-                  icon: Icons.check_box_rounded,
-                ),
-                _buildFilterChip(
-                  id: 'completed',
-                  label: 'Concluídas',
-                  count: _countForStatus('completed'),
-                  activeColor: const Color(0xFF38BDF8),
-                  icon: Icons.flag_rounded,
-                ),
-                if (_countForStatus('canceled') > 0)
-                  _buildFilterChip(
-                    id: 'canceled',
-                    label: 'Canceladas',
-                    count: _countForStatus('canceled'),
-                    activeColor: const Color(0xFFF87171),
-                    icon: Icons.cancel_outlined,
-                  ),
-                if (_countForStatus('bonus') > 0)
-                  _buildFilterChip(
-                    id: 'bonus',
-                    label: 'Bônus',
-                    count: _countForStatus('bonus'),
-                    activeColor: Neon.amber,
-                    icon: Icons.card_giftcard_rounded,
-                  ),
-                if (_countForStatus('manual') > 0)
-                  _buildFilterChip(
-                    id: 'manual',
-                    label: 'Manuais',
-                    count: _countForStatus('manual'),
-                    activeColor: Neon.magenta,
-                    icon: Icons.edit_note_rounded,
-                  ),
-                _buildFilterChip(
-                  id: 'faster',
-                  label: 'Mais Rápidas (▲)',
-                  count: _countForStatus('faster'),
-                  activeColor: const Color(0xFF22C55E),
-                  icon: Icons.arrow_upward_rounded,
-                ),
-                _buildFilterChip(
-                  id: 'slower',
-                  label: 'Mais Lentas (▼)',
-                  count: _countForStatus('slower'),
-                  activeColor: const Color(0xFFEF4444),
-                  icon: Icons.arrow_downward_rounded,
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: Neon.surface,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Neon.white10),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.touch_app_outlined, size: 14, color: Neon.cyan),
-                  SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      'Toque longo no card: editar, enviar endereço ao GPS do celular, marcar aceita/cancelada ou excluir.',
-                      style: TextStyle(color: Neon.textDim, fontSize: 11.5),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          ],
+          Expanded(
+            child: !_loaded || _loadError != null
+                ? StateView(
+                    loading: !_loaded,
+                    error: _loadError,
+                    onRetry: () {
+                      setState(() => _loadError = null);
+                      _load();
+                    },
+                    isEmpty: false,
+                    empty: const SizedBox.shrink(),
+                    child: const SizedBox.shrink(),
+                  )
+                : _items.isEmpty
+                    ? EmptyState(
+                        icon: Icons.receipt_long_rounded,
+                        title: 'Nenhuma corrida ainda',
+                        message:
+                            'As ofertas lidas no Uber, 99 e inDrive aparecem aqui. Você também pode lançar à mão.',
+                        actionLabel: 'Adicionar corrida ou bônus',
+                        actionIcon: Icons.add_rounded,
+                        onAction: _addManualEntry,
+                      )
+                    : (filtered.isEmpty
+                        ? EmptyState(
+                            icon: Icons.filter_list_off_rounded,
+                            title: 'Nada com esses filtros',
+                            message:
+                                'Nenhuma corrida combina com os filtros selecionados.',
+                            actionLabel: 'Limpar filtros',
+                            actionIcon: Icons.filter_alt_off_rounded,
+                            onAction: () => _changeFilters(_clearFilters),
+                          )
+                        : ListView.separated(
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                            itemCount: filtered.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(height: 10),
+                            itemBuilder: (_, i) => _buildTile(filtered[i]),
+                          )),
           ),
         ],
-        Expanded(
-          child: _items.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text('Sem ofertas registradas.',
-                          style: TextStyle(color: Neon.textDim)),
-                      const SizedBox(height: 10),
-                      TextButton.icon(
-                        onPressed: _addManualEntry,
-                        icon: const Icon(Icons.add_rounded),
-                        label: const Text('Adicionar corrida ou bônus'),
-                      ),
-                    ],
-                  ),
-                )
-              : (filtered.isEmpty
-                  ? Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.filter_list_off_rounded,
-                              color: Neon.textDim, size: 40),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Nenhuma corrida encontrada para os filtros selecionados.',
-                            style: TextStyle(color: Neon.textDim, fontSize: 13),
-                          ),
-                          const SizedBox(height: 10),
-                          TextButton(
-                            onPressed: () => setState(() {
-                              _selectedPlatforms.clear();
-                              _selectedStatuses.clear();
-                            }),
-                            child: const Text('Limpar filtros'),
-                          ),
-                        ],
-                      ),
-                    )
-                  : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                      itemCount: filtered.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 10),
-                      itemBuilder: (_, i) => filtered[i].isBonus
-                          ? BonusTile(
-                              bonus: filtered[i],
-                              onLongPress: () => _showItemOptions(filtered[i]))
-                          : OfferTile(
-                              offer: filtered[i],
-                              onLongPress: () => _showItemOptions(filtered[i]),
-                            ),
-                    )),
-        ),
-      ],
+      ),
     );
   }
 }
@@ -1076,8 +1293,7 @@ class BonusTile extends StatelessWidget {
                           fontWeight: FontWeight.w700)),
                   const SizedBox(height: 2),
                   Text(_fmtDate(bonus.time),
-                      style:
-                          TextStyle(color: Neon.textDim, fontSize: 11.5)),
+                      style: TextStyle(color: Neon.textDim, fontSize: 11.5)),
                 ],
               ),
             ),

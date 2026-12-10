@@ -89,4 +89,13 @@ class SharedSettingsMergeTest {
         assertEquals("popup", tablet.getString("gpsWindow"))
         assertEquals("both_multimedia", tablet.getString("workMode")) // o modo de trabalho viaja
     }
+
+    /** 07/12: a câmera grava só no aparelho onde foi ligada; o nº de corridas do passageiro vale para os dois. */
+    @Test fun cameraFicaNoAparelhoNumeroDeCorridasViaja() {
+        val celular = JSONObject().put("securityCamera", true).put("showPassengerTrips", true)
+        Store.mergeSharedSettings(celular, JSONObject().put("securityCamera", false).put("showPassengerTrips", false),
+            incomingNewer = true)
+        assertTrue(celular.getBoolean("securityCamera"))
+        assertEquals(false, celular.getBoolean("showPassengerTrips"))
+    }
 }

@@ -30,6 +30,23 @@ class OfferNotificationController(private val context: Context) {
             }
             return base + if (accepted) 1 else 0
         }
+
+        /** Notificações com mapa ligadas NESTE aparelho (ajuste do tablet ou do celular, compartilhado). */
+        fun enabledHere(context: Context): Boolean {
+            val s = Store(context.applicationContext).settings()
+            return enabledFor(LinkManager.isTablet(context), s.mapNotifTablet, s.mapNotifPhone)
+        }
+
+        fun enabledFor(isTablet: Boolean, tablet: Boolean, phone: Boolean): Boolean = if (isTablet) tablet else phone
+
+        /** Caixa da nota: "4,91", "4,91 • 438", "-- • +999" (sem nota), "--". */
+        fun ratingText(rating: Double?, trips: String?): String {
+            val r = if (rating != null) {
+                (if (rating % 1.0 == 0.0) "%.1f".format(java.util.Locale.US, rating) else "%.2f".format(java.util.Locale.US, rating))
+                    .replace('.', ',')
+            } else "--"
+            return if (trips.isNullOrBlank()) r else "$r • $trips"
+        }
     }
 
     private val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -70,6 +87,10 @@ class OfferNotificationController(private val context: Context) {
      */
     fun show(offer: Offer, e: Evaluation, accepted: Boolean = true) {
         try {
+            // Configurações → "Notificações com mapa": desligadas neste aparelho, nada aparece
+            val settings = Store(context.applicationContext).settings()
+            val isTablet = LinkManager.isTablet(context)
+            if (!enabledFor(isTablet, settings.mapNotifTablet, settings.mapNotifPhone)) return
             val notifId = notificationId(offer.source, accepted)
             val remoteViews = RemoteViews(context.packageName, R.layout.notification_offer)
 
@@ -105,11 +126,12 @@ class OfferNotificationController(private val context: Context) {
             remoteViews.setTextViewText(R.id.val_hour, hourValStr)
             remoteViews.setInt(R.id.box_hour, "setBackgroundColor", getStatusColor(e.hourStatus))
 
-            // Nota do Passageiro
-            val ratingStr = if (offer.rating != null) {
-                if (offer.rating % 1.0 == 0.0) "%.1f".format(offer.rating) else "%.2f".format(offer.rating)
-            } else "--"
-            remoteViews.setTextViewText(R.id.val_rating, ratingStr.replace('.', ','))
+            // Nota do Passageiro (+ nº de corridas, se ligado neste aparelho)
+            val trips = if (enabledFor(isTablet, settings.notifTripsTablet, settings.notifTripsPhone)) {
+                OverlayFields.tripsShort(offer.passengerTrips, offer.passengerTripsPlus)
+            } else null
+            remoteViews.setTextViewText(R.id.label_rating, if (trips != null) "Nota • Corridas" else "Nota")
+            remoteViews.setTextViewText(R.id.val_rating, ratingText(offer.rating, trips))
             remoteViews.setInt(R.id.box_rating, "setBackgroundColor", getStatusColor(e.ratingStatus))
 
             // 4. Endereços de Embarque e Destino + Botões do Google Maps
@@ -147,7 +169,7 @@ class OfferNotificationController(private val context: Context) {
             }
 
             val notification = NotificationCompat.Builder(context, if (accepted) CHANNEL_ID else CHANNEL_READ_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_amigao)
                 .setCustomContentView(remoteViews)
                 .setCustomBigContentView(remoteViews)
                 .setStyle(NotificationCompat.DecoratedCustomViewStyle())

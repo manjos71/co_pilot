@@ -1,6 +1,9 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+
+import 'services/travel_time.dart';
 
 /// Configurações do Semáforo para um aplicativo ou globais.
 /// Ruim: abaixo deste valor é considerado prejudicial / rejeitado (Vermelho).
@@ -68,9 +71,24 @@ class AppSettings {
   const AppSettings({
     this.overlayEnabled = true,
     this.overlayDurationSeconds = 5,
+    this.overlayKmScale = 1.0,
+    this.overlayDetailScale = 1.0,
+    this.overlayRatingScale = 1.0,
+    this.overlayShowTrips = true,
+    this.mapNotifTablet = true,
+    this.mapNotifPhone = true,
+    this.mapNotifBoth = true,
+    this.notifTripsTablet = true,
+    this.notifTripsPhone = true,
+    this.notifTripsBoth = true,
     this.hourDelta = 0.0,
     this.saveScreenshots = true,
     this.saveVideos = true,
+    this.securityCamera = false,
+    this.showPassengerTrips = true,
+    this.overlayStyle = 'classica',
+    this.overlayFields = 'nota,hora,km,distancia,tempo,valor',
+    this.rideMarkersJson,
     this.customStorageDirUri,
     this.customStorageDirPath,
     this.global = const SemaforoConfig(),
@@ -109,9 +127,43 @@ class AppSettings {
 
   final bool overlayEnabled;
   final int overlayDurationSeconds;
+
+  /// Tarja: escala da fonte do R\$/km e da linha "km • tempo • valor" (1,0 = padrão). Só deste aparelho.
+  final double overlayKmScale;
+  final double overlayDetailScale;
+  /// Tarja: tamanho da nota e do nº de corridas do passageiro (só deste aparelho).
+  final double overlayRatingScale;
+  /// Tarja: mostra o nº de corridas do passageiro ao lado da nota.
+  final bool overlayShowTrips;
+
+  /// Notificações (oferta lida e corrida aceita) com os mapas do embarque e do destino, por aparelho.
+  final bool mapNotifTablet;
+  final bool mapNotifPhone;
+
+  /// Última escolha na tela: a mudança vale nos dois aparelhos (true) ou só neste.
+  final bool mapNotifBoth;
+
+  /// Notificações: nº de corridas do passageiro na caixa da nota ("4,91 • 438"), por aparelho. Compartilhadas.
+  final bool notifTripsTablet;
+  final bool notifTripsPhone;
+
+  /// Última escolha: ligar/desligar o nº de corridas vale nos dois aparelhos (true) ou só neste.
+  final bool notifTripsBoth;
   final double hourDelta;
   final bool saveScreenshots;
   final bool saveVideos;
+  /// Câmera de segurança do interior: gravação contínua em segundo plano (só deste aparelho).
+  final bool securityCamera;
+  /// Card do histórico: mostrar quantas corridas o passageiro já fez.
+  final bool showPassengerTrips;
+
+  /// Formato da tarja: 'classica' (fundo colorido, padrão) ou 'personalizada' (campos escolhidos, contornos).
+  final String overlayStyle;
+
+  /// Campos da tarja personalizada, na ordem (OverlayFields.kt).
+  final String overlayFields;
+  /// Marcadores de aceite/início/fim por plataforma (JSON); null = regras padrão. Viaja entre os aparelhos.
+  final String? rideMarkersJson;
   final String? customStorageDirUri;
   final String? customStorageDirPath;
   final SemaforoConfig global;
@@ -177,9 +229,24 @@ class AppSettings {
   AppSettings copyWith({
     bool? overlayEnabled,
     int? overlayDurationSeconds,
+    double? overlayKmScale,
+    double? overlayDetailScale,
+    double? overlayRatingScale,
+    bool? overlayShowTrips,
+    bool? mapNotifTablet,
+    bool? mapNotifPhone,
+    bool? mapNotifBoth,
+    bool? notifTripsTablet,
+    bool? notifTripsPhone,
+    bool? notifTripsBoth,
     double? hourDelta,
     bool? saveScreenshots,
     bool? saveVideos,
+    bool? securityCamera,
+    bool? showPassengerTrips,
+    String? overlayStyle,
+    String? overlayFields,
+    String? rideMarkersJson,
     String? customStorageDirUri,
     String? customStorageDirPath,
     SemaforoConfig? global,
@@ -218,9 +285,24 @@ class AppSettings {
     return AppSettings(
       overlayEnabled: overlayEnabled ?? this.overlayEnabled,
       overlayDurationSeconds: overlayDurationSeconds ?? this.overlayDurationSeconds,
+      overlayKmScale: overlayKmScale ?? this.overlayKmScale,
+      overlayDetailScale: overlayDetailScale ?? this.overlayDetailScale,
+      overlayRatingScale: overlayRatingScale ?? this.overlayRatingScale,
+      overlayShowTrips: overlayShowTrips ?? this.overlayShowTrips,
+      mapNotifTablet: mapNotifTablet ?? this.mapNotifTablet,
+      mapNotifPhone: mapNotifPhone ?? this.mapNotifPhone,
+      mapNotifBoth: mapNotifBoth ?? this.mapNotifBoth,
+      notifTripsTablet: notifTripsTablet ?? this.notifTripsTablet,
+      notifTripsPhone: notifTripsPhone ?? this.notifTripsPhone,
+      notifTripsBoth: notifTripsBoth ?? this.notifTripsBoth,
       hourDelta: hourDelta ?? this.hourDelta,
       saveScreenshots: saveScreenshots ?? this.saveScreenshots,
       saveVideos: saveVideos ?? this.saveVideos,
+      securityCamera: securityCamera ?? this.securityCamera,
+      showPassengerTrips: showPassengerTrips ?? this.showPassengerTrips,
+      overlayStyle: overlayStyle ?? this.overlayStyle,
+      overlayFields: overlayFields ?? this.overlayFields,
+      rideMarkersJson: rideMarkersJson ?? this.rideMarkersJson,
       customStorageDirUri: customStorageDirUri ?? this.customStorageDirUri,
       customStorageDirPath: customStorageDirPath ?? this.customStorageDirPath,
       global: global ?? this.global,
@@ -261,9 +343,24 @@ class AppSettings {
   Map<String, dynamic> toMap() => {
         'overlayEnabled': overlayEnabled,
         'overlayDurationSeconds': overlayDurationSeconds,
+        'overlayKmScale': overlayKmScale,
+        'overlayDetailScale': overlayDetailScale,
+        'overlayRatingScale': overlayRatingScale,
+        'overlayShowTrips': overlayShowTrips,
+        'mapNotifTablet': mapNotifTablet,
+        'mapNotifPhone': mapNotifPhone,
+        'mapNotifBoth': mapNotifBoth,
+        'notifTripsTablet': notifTripsTablet,
+        'notifTripsPhone': notifTripsPhone,
+        'notifTripsBoth': notifTripsBoth,
         'hourDelta': hourDelta,
         'saveScreenshots': saveScreenshots,
         'saveVideos': saveVideos,
+        'securityCamera': securityCamera,
+        'showPassengerTrips': showPassengerTrips,
+        'overlayStyle': overlayStyle,
+        'overlayFields': overlayFields,
+        'rideMarkersJson': rideMarkersJson,
         'customStorageDirUri': customStorageDirUri,
         'customStorageDirPath': customStorageDirPath,
         'global': global.toMap(),
@@ -304,9 +401,24 @@ class AppSettings {
     return AppSettings(
       overlayEnabled: (m['overlayEnabled'] as bool?) ?? true,
       overlayDurationSeconds: ((m['overlayDurationSeconds'] as num?)?.toInt() ?? 5).clamp(2, 8),
+      overlayKmScale: ((m['overlayKmScale'] as num?)?.toDouble() ?? 1.0).clamp(1.0, 1.8),
+      overlayDetailScale: ((m['overlayDetailScale'] as num?)?.toDouble() ?? 1.0).clamp(1.0, 1.8),
+      overlayRatingScale: ((m['overlayRatingScale'] as num?)?.toDouble() ?? 1.0).clamp(1.0, 1.8),
+      overlayShowTrips: (m['overlayShowTrips'] as bool?) ?? true,
+      mapNotifTablet: (m['mapNotifTablet'] as bool?) ?? true,
+      mapNotifPhone: (m['mapNotifPhone'] as bool?) ?? true,
+      mapNotifBoth: (m['mapNotifBoth'] as bool?) ?? true,
+      notifTripsTablet: (m['notifTripsTablet'] as bool?) ?? true,
+      notifTripsPhone: (m['notifTripsPhone'] as bool?) ?? true,
+      notifTripsBoth: (m['notifTripsBoth'] as bool?) ?? true,
       hourDelta: ((m['hourDelta'] as num?)?.toDouble() ?? 0.0).clamp(-15.0, 15.0),
       saveScreenshots: (m['saveScreenshots'] as bool?) ?? true,
       saveVideos: (m['saveVideos'] as bool?) ?? true,
+      securityCamera: (m['securityCamera'] as bool?) ?? false,
+      showPassengerTrips: (m['showPassengerTrips'] as bool?) ?? true,
+      overlayStyle: (m['overlayStyle'] as String?) ?? 'classica',
+      overlayFields: (m['overlayFields'] as String?) ?? 'nota,hora,km,distancia,tempo,valor',
+      rideMarkersJson: m['rideMarkersJson'] as String?,
       customStorageDirUri: m['customStorageDirUri'] as String?,
       customStorageDirPath: m['customStorageDirPath'] as String?,
       global: SemaforoConfig.fromMap(m['global'] as Map<dynamic, dynamic>?),
@@ -362,6 +474,9 @@ class OfferRecord {
     required this.totalKm,
     required this.totalMin,
     required this.rating,
+    this.passengerTrips,
+    this.passengerTripsPlus = false,
+    this.passengerName,
     required this.perKm,
     required this.perHour,
     required this.score,
@@ -378,6 +493,10 @@ class OfferRecord {
     this.note,
     this.pickupAddress,
     this.dropoffAddress,
+    this.pickupBairroCorreios,
+    this.pickupBairroDiffers = false,
+    this.dropoffBairroCorreios,
+    this.dropoffBairroDiffers = false,
     this.reservation = false,
     this.acceptedAt,
     this.acceptedVia,
@@ -389,6 +508,8 @@ class OfferRecord {
     this.tripStartedAt,
     this.tripStartedVia,
     this.tripEndedAt,
+    this.travelStartAt,
+    this.bidNotTakenAt,
     this.actualDurationMin,
     this.durationDiffMin,
     this.durationArrow,
@@ -431,6 +552,22 @@ class OfferRecord {
   final double totalKm;
   final int totalMin;
   final double? rating;
+
+  /// "+999 corridas", "438 corridas", "1 corrida", "passageiro novo" (null se o card não mostrou).
+  String? get passengerTripsLabel {
+    final n = passengerTrips;
+    if (n == null) return null;
+    if (n == 0 && !passengerTripsPlus) return 'passageiro novo';
+    return '${passengerTripsPlus ? '+' : ''}$n ${n == 1 && !passengerTripsPlus ? 'corrida' : 'corridas'}';
+  }
+
+  /// Corridas do passageiro lidas no card da oferta (null = não lido; 0 = passageiro novo).
+  final int? passengerTrips;
+  /// "+999 corridas": [passengerTrips] é o mínimo.
+  final bool passengerTripsPlus;
+
+  /// Nome do passageiro (PIN da 99, "Encontro com" da Uber, tela da corrida da inDrive); null se não lido.
+  final String? passengerName;
   final double perKm;
   final double perHour;
   final int score;
@@ -447,6 +584,12 @@ class OfferRecord {
   final String? note; // observação / descrição do bônus
   final String? pickupAddress;
   final String? dropoffAddress;
+
+  /// Bairro dos Correios (base de CEP) do embarque/destino; [pickupBairroDiffers] = a plataforma mostrou outro.
+  final String? pickupBairroCorreios;
+  final bool pickupBairroDiffers;
+  final String? dropoffBairroCorreios;
+  final bool dropoffBairroDiffers;
   bool get isBonus => entryType == 'bonus';
   final bool reservation; // reserva agendada (ex: Uber Descubra): registrada sem notificação
   final int? acceptedAt; // instante exato do aceite (clique em Aceitar / tela "a caminho")
@@ -477,6 +620,13 @@ class OfferRecord {
   final int? tripStartedAt; // instante do início da viagem (passageiro a bordo)
   final String? tripStartedVia; // 'clique' | 'tela'
   final int? tripEndedAt;
+
+  /// Início do DESLOCAMENTO ao embarque (calculado na tela, não gravado): o aceite; na corrida aceita durante
+  /// outra (de qualquer plataforma), o fim da anterior. Base da duração real e das horas em corrida.
+  final int? travelStartAt;
+
+  /// inDrive: contraproposta aceita que o passageiro não pegou (veio outra corrida): segue aceita, sem etapas.
+  final int? bidNotTakenAt;
   final int? actualDurationMin;
   final int? durationDiffMin;
   final String? durationArrow; // UP (mais rápida) | DOWN (mais lenta) | EQUAL
@@ -494,6 +644,9 @@ class OfferRecord {
     double? totalKm,
     int? totalMin,
     double? rating,
+    int? passengerTrips,
+    bool? passengerTripsPlus,
+    String? passengerName,
     double? perKm,
     double? perHour,
     int? score,
@@ -511,6 +664,7 @@ class OfferRecord {
     int? tripStartedAt,
     String? tripStartedVia,
     int? tripEndedAt,
+    int? travelStartAt,
     int? actualDurationMin,
     int? durationDiffMin,
     String? durationArrow,
@@ -528,6 +682,9 @@ class OfferRecord {
       totalKm: totalKm ?? this.totalKm,
       totalMin: totalMin ?? this.totalMin,
       rating: rating ?? this.rating,
+      passengerTrips: passengerTrips ?? this.passengerTrips,
+      passengerTripsPlus: passengerTripsPlus ?? this.passengerTripsPlus,
+      passengerName: passengerName ?? this.passengerName,
       perKm: perKm ?? this.perKm,
       perHour: perHour ?? this.perHour,
       score: score ?? this.score,
@@ -544,6 +701,10 @@ class OfferRecord {
       note: note,
       pickupAddress: pickupAddress,
       dropoffAddress: dropoffAddress,
+      pickupBairroCorreios: pickupBairroCorreios,
+      pickupBairroDiffers: pickupBairroDiffers,
+      dropoffBairroCorreios: dropoffBairroCorreios,
+      dropoffBairroDiffers: dropoffBairroDiffers,
       reservation: reservation ?? this.reservation,
       acceptedAt: acceptedAt ?? this.acceptedAt,
       acceptedVia: acceptedVia ?? this.acceptedVia,
@@ -555,6 +716,8 @@ class OfferRecord {
       tripStartedAt: tripStartedAt ?? this.tripStartedAt,
       tripStartedVia: tripStartedVia ?? this.tripStartedVia,
       tripEndedAt: tripEndedAt ?? this.tripEndedAt,
+      travelStartAt: travelStartAt ?? this.travelStartAt,
+      bidNotTakenAt: bidNotTakenAt,
       actualDurationMin: actualDurationMin ?? this.actualDurationMin,
       durationDiffMin: durationDiffMin ?? this.durationDiffMin,
       durationArrow: durationArrow ?? this.durationArrow,
@@ -583,6 +746,9 @@ class OfferRecord {
         totalMin: (m['totalMin'] as num?)?.toInt() ??
             (((m['pickupMin'] as num?) ?? 0).toInt() + ((m['tripMin'] as num?) ?? 0).toInt()),
         rating: (m['rating'] as num?)?.toDouble(),
+        passengerTrips: (m['passengerTrips'] as num?)?.toInt(),
+        passengerTripsPlus: (m['passengerTripsPlus'] as bool?) ?? false,
+        passengerName: (m['passengerName'] as String?)?.trim().isEmpty ?? true ? null : (m['passengerName'] as String).trim(),
         perKm: (m['perKm'] as num?)?.toDouble() ?? 0.0,
         perHour: (m['perHour'] as num?)?.toDouble() ?? 0.0,
         score: (m['score'] as num?)?.toInt() ?? 50,
@@ -599,6 +765,14 @@ class OfferRecord {
         note: m['note'] as String?,
         pickupAddress: m['pickupAddress'] as String?,
         dropoffAddress: m['dropoffAddress'] as String?,
+        pickupBairroCorreios: (m['pickupBairroCorreios'] as String?)?.trim().isEmpty ?? true
+            ? null
+            : (m['pickupBairroCorreios'] as String).trim(),
+        pickupBairroDiffers: (m['pickupBairroDiffers'] as bool?) ?? false,
+        dropoffBairroCorreios: (m['dropoffBairroCorreios'] as String?)?.trim().isEmpty ?? true
+            ? null
+            : (m['dropoffBairroCorreios'] as String).trim(),
+        dropoffBairroDiffers: (m['dropoffBairroDiffers'] as bool?) ?? false,
         reservation: (m['reservation'] as bool?) ?? false,
         acceptedAt: (m['acceptedAt'] as num?)?.toInt(),
         acceptedVia: m['acceptedVia'] as String?,
@@ -610,6 +784,7 @@ class OfferRecord {
         tripStartedAt: (m['tripStartedAt'] as num?)?.toInt(),
         tripStartedVia: m['tripStartedVia'] as String?,
         tripEndedAt: (m['tripEndedAt'] as num?)?.toInt(),
+        bidNotTakenAt: (m['bidNotTakenAt'] as num?)?.toInt(),
         actualDurationMin: (m['actualDurationMin'] as num?)?.toInt(),
         durationDiffMin: (m['durationDiffMin'] as num?)?.toInt(),
         durationArrow: m['durationArrow'] as String?,
@@ -643,13 +818,46 @@ class Native {
     return res ?? false;
   }
 
-  static Future<AppSettings> getSettings() async {
-    final m = await _channel.invokeMethod<Map<dynamic, dynamic>>('getSettings');
-    return m == null ? const AppSettings() : AppSettings.fromMap(m);
+  /// Exclusão em lote (seleção no Histórico). Retorna quantos cards saíram.
+  static Future<int> deleteHistoryItems(List<int> times) async {
+    if (times.isEmpty) return 0;
+    final res = await _channel.invokeMethod<int>('deleteHistoryItems', {'times': times});
+    return res ?? 0;
   }
 
-  static Future<void> saveSettings(AppSettings s) =>
-      _channel.invokeMethod('saveSettings', s.toMap());
+  /// Card do histórico mostra o nº de corridas do passageiro (ajuste do Semáforo): atualizado ao ler/salvar os ajustes.
+  static final ValueNotifier<bool> showPassengerTrips = ValueNotifier(true);
+
+  static Future<AppSettings> getSettings() async {
+    final m = await _channel.invokeMethod<Map<dynamic, dynamic>>('getSettings');
+    final s = m == null ? const AppSettings() : AppSettings.fromMap(m);
+    showPassengerTrips.value = s.showPassengerTrips;
+    return s;
+  }
+
+  static Future<void> saveSettings(AppSettings s) {
+    showPassengerTrips.value = s.showPassengerTrips;
+    return _channel.invokeMethod('saveSettings', s.toMap());
+  }
+
+  /// Câmera de segurança do interior: pede câmera/microfone (1ª vez) e começa a gravar em segundo plano.
+  /// Retorna {ok, message, audio}.
+  static Future<Map<String, dynamic>> securityCameraStart() async {
+    final m = await _channel.invokeMethod<Map<dynamic, dynamic>>('securityCameraStart');
+    return Map<String, dynamic>.from(m ?? const {'ok': false, 'message': 'Sem resposta do aparelho'});
+  }
+
+  static Future<void> securityCameraStop() => _channel.invokeMethod('securityCameraStop');
+
+  /// Marcadores de corrida padrão (regras de hoje escritas como marcadores), em JSON.
+  static Future<String> rideMarkerDefaults() async =>
+      await _channel.invokeMethod<String>('rideMarkerDefaults') ?? '{}';
+
+  /// {running, since, file, error, folder}
+  static Future<Map<String, dynamic>> securityCameraStatus() async {
+    final m = await _channel.invokeMethod<Map<dynamic, dynamic>>('securityCameraStatus');
+    return Map<String, dynamic>.from(m ?? const {});
+  }
 
   static Future<Map<dynamic, dynamic>> testOverlay({
     String source = 'inDrive',
@@ -784,7 +992,8 @@ class Native {
         } catch (_) {}
       }
     }
-    return out;
+    // Duração real do deslocamento ao embarque até o fim (sem gravar nada)
+    return withTravelStarts(out);
   }
 
   static Future<Map<String, dynamic>> getAppVersion() async {
@@ -972,6 +1181,31 @@ class Native {
       return res;
     } catch (_) {
       return null;
+    }
+  }
+
+  /// Histórico em tempo real: {pushAt, localAt, device, via} (último envio confirmado e última mudança daqui).
+  /// Marca da interface guardada só neste aparelho (ex.: dica que aparece uma vez).
+  static Future<bool> uiFlag(String name) async {
+    try {
+      return (await _channel.invokeMethod<bool>('uiFlag', {'name': name})) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> setUiFlag(String name, [bool value = true]) async {
+    try {
+      await _channel.invokeMethod('setUiFlag', {'name': name, 'value': value});
+    } catch (_) {}
+  }
+
+  static Future<Map<String, dynamic>> historyPushStatus() async {
+    try {
+      final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('historyPushStatus');
+      return Map<String, dynamic>.from(r ?? const {});
+    } catch (_) {
+      return const {};
     }
   }
 

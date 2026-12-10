@@ -64,12 +64,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Verifica card do OCR
-    expect(find.text('Analisar Print da Galeria'), findsOneWidget);
-    expect(find.text('LER'), findsOneWidget);
+    // Cartão da grade do Início que lê um print da galeria
+    expect(find.text('Analisar print'), findsOneWidget);
+    // Os ajustes saíram do Início (agora ficam na aba Ajustes)
+    expect(find.text('Backup e Restauração de Dados'), findsNothing);
+    expect(find.text('Salvar Prints das Ofertas'), findsNothing);
 
-    // Toca no botão LER
-    await tester.tap(find.text('LER'));
+    await tester.tap(find.text('Analisar print'));
     await tester.pumpAndSettle();
 
     // Verifica que o modal abre com os dados analisados do print

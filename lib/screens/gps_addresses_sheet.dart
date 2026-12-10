@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../bridge.dart';
 import '../theme.dart';
+import '../widgets/app_sheet.dart';
 
 /// Painel de endereços (embarque, paradas, destino) com envio ao GPS do outro aparelho
 /// (celular na multimídia / Android Auto) ou abertura local. Os endereços ficam salvos.
@@ -13,11 +14,14 @@ class GpsAddressesSheet extends StatefulWidget {
   final AppSettings settings;
 
   static Future<void> show(BuildContext context, AppSettings settings) {
-    return showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Neon.surface,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+    final gpsName = settings.gpsApp == 'waze' ? 'Waze' : 'Google Maps';
+    return showAppSheet<void>(
+      context,
+      title: 'Endereços para o GPS',
+      subtitle: '➤ envia ao $gpsName do celular ligado (multimídia / Android Auto)  •  ⬈ abre aqui',
+      icon: Icons.alt_route_rounded,
+      iconColor: Neon.lime,
+      padding: const EdgeInsets.fromLTRB(16, 0, 8, 16),
       builder: (_) => GpsAddressesSheet(settings: settings),
     );
   }
@@ -115,7 +119,10 @@ class _GpsAddressesSheetState extends State<GpsAddressesSheet> {
           ),
           const SizedBox(width: 6),
           if (sending)
-            const SizedBox(width: 40, height: 40, child: Padding(padding: EdgeInsets.all(10), child: CircularProgressIndicator(strokeWidth: 2)))
+            const SizedBox(
+                width: 40,
+                height: 40,
+                child: Padding(padding: EdgeInsets.all(10), child: CircularProgressIndicator(strokeWidth: 2)))
           else ...[
             IconButton(
               tooltip: 'Enviar ao GPS do celular (Android Auto)',
@@ -135,43 +142,23 @@ class _GpsAddressesSheetState extends State<GpsAddressesSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final gpsName = _s.gpsApp == 'waze' ? 'Waze' : 'Google Maps';
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16, 14, 8, MediaQuery.of(context).viewInsets.bottom + 16),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.alt_route_rounded, color: Neon.lime),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text('Endereços para o GPS',
-                      style: TextStyle(color: Neon.white, fontSize: 16, fontWeight: FontWeight.w900)),
-                ),
-                IconButton(icon: Icon(Icons.close_rounded, color: Neon.textDim), onPressed: () => Navigator.pop(context)),
-              ],
-            ),
-            Text('➤ envia ao $gpsName do celular ligado (multimídia / Android Auto)  •  ⬈ abre aqui',
-                style: TextStyle(color: Neon.textDim, fontSize: 11.5)),
-            const SizedBox(height: 12),
-            _row('Embarque', Icons.trip_origin_rounded, Neon.cyan, _pickup),
-            for (var i = 0; i < _stops.length; i++)
-              _row('Parada ${i + 1}', Icons.more_vert_rounded, Neon.amber, _stops[i], onRemove: () {
-                setState(() => _stops.removeAt(i).dispose());
-                _save();
-              }),
-            _row('Destino', Icons.flag_rounded, Neon.magenta, _dropoff),
-            TextButton.icon(
-              onPressed: () => setState(() => _stops.add(TextEditingController())),
-              icon: const Icon(Icons.add_location_alt_rounded),
-              label: const Text('Adicionar parada'),
-            ),
-          ],
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _row('Embarque', Icons.trip_origin_rounded, Neon.cyan, _pickup),
+        for (var i = 0; i < _stops.length; i++)
+          _row('Parada ${i + 1}', Icons.more_vert_rounded, Neon.amber, _stops[i], onRemove: () {
+            setState(() => _stops.removeAt(i).dispose());
+            _save();
+          }),
+        _row('Destino', Icons.flag_rounded, Neon.magenta, _dropoff),
+        TextButton.icon(
+          onPressed: () => setState(() => _stops.add(TextEditingController())),
+          icon: const Icon(Icons.add_location_alt_rounded),
+          label: const Text('Adicionar parada'),
         ),
-      ),
+      ],
     );
   }
 }

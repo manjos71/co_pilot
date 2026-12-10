@@ -14,6 +14,7 @@ import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.util.Log
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStream
@@ -191,8 +192,25 @@ object LinkManager {
                     resp.put("history", st.getHistoryRawJson()).put("deleted", st.deletedJson()).put("merged", n).put("total", total)
                         .put("shared", st.sharedSettingsJson()).put("sharedAt", st.sharedSettingsAt())
                         .put("prompts", st.savedPromptsJson()).put("settingsUpdated", gotSettings).put("promptsAdded", gotPrompts)
+                    HistoryPush.peerSeen(context)
                     DiagLog.log("SYNC", "histórico recebido de $who: $n novo(s), total $total" +
                         "${if (gotSettings) "; configurações atualizadas" else ""}${if (gotPrompts > 0) "; $gotPrompts prompt(s)" else ""}")
+                }
+                "history_push" -> {
+                    // Tempo real: o outro aparelho mandou só os cards que mudaram lá. Mescla (vale a edição mais
+                    // recente) e devolve a versão final deles, para os dois ficarem iguais
+                    val st = Store(context)
+                    val deleted = req.optJSONObject("deleted") ?: JSONObject()
+                    if (deleted.length() > 0) st.applyDeleted(deleted.toString())
+                    val cards = req.optJSONArray("cards") ?: JSONArray()
+                    var n = 0
+                    if (cards.length() > 0) n = st.mergeHistoryJson(cards.toString()).first
+                    val times = HashSet<Long>()
+                    for (i in 0 until cards.length()) cards.optJSONObject(i)?.optLong("time")?.let { times.add(it) }
+                    resp.put("cards", st.historyCards(times)).put("merged", n)
+                    DiagLog.log("SYNC", "tempo real: ${cards.length()} card(s) recebido(s) de $who ($n novo(s))" +
+                        if (deleted.length() > 0) ", ${deleted.length()} exclusão(ões)" else "")
+                    HistoryPush.peerSeen(context)
                 }
                 "shared_settings" -> {
                     // Modo de trabalho trocado no outro aparelho: vale aqui na hora
@@ -452,10 +470,24 @@ object LinkManager {
     }
 
     /**
+     * Envio em tempo real ([HistoryPush]): manda só os cards que mudaram e as exclusões; o outro mescla e devolve a
+     * versão final desses cards, que mesclamos aqui. Null = o outro aparelho não respondeu.
+     */
+    fun pushHistory(context: Context, cards: JSONArray, deleted: JSONObject): Result? {
+        val req = JSONObject().put("cmd", "history_push").put("ack", true).put("cards", cards).put("deleted", deleted)
+        val reply = requestPeer(context, req, Store(context).settings().linkTransport, 20_000) ?: return null
+        val device = reply.json.optString("device", "outro aparelho")
+        if (!reply.json.optBoolean("ok", false)) return Result(false, "O $device recusou", reply.peer, device, reply.via)
+        reply.json.optJSONArray("cards")?.takeIf { it.length() > 0 }?.let { Store(context).mergeHistoryJson(it.toString()) }
+        return Result(true, "enviado ao $device", reply.peer, device, reply.via)
+    }
+
+    /**
      * Sincroniza o histórico com o outro aparelho apertando o botão em UM só: envia o histórico, o outro mescla e
      * devolve o dele, que mesclamos aqui. Retorna null se o outro aparelho não respondeu (cai no método antigo).
      */
     fun syncHistory(context: Context, store: Store, transport: String? = null): Result? {
+        val snapshot = System.currentTimeMillis() // o histórico enviado abaixo já leva tudo até aqui
         val req = JSONObject().put("cmd", "history_sync").put("ack", true)
             .put("history", store.getHistoryRawJson()).put("deleted", store.deletedJson())
             .put("shared", store.sharedSettingsJson()).put("sharedAt", store.sharedSettingsAt())
@@ -467,6 +499,8 @@ object LinkManager {
         }
         if (!reply.json.optBoolean("ok", false)) return Result(false, "O outro aparelho recusou a sincronização")
         val device = reply.json.optString("device", "outro aparelho")
+        if (store.historyPushAt() < snapshot) store.setHistoryPushAt(snapshot)
+        store.setHistoryPushPeer(device, reply.via)
         store.applyDeleted(reply.json.optString("deleted", "{}"))
         val (n, total) = store.mergeHistoryJson(reply.json.optString("history", "[]"))
         val theirs = reply.json.optInt("merged", 0)

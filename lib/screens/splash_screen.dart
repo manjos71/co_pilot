@@ -46,9 +46,13 @@ class _SplashScreenState extends State<SplashScreen> {
         child: Center(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 36.0),
-            child: Image.asset(
-              'assets/images/app_icon.png',
-              fit: BoxFit.contain,
+            // No tablet o logo não passa de 420 px, para não ocupar a tela toda.
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420, maxHeight: 420),
+              child: Image.asset(
+                'assets/images/app_icon.png',
+                fit: BoxFit.contain,
+              ),
             ),
           ),
         ),

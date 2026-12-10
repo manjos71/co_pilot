@@ -107,6 +107,10 @@ class OverlayController(private val context: Context) {
             bannerWidth = bannerWidth.coerceAtMost(screenWidth - dp(8))
             posX = posX.coerceIn(0, (screenWidth - bannerWidth).coerceAtLeast(0))
 
+            val settings = try { Store(context).settings() } catch (_: Exception) { Settings() }
+            // Tarja personalizada: fundo escuro, campos escolhidos e contornos na cor do semáforo
+            val custom = OverlayFields.CUSTOM_ENABLED && settings.overlayStyle == OverlayFields.CUSTOM
+
             // Cor de fundo dinâmica do Filtro (Roxo / Marrom / Vermelho / Amarelo / Verde)
             val isPurpleBg = e.hasUnwantedLocation && e.unwantedLocationEffect.equals("purple_bg", ignoreCase = true)
             val isBrownBg = !isPurpleBg && e.isPickupExcessive && e.inDrivePickupExcessEffect.equals("brown_bg", ignoreCase = true)
@@ -168,7 +172,19 @@ class OverlayController(private val context: Context) {
                 val padH = sdp(if (isCompact) 10f else 14f)
                 val padV = sdp(if (isCompact) 8f else 10f)
                 setPadding(padH, padV, padH, padV)
-                background = GradientDrawable().apply {
+                background = if (custom) {
+                    // Área de risco / embarque longo: contorno grosso da tarja (fundo continua escuro)
+                    val warn = when {
+                        e.hasUnwantedLocation -> Color.parseColor("#C084FC")
+                        e.isPickupExcessive -> Color.parseColor("#F59E0B")
+                        else -> null
+                    }
+                    GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(Color.parseColor("#F2122420"), Color.parseColor("#F20A1311"))).apply {
+                        cornerRadius = sdp(16f).toFloat()
+                        setStroke(if (warn != null) dp(6) else dp(1), warn ?: Color.parseColor("#33FFFFFF"))
+                    }
+                } else GradientDrawable().apply {
                     setColor(bgColor)
                     cornerRadius = sdp(16f).toFloat()
                     setStroke(cardStrokeWidth, cardStroke)
@@ -179,153 +195,201 @@ class OverlayController(private val context: Context) {
                 isFocusable = false
             }
 
-            // ===== Layout estilo inDrive (fonte Inter): R$/HORA em destaque, R$/km ao lado =====
-            val subColor = if (isYellow) Color.parseColor("#B3111827") else Color.parseColor("#D9FFFFFF")
-
-            // --- 1. Cabeçalho: [App] [★ nota] [alertas] ............ [✕]
-            val headerRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { bottomMargin = sdp(4f) }
-            }
-            headerRow.addView(createAppBadge(offer.source))
-
-            if (offer.rating != null) {
-                val ratingFormatted = if (offer.rating % 1.0 == 0.0) "%.1f".format(offer.rating) else "%.2f".format(offer.rating)
-                val ratingColor = if (isYellow) Color.parseColor("#111827") else when (e.ratingStatus) {
-                    SemaforoStatus.BAD -> Color.parseColor("#FCA5A5")
-                    SemaforoStatus.GOOD -> Color.parseColor("#BBF7D0")
-                    else -> Color.WHITE
-                }
-                headerRow.addView(TextView(context).apply {
-                    text = "★ ${ratingFormatted.replace('.', ',')}"
-                    setTextColor(ratingColor)
-                    textSize = ssp(14f)
-                    typeface = interBold
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                    ).apply { marginStart = sdp(7f) }
-                })
-            }
-            if (e.hasUnwantedLocation) {
-                headerRow.addView(createPill(e.matchedBlacklist?.let { "🚫 ${it.uppercase()}" } ?: "🚫 ÁREA DE RISCO",
-                    Color.parseColor("#4C1D95"), Color.parseColor("#C084FC"), Color.WHITE))
-            }
-            if (e.isPickupExcessive) {
-                headerRow.addView(createPill("⏳ ${e.inDrivePickupMin} MIN",
-                    Color.parseColor("#451A03"), Color.parseColor("#F59E0B"), Color.parseColor("#FDE68A")))
-            }
-            headerRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
-            headerRow.addView(TextView(context).apply {
-                text = "✕"
-                setTextColor(fgColor)
-                textSize = ssp(15f)
-                typeface = interBold
-                gravity = Gravity.CENTER
-                setPadding(sdp(8f), sdp(1f), sdp(8f), sdp(1f))
-                background = GradientDrawable().apply {
-                    setColor(if (isYellow) Color.parseColor("#25000000") else Color.parseColor("#33FFFFFF"))
-                    cornerRadius = sdp(12f).toFloat()
-                }
-            })
-            card.addView(headerRow)
-
-            // --- 2. Destaque: "R$48/h" grande + "R$ 1,70/km" ao lado (como "R$34  R$ 1,7/km" do inDrive)
-            val heroRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.BOTTOM
-                isBaselineAligned = true
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                )
-            }
-            heroRow.addView(heroText("R$", ssp(20f), interBold, fgColor))
-            if (e.perHour > 0.0) {
-                heroRow.addView(heroText("%.0f".format(e.perHour), ssp(46f), interBlack, fgColor).apply {
-                    includeFontPadding = false
-                    letterSpacing = -0.03f
-                })
-                heroRow.addView(heroText("/h", ssp(18f), interBold, subColor).apply {
-                    (layoutParams as LinearLayout.LayoutParams).marginEnd = sdp(12f)
-                })
-                heroRow.addView(heroText("R$ ${"%.2f".format(e.perKm).replace('.', ',')}/km", ssp(19f), interMedium, fgColor))
+            if (custom) {
+                addCustomContent(card, offer, e, settings, isCompact)
             } else {
-                // Minutos da viagem desconhecidos (card compacto da 99): destaque no R$/km
-                heroRow.addView(heroText("%.2f".format(e.perKm).replace('.', ','), ssp(46f), interBlack, fgColor).apply {
-                    includeFontPadding = false
-                    letterSpacing = -0.03f
-                })
-                heroRow.addView(heroText("/km", ssp(18f), interBold, subColor))
-            }
-            card.addView(heroRow)
+                // ===== Layout estilo inDrive (fonte Inter): R$/HORA em destaque, R$/km ao lado =====
+                val subColor = if (isYellow) Color.parseColor("#B3111827") else Color.parseColor("#D9FFFFFF")
 
-            // --- 3. Detalhes: "5,5 km • 12 min • R$ 10,00"
-            val timeDisplay = if (e.totalMin >= 60) {
-                "${e.totalMin / 60}h${(e.totalMin % 60).toString().padStart(2, '0')}"
-            } else {
-                "${e.totalMin} min"
-            }
-            val priceStr = "R$ " + (if (offer.price % 1.0 == 0.0) offer.price.toInt().toString() else "%.2f".format(offer.price).replace('.', ','))
-            val timePart = if (offer.tripMinUnknown) "embarque ${offer.pickupMin} min" else timeDisplay
-            card.addView(TextView(context).apply {
-                text = "${"%.1f".format(e.totalKm).replace('.', ',')} km  •  $timePart  •  $priceStr"
-                setTextColor(subColor)
-                textSize = ssp(15f)
-                typeface = interMedium
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { topMargin = sdp(2f) }
-            })
-
-            // --- 3b. Custo da corrida (Settings → Custos do Veículo): deslocamento total × custo operacional/km
-            try {
-                val costJson = Store(context).settings().costConfigJson
-                val perKm = VehicleCost.perKm(costJson)
-                if (perKm != null && VehicleCost.showOnOverlay(costJson) && e.totalKm > 0.0) {
-                    // Somente: deslocamento total da corrida (embarque + viagem) × custo operacional por km
-                    val cost = e.totalKm * perKm
-                    card.addView(TextView(context).apply {
-                        text = "Custo R$ " + "%.2f".format(cost).replace('.', ',')
-                        setTextColor(subColor)
-                        textSize = ssp(14f)
-                        typeface = interMedium
-                        maxLines = 1
-                        ellipsize = android.text.TextUtils.TruncateAt.END
-                        layoutParams = LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT,
-                            LinearLayout.LayoutParams.WRAP_CONTENT,
-                        ).apply { topMargin = sdp(2f) }
-                    })
-                }
-            } catch (_: Exception) {}
-
-            // --- 4. Corrida negociável (inDrive / 99 Negocia): contra-ofertas (Oferta mínima / Valor ideal)
-            // Contraofertas: inDrive e 99 "Negocia" (o motor só calcula para corridas negociáveis)
-            if (e.inDriveMinOffer != null && e.inDriveIdealOffer != null) {
-                val metricsRow = LinearLayout(context).apply {
+                // --- 1. Cabeçalho: [App] [★ nota] [alertas] ............ [✕]
+                val headerRow = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT,
-                    ).apply { topMargin = sdp(8f) }
+                    ).apply { bottomMargin = sdp(4f) }
                 }
-                val minPrice = kotlin.math.ceil(e.inDriveMinOffer).toInt()
-                val minPerKm = e.inDriveMinPerKm ?: (minPrice / e.totalKm)
-                val idealPrice = kotlin.math.ceil(e.inDriveIdealOffer).toInt()
-                val idealPerKm = e.inDriveIdealPerKm ?: (idealPrice / e.totalKm)
-                metricsRow.addView(createOfferBox("Oferta mín.", minPrice, minPerKm, fgColor, subColor,
-                    if (isYellow) strokeColor else Color.parseColor("#F59E0B"), boxBgColor, endMargin = true))
-                metricsRow.addView(createOfferBox("Valor ideal", idealPrice, idealPerKm, fgColor, subColor,
-                    if (isYellow) strokeColor else Color.parseColor("#22C55E"), boxBgColor, endMargin = false))
-                card.addView(metricsRow)
+                headerRow.addView(createAppBadge(offer.source))
+
+                // Nota + nº de corridas do passageiro ("★ 4,91 • 438 corridas"): tamanho e exibição em Semáforo → Geral
+                val ratingScale = settings.overlayRatingScale.toFloat()
+                val ratingPart = offer.rating?.let { r ->
+                    "★ " + (if (r % 1.0 == 0.0) "%.1f".format(r) else "%.2f".format(r)).replace('.', ',')
+                }
+                val tripsPart = if (settings.overlayShowTrips) OverlayFields.tripsLabel(offer.passengerTrips, offer.passengerTripsPlus) else null
+                var ratingView: TextView? = null
+                if (ratingPart != null || tripsPart != null) {
+                    val ratingColor = if (isYellow) Color.parseColor("#111827") else when (e.ratingStatus) {
+                        SemaforoStatus.BAD -> Color.parseColor("#FCA5A5")
+                        SemaforoStatus.GOOD -> Color.parseColor("#BBF7D0")
+                        else -> Color.WHITE
+                    }
+                    ratingView = TextView(context).apply {
+                        text = listOfNotNull(ratingPart, tripsPart).joinToString("  •  ")
+                        setTextColor(ratingColor)
+                        textSize = ssp(14f * ratingScale)
+                        typeface = interBold
+                        maxLines = 1
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                        ).apply { marginStart = sdp(7f) }
+                    }
+                    headerRow.addView(ratingView)
+                }
+                if (e.hasUnwantedLocation) {
+                    headerRow.addView(createPill(e.matchedBlacklist?.let { "🚫 ${it.uppercase()}" } ?: "🚫 ÁREA DE RISCO",
+                        Color.parseColor("#4C1D95"), Color.parseColor("#C084FC"), Color.WHITE))
+                }
+                if (e.isPickupExcessive) {
+                    headerRow.addView(createPill("⏳ ${e.inDrivePickupMin} MIN",
+                        Color.parseColor("#451A03"), Color.parseColor("#F59E0B"), Color.parseColor("#FDE68A")))
+                }
+                headerRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+                headerRow.addView(TextView(context).apply {
+                    text = "✕"
+                    setTextColor(fgColor)
+                    textSize = ssp(15f)
+                    typeface = interBold
+                    gravity = Gravity.CENTER
+                    setPadding(sdp(8f), sdp(1f), sdp(8f), sdp(1f))
+                    background = GradientDrawable().apply {
+                        setColor(if (isYellow) Color.parseColor("#25000000") else Color.parseColor("#33FFFFFF"))
+                        cornerRadius = sdp(12f).toFloat()
+                    }
+                })
+                card.addView(headerRow)
+                // Letra grande + alertas: se nota e corridas não cabem no cabeçalho, as corridas descem uma linha
+                val rv = ratingView
+                if (rv != null && ratingPart != null && tripsPart != null) {
+                    val spec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                    headerRow.measure(spec, spec)
+                    val room = bannerWidth - sdp(if (isCompact) 10f else 14f) * 2 - dp(2)
+                    if (headerRow.measuredWidth > room) {
+                        rv.text = ratingPart
+                        val color = rv.currentTextColor
+                        card.addView(TextView(context).apply {
+                            text = tripsPart
+                            setTextColor(color)
+                            textSize = ssp(14f * ratingScale)
+                            typeface = interBold
+                            maxLines = 1
+                            ellipsize = android.text.TextUtils.TruncateAt.END
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT,
+                            ).apply { bottomMargin = sdp(4f) }
+                        })
+                    }
+                }
+
+                // --- 2. Destaque: "R$48/h" grande + "R$ 1,70/km" ao lado (como "R$34  R$ 1,7/km" do inDrive)
+                val heroRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.BOTTOM
+                    isBaselineAligned = true
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    )
+                }
+                heroRow.addView(heroText("R$", ssp(20f), interBold, fgColor))
+                var kmBelow: View? = null
+                if (e.perHour > 0.0) {
+                    heroRow.addView(heroText("%.0f".format(e.perHour), ssp(46f), interBlack, fgColor).apply {
+                        includeFontPadding = false
+                        letterSpacing = -0.03f
+                    })
+                    heroRow.addView(heroText("/h", ssp(18f), interBold, subColor).apply {
+                        (layoutParams as LinearLayout.LayoutParams).marginEnd = sdp(12f)
+                    })
+                    val kmView = heroText("R$ ${"%.2f".format(e.perKm).replace('.', ',')}/km", ssp(19f * settings.overlayKmScale.toFloat()), interMedium, fgColor)
+                    // Fonte do R$/km aumentada (Semáforo → Geral): se não couber ao lado do R$/h, vai para a linha de baixo
+                    val spec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                    heroRow.measure(spec, spec)
+                    kmView.measure(spec, spec)
+                    val room = bannerWidth - sdp(if (isCompact) 10f else 14f) * 2 - dp(2)
+                    if (heroRow.measuredWidth + kmView.measuredWidth > room) {
+                        kmBelow = kmView
+                    } else {
+                        heroRow.addView(kmView)
+                    }
+                } else {
+                    // Minutos da viagem desconhecidos (card compacto da 99): destaque no R$/km
+                    heroRow.addView(heroText("%.2f".format(e.perKm).replace('.', ','), ssp(46f), interBlack, fgColor).apply {
+                        includeFontPadding = false
+                        letterSpacing = -0.03f
+                    })
+                    heroRow.addView(heroText("/km", ssp(18f), interBold, subColor))
+                }
+                card.addView(heroRow)
+                kmBelow?.let { card.addView(it) }
+
+                // --- 3. Detalhes: "5,5 km • 12 min • R$ 10,00"
+                val timeDisplay = if (e.totalMin >= 60) {
+                    "${e.totalMin / 60}h${(e.totalMin % 60).toString().padStart(2, '0')}"
+                } else {
+                    "${e.totalMin} min"
+                }
+                val priceStr = "R$ " + (if (offer.price % 1.0 == 0.0) offer.price.toInt().toString() else "%.2f".format(offer.price).replace('.', ','))
+                val timePart = if (offer.tripMinUnknown) "embarque ${offer.pickupMin} min" else timeDisplay
+                card.addView(TextView(context).apply {
+                    text = "${"%.1f".format(e.totalKm).replace('.', ',')} km  •  $timePart  •  $priceStr"
+                    setTextColor(subColor)
+                    textSize = ssp(15f * settings.overlayDetailScale.toFloat())
+                    typeface = interMedium
+                    // Fonte aumentada: quebra em 2 linhas em vez de cortar o valor da corrida no fim
+                    maxLines = if (settings.overlayDetailScale > 1.0) 2 else 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { topMargin = sdp(2f) }
+                })
+
+                // --- 3b. Custo da corrida (Settings → Custos do Veículo): deslocamento total × custo operacional/km
+                try {
+                    val costJson = Store(context).settings().costConfigJson
+                    val perKm = VehicleCost.perKm(costJson)
+                    if (perKm != null && VehicleCost.showOnOverlay(costJson) && e.totalKm > 0.0) {
+                        // Somente: deslocamento total da corrida (embarque + viagem) × custo operacional por km
+                        val cost = e.totalKm * perKm
+                        card.addView(TextView(context).apply {
+                            text = "Custo R$ " + "%.2f".format(cost).replace('.', ',')
+                            setTextColor(subColor)
+                            textSize = ssp(14f)
+                            typeface = interMedium
+                            maxLines = 1
+                            ellipsize = android.text.TextUtils.TruncateAt.END
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT,
+                            ).apply { topMargin = sdp(2f) }
+                        })
+                    }
+                } catch (_: Exception) {}
+
+                // --- 4. Corrida negociável (inDrive / 99 Negocia): contra-ofertas (Oferta mínima / Valor ideal)
+                // Contraofertas: inDrive e 99 "Negocia" (o motor só calcula para corridas negociáveis)
+                if (e.inDriveMinOffer != null && e.inDriveIdealOffer != null) {
+                    val metricsRow = LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                        ).apply { topMargin = sdp(8f) }
+                    }
+                    val minPrice = kotlin.math.ceil(e.inDriveMinOffer).toInt()
+                    val minPerKm = e.inDriveMinPerKm ?: (minPrice / e.totalKm)
+                    val idealPrice = kotlin.math.ceil(e.inDriveIdealOffer).toInt()
+                    val idealPerKm = e.inDriveIdealPerKm ?: (idealPrice / e.totalKm)
+                    metricsRow.addView(createOfferBox("Oferta mín.", minPrice, minPerKm, fgColor, subColor,
+                        if (isYellow) strokeColor else Color.parseColor("#F59E0B"), boxBgColor, endMargin = true))
+                    metricsRow.addView(createOfferBox("Valor ideal", idealPrice, idealPerKm, fgColor, subColor,
+                        if (isYellow) strokeColor else Color.parseColor("#22C55E"), boxBgColor, endMargin = false))
+                    card.addView(metricsRow)
+                }
             }
 
             // TYPE_ACCESSIBILITY_OVERLAY fica ACIMA das janelas flutuantes das plataformas (ex: card de oferta
@@ -364,7 +428,36 @@ class OverlayController(private val context: Context) {
                 fullDuration
             }
 
+            // Topo da tarja: bairro dos Correios (base de CEP) do embarque e do destino — já guardado sai junto; senão
+            // a tarja abre na hora e a linha entra quando a consulta volta
+            val cepColor = if (custom) Color.parseColor("#D4B062") else fgColor
+            val cachedCep = try {
+                val p = CepBairro.cached(context, offer.pickupAddress)
+                val d = CepBairro.cached(context, offer.dropoffAddress)
+                if (p != null && d != null) CepBairro.label(offer.pickupAddress, p, offer.dropoffAddress, d) ?: "" else null
+            } catch (_: Exception) { "" }
+            if (!cachedCep.isNullOrEmpty()) card.addView(cepLine(cachedCep, cepColor, isCompact), 0)
+
             val added = tryAddView(card, params, preferredType)
+            if (added && cachedCep == null) {
+                CepBairro.resolveAsync(context, offer.pickupAddress, offer.dropoffAddress) { text ->
+                    if (text.isNullOrEmpty()) return@resolveAsync
+                    handler.post {
+                        if (!attachedViews.contains(card)) return@post
+                        card.addView(cepLine(text, cepColor, isCompact), 0)
+                        // a tarja cresceu: atualiza a área que o OCR pinta de preto
+                        card.post {
+                            try {
+                                val loc = IntArray(2)
+                                card.getLocationOnScreen(loc)
+                                if (card.width > 0 && attachedViews.contains(card)) {
+                                    screenRects[card] = Rect(loc[0], loc[1], loc[0] + card.width, loc[1] + card.height)
+                                }
+                            } catch (_: Exception) {}
+                        }
+                    }
+                }
+            }
             if (added) {
                 activeViews[platformKey] = card
                 // Área provisória (antes do layout) e, após o desenho, a área exata na tela
@@ -547,6 +640,190 @@ class OverlayController(private val context: Context) {
         for (v in attachedViews.toList()) {
             removeViewSafely(v)
         }
+    }
+
+    private fun statusColor(s: SemaforoStatus): Int = when (s) {
+        SemaforoStatus.BAD -> Color.parseColor("#EF4444")
+        SemaforoStatus.REGULAR -> Color.parseColor("#FACC15")
+        SemaforoStatus.GOOD -> Color.parseColor("#22C55E")
+        else -> Color.parseColor("#94A3B8")
+    }
+
+    private fun brl(v: Double, decimals: Int = 2): String =
+        if (decimals == 0) "%.0f".format(v) else "%.${decimals}f".format(v).replace('.', ',')
+
+    /**
+     * Tarja personalizada: cabeçalho [App] [★ nota • N viagens] [alertas] [✕] e caixas dos campos escolhidos, cada uma
+     * com contorno na cor do semáforo da corrida (vermelho ruim, amarelo atenção, verde boa).
+     */
+    private fun addCustomContent(card: LinearLayout, offer: Offer, e: Evaluation, settings: Settings, compact: Boolean) {
+        val fields = OverlayFields.parse(settings.overlayFields)
+        val stroke = statusColor(e.baseStatus)
+        val gold = Color.parseColor("#D4B062")
+        val k = if (compact) 0.82f else 1f
+
+        // --- Cabeçalho
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = sdp(8f) }
+        }
+        header.addView(createAppBadge(offer.source))
+        if ("nota" in fields && (offer.rating != null || offer.passengerTrips != null)) {
+            val parts = mutableListOf<CharSequence>()
+            offer.rating?.let { r ->
+                parts += "★ " + (if (r % 1.0 == 0.0) "%.1f".format(r) else "%.2f".format(r)).replace('.', ',')
+            }
+            offer.passengerTrips?.let { t ->
+                parts += when {
+                    t == 0 -> "passageiro novo"
+                    offer.passengerTripsPlus -> "+$t viagens"
+                    else -> "$t viagens"
+                }
+            }
+            header.addView(TextView(context).apply {
+                text = parts.joinToString("  •  ")
+                setTextColor(Color.WHITE)
+                textSize = ssp(14f * k)
+                typeface = interBold
+                maxLines = 1
+                setPadding(sdp(10f), sdp(3f), sdp(10f), sdp(3f))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#14FFFFFF"))
+                    cornerRadius = sdp(12f).toFloat()
+                    setStroke(dp(2), stroke)
+                }
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = sdp(7f) }
+            })
+        }
+        if (e.hasUnwantedLocation) {
+            header.addView(createPill(e.matchedBlacklist?.let { "🚫 ${it.uppercase()}" } ?: "🚫 ÁREA DE RISCO",
+                Color.parseColor("#4C1D95"), Color.parseColor("#C084FC"), Color.WHITE))
+        }
+        if (e.isPickupExcessive) {
+            header.addView(createPill("⏳ ${e.inDrivePickupMin} MIN",
+                Color.parseColor("#451A03"), Color.parseColor("#F59E0B"), Color.parseColor("#FDE68A")))
+        }
+        header.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        header.addView(TextView(context).apply {
+            text = "✕"
+            setTextColor(Color.WHITE)
+            textSize = ssp(15f)
+            typeface = interBold
+            gravity = Gravity.CENTER
+            setPadding(sdp(8f), sdp(1f), sdp(8f), sdp(1f))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#33FFFFFF"))
+                cornerRadius = sdp(12f).toFloat()
+            }
+        })
+        card.addView(header)
+
+        // --- Caixas
+        val costPerKm = try { VehicleCost.perKm(settings.costConfigJson) } catch (_: Exception) { null }
+        val cost = costPerKm?.takeIf { e.totalKm > 0.0 }?.let { e.totalKm * it }
+        fun value(key: String): Triple<String, String, String> = when (key) {
+            "hora" -> if (e.perHour > 0.0) Triple("R$", brl(e.perHour, 0), "/h") else Triple("", "—", "")
+            "km" -> Triple("R$", brl(e.perKm), "/km")
+            "distancia" -> Triple("", brl(e.totalKm, 1), "km")
+            "tempo" -> when {
+                offer.tripMinUnknown -> Triple("", "—", "")
+                e.totalMin >= 60 -> Triple("", "${e.totalMin / 60}h${(e.totalMin % 60).toString().padStart(2, '0')}", "")
+                else -> Triple("", "${e.totalMin}", "min")
+            }
+            "valor" -> Triple("R$", if (offer.price % 1.0 == 0.0) offer.price.toInt().toString() else brl(offer.price), "")
+            "embarque" -> Triple("", brl(offer.pickupKm, 1), "km · ${offer.pickupMin} min")
+            "custo" -> if (cost != null) Triple("R$", brl(cost), "") else Triple("", "—", "")
+            "lucro" -> if (cost != null) Triple("R$", brl(offer.price - cost), "") else Triple("", "—", "")
+            else -> Triple("", "—", "")
+        }
+        val rows = OverlayFields.rows(fields)
+        rows.forEachIndexed { ri, row ->
+            val line = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT).apply { if (ri > 0) topMargin = sdp(8f) }
+            }
+            row.forEachIndexed { ci, key ->
+                val hero = ri == 0 && ci == 0
+                val (pre, num, suf) = value(key)
+                val numSize = ssp((if (hero) 44f else if (ri == 0) 26f else 24f) * k)
+                val box = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(sdp(6f), sdp(6f), sdp(6f), sdp(6f))
+                    background = GradientDrawable().apply {
+                        setColor((stroke and 0x00FFFFFF) or 0x1A000000)
+                        cornerRadius = sdp(14f).toFloat()
+                        setStroke(dp(2) + dp(1) / 2, stroke)
+                    }
+                    val w = if (ri == 0 && row.size == 2) (if (ci == 0) 1.75f else 1f) else 1f
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, w).apply {
+                        if (ci > 0) marginStart = sdp(8f)
+                    }
+                }
+                box.addView(TextView(context).apply {
+                    text = OverlayFields.ALL[key] ?: key
+                    setTextColor(gold)
+                    textSize = ssp(10.5f * k)
+                    typeface = interBold
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                val valueRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                    isBaselineAligned = true
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+                }
+                if (pre.isNotEmpty()) valueRow.addView(heroText(pre, numSize * 0.5f, interBold, gold).apply {
+                    (layoutParams as LinearLayout.LayoutParams).marginEnd = sdp(4f)
+                })
+                valueRow.addView(heroText(num, numSize, if (hero) interBlack else interBold, Color.WHITE).apply {
+                    includeFontPadding = false
+                    maxLines = 1
+                })
+                if (suf.isNotEmpty()) valueRow.addView(heroText(suf, numSize * 0.5f, interMedium, gold).apply {
+                    (layoutParams as LinearLayout.LayoutParams).marginStart = sdp(3f)
+                    maxLines = 1
+                })
+                box.addView(valueRow)
+                line.addView(box)
+            }
+            card.addView(line)
+        }
+
+        // --- Contraofertas (inDrive / 99 Negocia), como na tarja clássica
+        if (e.inDriveMinOffer != null && e.inDriveIdealOffer != null && e.totalKm > 0.0) {
+            val metricsRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = sdp(8f) }
+            }
+            val minPrice = kotlin.math.ceil(e.inDriveMinOffer).toInt()
+            val idealPrice = kotlin.math.ceil(e.inDriveIdealOffer).toInt()
+            val sub = Color.parseColor("#D9FFFFFF")
+            metricsRow.addView(createOfferBox("Oferta mín.", minPrice, e.inDriveMinPerKm ?: (minPrice / e.totalKm),
+                Color.WHITE, sub, Color.parseColor("#F59E0B"), Color.parseColor("#1FFFFFFF"), endMargin = true))
+            metricsRow.addView(createOfferBox("Valor ideal", idealPrice, e.inDriveIdealPerKm ?: (idealPrice / e.totalKm),
+                Color.WHITE, sub, Color.parseColor("#22C55E"), Color.parseColor("#1FFFFFFF"), endMargin = false))
+            card.addView(metricsRow)
+        }
+    }
+
+    /** Linha do topo: "📮 Emb. Jardim Paraíso ⚠  •  Dest. Bananal" (⚠ = a plataforma mostrou outro bairro). */
+    private fun cepLine(text: String, color: Int, compact: Boolean): TextView = TextView(context).apply {
+        this.text = text
+        setTextColor(color)
+        textSize = ssp(if (compact) 12f else 13.5f)
+        typeface = interBold
+        maxLines = 2
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = sdp(4f) }
     }
 
     private fun heroText(value: String, size: Float, face: Typeface, color: Int): TextView =

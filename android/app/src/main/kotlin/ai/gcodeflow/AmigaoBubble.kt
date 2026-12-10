@@ -4,9 +4,7 @@ import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -54,14 +52,8 @@ object AmigaoBubble {
         val am = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val size = (am.launcherLargeIconSize * SIZE_OF_LAUNCHER_ICON).toInt()
         android.util.Log.i("amigão", "AmigaoBubble: ícone do aparelho=${am.launcherLargeIconSize}px, botão=${size}px")
-        val ring = (size * 0.06f).toInt().coerceAtLeast(2)
+        // A arte já traz o próprio aro (a estrada): sem fundo nem contorno extra.
         val tv = FrameLayout(app).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#1E3A8A"))
-                setStroke(ring, Color.parseColor("#C1F11D"))
-            }
-            setPadding(ring, ring, ring, ring)
             addView(ImageView(app).apply {
                 setImageResource(R.drawable.amigao_bubble)
                 scaleType = ImageView.ScaleType.FIT_CENTER

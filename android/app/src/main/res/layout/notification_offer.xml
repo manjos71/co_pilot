@@ -132,6 +132,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:gravity="center"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:text="4.9"
                 android:textColor="#FFFFFF"
                 android:textSize="13sp"

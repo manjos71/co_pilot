@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../bridge.dart';
 import '../theme.dart';
+import '../widgets/typed_date_time_field.dart';
 
 /// Tipo de card manual do histórico.
 enum ManualEntryType { ride, bonus }
@@ -33,8 +34,8 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
   final _price = TextEditingController();
   final _pickupKm = TextEditingController();
   final _pickupMin = TextEditingController();
-  final _tripKm = TextEditingController();
-  final _tripMin = TextEditingController();
+  final _totalKm = TextEditingController();
+  final _totalMin = TextEditingController();
   final _rating = TextEditingController();
   final _pickupAddress = TextEditingController();
   final _dropoffAddress = TextEditingController();
@@ -62,8 +63,9 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
     _price.text = n(e.price);
     _pickupKm.text = n(e.pickupKm);
     _pickupMin.text = n(e.pickupMin);
-    _tripKm.text = n(e.tripKm);
-    _tripMin.text = n(e.tripMin);
+    // Obrigatórios do card: valor, distância percorrida e tempo total (embarque + viagem)
+    _totalKm.text = n(_r2(e.pickupKm + e.tripKm));
+    _totalMin.text = n(e.pickupMin + e.tripMin);
     _rating.text = e.rating != null ? n(e.rating!) : '';
     _pickupAddress.text = e.pickupAddress ?? '';
     _dropoffAddress.text = e.dropoffAddress ?? '';
@@ -80,34 +82,29 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
 
   @override
   void dispose() {
-    for (final c in [_price, _pickupKm, _pickupMin, _tripKm, _tripMin, _rating, _pickupAddress, _dropoffAddress, _note, _feePct, _tip, _toll, _cancelFee]) {
+    for (final c in [_price, _pickupKm, _pickupMin, _totalKm, _totalMin, _rating, _pickupAddress, _dropoffAddress, _note, _feePct, _tip, _toll, _cancelFee]) {
       c.dispose();
     }
     super.dispose();
   }
 
+  static double _r2(double v) => (v * 100).round() / 100;
+
   static double? _num(String s) => double.tryParse(s.trim().replaceAll('R\$', '').replaceAll(' ', '').replaceAll(',', '.'));
-
-  static String _fmt(DateTime d) {
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${two(d.day)}/${two(d.month)}/${two(d.year % 100)} ${two(d.hour)}:${two(d.minute)}';
-  }
-
-  Future<DateTime?> _pickDateTime(DateTime initial) async {
-    final date = await showDatePicker(
-      context: context,
-      initialDate: initial,
-      firstDate: DateTime.now().subtract(const Duration(days: 365)),
-      lastDate: DateTime.now().add(const Duration(days: 60)),
-    );
-    if (date == null || !mounted) return null;
-    final time = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(initial));
-    if (time == null) return null;
-    return DateTime(date.year, date.month, date.day, time.hour, time.minute);
-  }
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
+    // Distância e tempo totais (obrigatórios); o embarque, se informado, é parte deles
+    final totalKm = _num(_totalKm.text) ?? 0.0;
+    final totalMin = (_num(_totalMin.text) ?? 0).round();
+    final pickupKm = _num(_pickupKm.text) ?? 0.0;
+    final pickupMin = (_num(_pickupMin.text) ?? 0).round();
+    if (!_isBonus && (pickupKm > totalKm + 0.001 || pickupMin > totalMin)) {
+      _snack('O embarque não pode ser maior que a distância percorrida ou o tempo total.');
+      return;
+    }
+    final tripKm = _r2(totalKm - pickupKm);
+    final tripMin = totalMin - pickupMin;
     if (_startedAt != null && _startedAt!.isBefore(_acceptedAt)) {
       _snack('O início não pode ser antes do aceite.');
       return;
@@ -126,10 +123,10 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
     };
     if (!_isBonus) {
       data.addAll({
-        'pickupKm': _num(_pickupKm.text) ?? 0.0,
-        'pickupMin': (_num(_pickupMin.text) ?? 0).round(),
-        'tripKm': _num(_tripKm.text) ?? 0.0,
-        'tripMin': (_num(_tripMin.text) ?? 0).round(),
+        'pickupKm': pickupKm,
+        'pickupMin': pickupMin,
+        'tripKm': tripKm,
+        'tripMin': tripMin,
         if (_num(_rating.text) != null) 'rating': _num(_rating.text),
         'pickupAddress': _pickupAddress.text.trim(),
         'dropoffAddress': _dropoffAddress.text.trim(),
@@ -151,10 +148,10 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
         };
         if (!_isBonus) {
           upd.addAll({
-            'pickupKm': _num(_pickupKm.text) ?? 0.0,
-            'pickupMin': (_num(_pickupMin.text) ?? 0).round(),
-            'tripKm': _num(_tripKm.text) ?? 0.0,
-            'tripMin': (_num(_tripMin.text) ?? 0).round(),
+            'pickupKm': pickupKm,
+            'pickupMin': pickupMin,
+            'tripKm': tripKm,
+            'tripMin': tripMin,
             'rating': _num(_rating.text),
             'pickupAddress': _pickupAddress.text.trim(),
             'dropoffAddress': _dropoffAddress.text.trim(),
@@ -213,34 +210,15 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
     );
   }
 
+  /// Data e hora digitadas (sem calendário/relógio). Etapa vazia abre com o dia do aceite (hoje, num card de hoje)
+  /// e a hora de agora, para só confirmar ou ajustar.
   Widget _dateTile(String label, DateTime? value, ValueChanged<DateTime?> onChanged, {bool clearable = true}) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: () async {
-        final picked = await _pickDateTime(value ?? _acceptedAt);
-        if (picked != null) setState(() => onChanged(picked));
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-        decoration: BoxDecoration(color: Neon.surfaceHi, borderRadius: BorderRadius.circular(10)),
-        child: Row(
-          children: [
-            Icon(Icons.event_rounded, size: 18, color: Neon.cyan),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                '$label: ${value != null ? _fmt(value) : '—'}',
-                style: TextStyle(color: value != null ? Neon.white : Neon.textDim, fontSize: 13.5),
-              ),
-            ),
-            if (clearable && value != null)
-              GestureDetector(
-                onTap: () => setState(() => onChanged(null)),
-                child: Icon(Icons.close_rounded, size: 18, color: Neon.textDim),
-              ),
-          ],
-        ),
-      ),
+    return TypedDateTimeField(
+      label: label,
+      value: value,
+      clearable: clearable,
+      defaultDate: _acceptedAt,
+      onChanged: (d) => setState(() => onChanged(d)),
     );
   }
 
@@ -265,6 +243,12 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
           children: [
+            if (!_isBonus)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text('* obrigatório: valor, distância percorrida e tempo total. O resto pode ficar em branco.',
+                    style: TextStyle(color: Neon.textDim, fontSize: 11.5)),
+              ),
             _section('PLATAFORMA'),
             Wrap(
               spacing: 8,
@@ -278,7 +262,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
               ],
             ),
             _section(_isBonus ? 'BÔNUS' : 'VALOR E ACEITE'),
-            _numField(_price, _isBonus ? 'Valor do bônus (R\$)' : 'Valor da corrida (R\$)', required: true),
+            _numField(_price, _isBonus ? 'Valor do bônus (R\$) *' : 'Valor da corrida (R\$) *', required: true),
             const SizedBox(height: 10),
             if (!_isBonus) ...[
               _numField(_tip, 'Extra / gorjeta (R\$)'),
@@ -329,26 +313,38 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
                 validator: (v) => (v == null || v.trim().isEmpty) ? 'Descreva o bônus' : null,
               ),
             ] else ...[
-              _section('TRECHOS'),
+              _section('DISTÂNCIA E TEMPO'),
               Row(children: [
-                Expanded(child: _numField(_pickupKm, 'Embarque', suffix: 'km')),
+                Expanded(child: _numField(_totalKm, 'Distância percorrida *', suffix: 'km', required: true)),
                 const SizedBox(width: 8),
-                Expanded(child: _numField(_pickupMin, 'Embarque', suffix: 'min', integer: true)),
+                Expanded(child: _numField(_totalMin, 'Tempo total *', suffix: 'min', required: true, integer: true)),
               ]),
-              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.only(top: 4, bottom: 10),
+                child: Text(
+                  'Embarque + viagem: é o que dá o R\$/km e o R\$/h do card.',
+                  style: TextStyle(color: Neon.textDim, fontSize: 11.5),
+                ),
+              ),
               Row(children: [
-                Expanded(child: _numField(_tripKm, 'Viagem', suffix: 'km', required: true)),
+                Expanded(child: _numField(_pickupKm, 'Até o embarque (opcional)', suffix: 'km')),
                 const SizedBox(width: 8),
-                Expanded(child: _numField(_tripMin, 'Viagem', suffix: 'min', required: true, integer: true)),
+                Expanded(child: _numField(_pickupMin, 'Até o embarque', suffix: 'min', integer: true)),
               ]),
-              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.only(top: 4, bottom: 10),
+                child: Text(
+                  'Parte da distância e do tempo acima, se quiser separar o trecho até o passageiro.',
+                  style: TextStyle(color: Neon.textDim, fontSize: 11.5),
+                ),
+              ),
               _numField(_rating, 'Nota do passageiro (opcional)', suffix: '★'),
               _section('ENDEREÇOS'),
               TextFormField(controller: _pickupAddress, style: TextStyle(color: Neon.white), decoration: _dec('Embarque')),
               const SizedBox(height: 10),
               TextFormField(controller: _dropoffAddress, style: TextStyle(color: Neon.white), decoration: _dec('Destino')),
               _section('CICLO DA CORRIDA'),
-              _dateTile('Início', _startedAt, (d) => _startedAt = d),
+              _dateTile('Embarque', _startedAt, (d) => _startedAt = d),
               const SizedBox(height: 10),
               _dateTile('Fim', _endedAt, (d) => _endedAt = d),
               const SizedBox(height: 4),

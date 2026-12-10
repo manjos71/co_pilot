@@ -195,9 +195,10 @@ class DayReport {
     return e.difference(s).inSeconds / 3600.0;
   }
 
-  /// Horas efetivamente em corrida (do aceite ao fim, nas concluídas).
+  /// Horas efetivamente em corrida (do deslocamento ao embarque até o fim, nas concluídas): na corrida aceita
+  /// durante outra, o deslocamento começa no fim da anterior (sem contar duas vezes o mesmo tempo).
   double get rideHours => completed.fold(0.0, (a, o) {
-        final from = o.acceptedAt ?? o.tripStartedAt ?? o.time;
+        final from = o.travelStartAt ?? o.acceptedAt ?? o.tripStartedAt ?? o.time;
         return a + ((o.tripEndedAt ?? from) - from) / 3600000.0;
       });
 
@@ -411,7 +412,7 @@ class DayReport {
       final fee = gross - paid;
       final kms = r.fold(0.0, (a, o) => a + o.totalKm);
       final hours = r.fold(0.0, (a, o) {
-        final from = o.acceptedAt ?? o.tripStartedAt ?? o.time;
+        final from = o.travelStartAt ?? o.acceptedAt ?? o.tripStartedAt ?? o.time;
         return a + ((o.tripEndedAt ?? from) - from) / 3600000.0;
       });
       final cost = r.fold(0.0, (a, o) => a + (o.operatingCost ?? 0) + o.toll);

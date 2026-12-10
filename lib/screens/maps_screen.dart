@@ -7,6 +7,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../bridge.dart';
 import '../theme.dart';
+import '../widgets/ui_states.dart';
 
 /// Regra de endereço indesejado baseada em:
 /// - Logradouro (rua, avenida, travessa, bairro)
@@ -1316,7 +1317,7 @@ class _MapsScreenState extends State<MapsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_loaded) return Center(child: CircularProgressIndicator(color: Neon.cyan));
+    if (!_loaded) return const LoadingState();
 
     final currentMap = _maps[_selectedMapIndex];
     final mapCenter = currentMap.polygonPoints.isNotEmpty
@@ -1394,7 +1395,7 @@ class _MapsScreenState extends State<MapsScreen> {
 
     // Modo Janela Normal (com abas de mapas, mapa de visualização e lista de endereços editáveis abaixo)
     return Scaffold(
-      backgroundColor: Neon.bg,
+      backgroundColor: Colors.transparent, // fundo ambiente da casca do app
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
         children: [
@@ -1415,19 +1416,7 @@ class _MapsScreenState extends State<MapsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'MAPAS E CONTORNOS',
-                      style: TextStyle(
-                        color: Neon.white,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 2,
-                      ),
-                    ),
-                    Text(
-                      'Delimite regiões no mapa com IA (Tarja Roxa)',
-                      style: TextStyle(color: Neon.textDim, fontSize: 12),
-                    ),
+                    const LargeTitle('Mapas e Contornos', subtitle: 'Delimite regiões no mapa com IA (Tarja Roxa)'),
                   ],
                 ),
               ),
@@ -1649,16 +1638,12 @@ class _MapsScreenState extends State<MapsScreen> {
                 if (currentMap.rules.isEmpty)
                   Container(
                     width: double.infinity,
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: Neon.surface,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: Neon.white10),
-                    ),
-                    child: Text(
-                      'Nenhum logradouro cadastrado nesta aba ainda. Você pode adicionar manualmente acima ou usar o botão da IA.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: Neon.textDim, fontSize: 12),
+                    decoration: Glass.inset(),
+                    child: const EmptyState(
+                      compact: true,
+                      icon: Icons.signpost_outlined,
+                      title: 'Nenhum logradouro neste mapa',
+                      message: 'Adicione manualmente acima ou use o botão da IA para ler as ruas do contorno.',
                     ),
                   )
                 else

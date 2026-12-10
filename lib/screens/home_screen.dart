@@ -5,13 +5,33 @@ import 'package:flutter/material.dart';
 
 import '../bridge.dart';
 import '../theme.dart';
-import 'settings_screen.dart';
+import '../widgets/app_sheet.dart';
 import '../widgets/semaforo_tarja.dart';
+import '../widgets/ui_states.dart';
+import '../widgets/bento.dart';
+import '../services/day_report.dart';
+
+/// Nome do passageiro no card do Histórico: sem espaços sobrando e curto (até 18 letras, com "…").
+String? passengerShort(String? name) {
+  final n = name?.trim().replaceAll(RegExp(r'\s+'), ' ');
+  if (n == null || n.isEmpty || n == 'null') return null;
+  return n.length > 18 ? '${n.substring(0, 17)}…' : n;
+}
+
+/// Partes da antiga aba Configurações: o painel do Início e as subpáginas Captura e Backup da aba Ajustes.
+enum HomeView { inicio, captura, backup }
+
+/// Abre "O Que Há de Novo" de qualquer tela (Início e Ajustes → Sobre).
+void showWhatsNewDialog(BuildContext context) => _HomeScreenState._whatsNew(context);
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.active});
+  const HomeScreen({super.key, required this.active, this.view = HomeView.inicio, this.onNavigate});
 
   final bool active;
+  final HomeView view;
+
+  /// Troca de aba a partir de um cartão do Início (índice da barra de abas).
+  final ValueChanged<int>? onNavigate;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -21,10 +41,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _accessibilityOn = false;
   AppSettings _settings = const AppSettings();
   List<OfferRecord> _history = const [];
+  List<OfferRecord> _allHistory = const []; // inclusive bônus e cards abaixo de R\$ 4 (relatório do dia)
+  bool _loaded = false;
   String _versionDisplay = '';
   Timer? _timer;
   String? _googleEmail; // conta Google conectada (backup no Drive)
   String? _driveBusy; // ação do Drive em andamento
+  Map<String, dynamic> _camera = const {}; // câmera de segurança: {running, since, file, error, folder}
+  bool _cameraBusy = false;
 
   @override
   void initState() {
@@ -56,15 +80,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final results = await Future.wait([
         Native.isAccessibilityEnabled(),
         Native.getSettings(),
-        Native.getHistory(),
+        widget.view == HomeView.inicio ? Native.getHistory() : Future.value(const <OfferRecord>[]),
         Native.getAppVersion(),
+        Native.securityCameraStatus(),
       ]);
       if (!mounted) return;
       final verInfo = results[3] as Map<String, dynamic>;
       setState(() {
+        _loaded = true;
+        _camera = results[4] as Map<String, dynamic>;
         _accessibilityOn = results[0] as bool;
         _settings = results[1] as AppSettings;
-        _history = (results[2] as List<OfferRecord>).where((o) => o.price >= 4.0).toList();
+        _allHistory = results[2] as List<OfferRecord>;
+        _history = _allHistory.where((o) => o.price >= 4.0).toList();
         _versionDisplay = (verInfo['versionDisplay'] ?? '') as String;
       });
     } catch (_) {
@@ -84,10 +112,58 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await Native.saveSettings(next);
   }
 
-  Future<void> _setSaveVideos(bool on) async {
-    final next = _settings.copyWith(saveVideos: on);
-    setState(() => _settings = next);
-    await Native.saveSettings(next);
+  /// Câmera de segurança: ligar pede câmera/microfone (1ª vez) e começa a gravar em segundo plano.
+  Future<void> _setSecurityCamera(bool on) async {
+    if (_cameraBusy) return;
+    setState(() => _cameraBusy = true);
+    try {
+      if (on) {
+        final r = await Native.securityCameraStart();
+        final ok = r['ok'] == true;
+        final next = _settings.copyWith(securityCamera: ok);
+        if (mounted) setState(() => _settings = next);
+        await Native.saveSettings(next);
+        _snack((r['message'] ?? (ok ? 'Gravando o interior.' : 'Não foi possível ligar a câmera.')) as String, ok);
+      } else {
+        await Native.securityCameraStop();
+        final next = _settings.copyWith(securityCamera: false);
+        if (mounted) setState(() => _settings = next);
+        await Native.saveSettings(next);
+        _snack('Gravação do interior desligada.', true);
+      }
+      final st = await Native.securityCameraStatus();
+      if (mounted) setState(() => _camera = st);
+    } catch (e) {
+      _snack('Câmera: $e', false);
+    } finally {
+      if (mounted) setState(() => _cameraBusy = false);
+    }
+  }
+
+  /// Linha de estado da câmera embaixo do interruptor.
+  Widget _cameraStatusLine() {
+    final running = _camera['running'] == true;
+    final error = _camera['error'] as String?;
+    final since = (_camera['since'] as num?)?.toInt() ?? 0;
+    final folder = (_camera['folder'] as String?) ?? 'Movies/amigão/CameraSeguranca';
+    String text;
+    Color color;
+    if (running) {
+      final t = DateTime.fromMillisecondsSinceEpoch(since);
+      text = '● Gravando desde ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}'
+          ' — trechos de 10 min em $folder (os mais antigos são apagados quando passa de 8 GB)';
+      color = const Color(0xFF38BDF8);
+    } else if (error != null && error.isNotEmpty) {
+      text = 'Parada: $error';
+      color = Neon.red;
+    } else {
+      text = 'Parada — abra o app para voltar a gravar.';
+      color = Neon.amber;
+    }
+    return Padding(
+      padding: const EdgeInsets.only(left: 38, top: 6),
+      child: Text(text, style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w600)),
+    );
   }
 
   // ---------------------------------------------------------------- conta Google / Drive
@@ -125,7 +201,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         context: context,
         builder: (ctx) => AlertDialog(
           backgroundColor: Neon.surface,
-          title: Text(kind == 'historico' ? 'Restaurar histórico da conta Google?' : 'Restaurar backup geral da conta Google?'),
+          title: Text(
+              kind == 'historico' ? 'Restaurar histórico da conta Google?' : 'Restaurar backup geral da conta Google?'),
           content: Text(kind == 'historico'
               ? 'As corridas do backup são SOMADAS ao histórico deste aparelho. Nada é apagado.'
               : 'Semáforo, mapas, custos, IA e prompts do backup substituem os atuais (menos os ajustes próprios deste aparelho). O histórico não muda.'),
@@ -143,9 +220,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     setState(() => _driveBusy = null);
     if (restore && r['success'] == true) {
       await _refresh();
-      _snack(kind == 'historico'
-          ? '✓ Histórico restaurado: ${r['historyCount'] ?? 0} corrida(s) nova(s) somadas.'
-          : '✓ Backup geral restaurado (${r['mapsCount'] ?? 0} mapa(s), ${r['promptsCount'] ?? 0} prompt(s) novo(s)).', true);
+      _snack(
+          kind == 'historico'
+              ? '✓ Histórico restaurado: ${r['historyCount'] ?? 0} corrida(s) nova(s) somadas.'
+              : '✓ Backup geral restaurado (${r['mapsCount'] ?? 0} mapa(s), ${r['promptsCount'] ?? 0} prompt(s) novo(s)).',
+          true);
     } else {
       _snack(r['message']?.toString() ?? (r['success'] == true ? '✓ Feito.' : 'Falhou.'), r['success'] == true);
     }
@@ -174,7 +253,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (res['success'] == true) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('✓ Backup geral (sem histórico) gerado. Escolha "Salvar no Drive" para guardar na sua conta Google.'),
+            content: Text(
+                '✓ Backup geral (sem histórico) gerado. Escolha "Salvar no Drive" para guardar na sua conta Google.'),
             backgroundColor: Color(0xFF15803D),
             duration: Duration(seconds: 4),
           ),
@@ -197,6 +277,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         );
       }
     }
+  }
+
+  /// Mapas num arquivo para compartilhar (WhatsApp, e-mail, Drive): quem recebe usa "RESTAURAR MAPAS".
+  Future<void> _shareMaps() async {
+    final res = await Native.exportBackup(kind: 'mapas');
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(res['success'] == true
+          ? '✓ Arquivo dos mapas gerado. Escolha onde enviar; quem receber toca em "RESTAURAR MAPAS" no Amigão.'
+          : (res['message']?.toString() ?? 'Erro ao gerar o arquivo dos mapas.')),
+      backgroundColor: res['success'] == true ? const Color(0xFF15803D) : Neon.red,
+      duration: const Duration(seconds: 5),
+    ));
   }
 
   Future<void> _restoreBackup() async {
@@ -232,6 +325,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final historyList = (parsed['history'] as List<dynamic>?) ?? [];
       final promptsList = (parsed['saved_prompts'] as List<dynamic>?) ?? [];
       int mapsCount = 0;
+      // Arquivo só de mapas (compartilhado por outro motorista): soma aos mapas daqui, nada mais muda
+      final mapsOnly = parsed['maps'] is List && parsed['settings'] == null && parsed['history'] == null;
+      if (mapsOnly) mapsCount = (parsed['maps'] as List).length;
       if (parsed['settings'] is Map) {
         final st = parsed['settings'] as Map<dynamic, dynamic>;
         if (st['zoneMapsJson'] is String) {
@@ -245,7 +341,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       String dateStr = 'Data desconhecida';
       if (timeMillis != null) {
         final dt = DateTime.fromMillisecondsSinceEpoch(timeMillis.toInt());
-        dateStr = '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}/${dt.year} ${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+        dateStr =
+            '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}/${dt.year} ${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
       }
 
       final confirm = await showDialog<bool>(
@@ -264,7 +361,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Deseja restaurar as configurações e dados deste backup?',
+                mapsOnly
+                    ? 'Deseja adicionar os mapas deste arquivo?'
+                    : 'Deseja restaurar as configurações e dados deste backup?',
                 style: TextStyle(color: Neon.white70, fontSize: 13.5),
               ),
               const SizedBox(height: 14),
@@ -278,19 +377,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('• Data do Backup: $dateStr', style: TextStyle(color: Neon.white, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    Text('• Data do Backup: $dateStr',
+                        style: TextStyle(color: Neon.white, fontSize: 12.5, fontWeight: FontWeight.w600)),
                     const SizedBox(height: 4),
                     Text('• Mapas e Zonas Cadastradas: $mapsCount', style: TextStyle(color: Neon.cyan, fontSize: 12)),
-                    const SizedBox(height: 4),
-                    Text('• Corridas no Histórico: ${historyList.length}', style: TextStyle(color: Neon.lime, fontSize: 12)),
-                    const SizedBox(height: 4),
-                    Text('• Prompts da IA Salvos: ${promptsList.length}', style: TextStyle(color: Neon.purple, fontSize: 12)),
+                    if (!mapsOnly) ...[
+                      const SizedBox(height: 4),
+                      Text('• Corridas no Histórico: ${historyList.length}',
+                          style: TextStyle(color: Neon.lime, fontSize: 12)),
+                      const SizedBox(height: 4),
+                      Text('• Prompts da IA Salvos: ${promptsList.length}',
+                          style: TextStyle(color: Neon.purple, fontSize: 12)),
+                    ],
                   ],
                 ),
               ),
               const SizedBox(height: 12),
               Text(
-                'O histórico do backup é SOMADO ao atual (nada é apagado). As configurações do backup substituem as atuais, menos os ajustes próprios deste aparelho.',
+                mapsOnly
+                    ? 'Os mapas do arquivo são SOMADOS aos seus: nenhum mapa seu é apagado, e o semáforo, os custos e o histórico não mudam. Mapa com o mesmo nome fica com a versão mais recente.'
+                    : 'O histórico do backup é SOMADO ao atual (nada é apagado). As configurações do backup substituem as atuais, menos os ajustes próprios deste aparelho.',
                 style: TextStyle(color: Neon.amber, fontSize: 11.5),
               ),
             ],
@@ -317,8 +423,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
       if (res['success'] == true) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('✓ Backup restaurado com sucesso! Configurações, mapas e histórico atualizados.'),
+          SnackBar(
+            content: Text(mapsOnly
+                ? '✓ ${res['message'] ?? 'Mapas restaurados.'}'
+                : '✓ Backup restaurado com sucesso! Configurações, mapas e histórico atualizados.'),
             backgroundColor: Color(0xFF15803D),
             duration: Duration(seconds: 4),
           ),
@@ -367,61 +475,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _showItemOptionsHome(OfferRecord item) async {
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: Neon.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 40,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 12),
-                decoration: BoxDecoration(
-                  color: Neon.white24,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              ListTile(
-                leading: Icon(
-                  item.accepted ? Icons.check_circle : Icons.check_circle_outline,
-                  color: const Color(0xFF22C55E),
-                  size: 24,
-                ),
-                title: Text(
-                  item.accepted ? 'Desmarcar Corrida Aceita' : 'Marcar como Corrida Aceita',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                ),
-                subtitle: Text(
-                  item.accepted ? 'Remover status de aceita' : 'Registrar que esta corrida foi concluída',
-                  style: TextStyle(color: Neon.textDim, fontSize: 12),
-                ),
-                onTap: () => Navigator.pop(ctx, 'toggle'),
-              ),
-              Divider(color: Neon.white12),
-              ListTile(
-                leading: Icon(Icons.delete_outline, color: Neon.red, size: 24),
-                title: Text(
-                  'Excluir Corrida do Histórico',
-                  style: TextStyle(color: Neon.red, fontWeight: FontWeight.bold, fontSize: 14),
-                ),
-                subtitle: Text(
-                  'Remover esta corrida permanentemente do histórico',
-                  style: TextStyle(color: Neon.textDim, fontSize: 12),
-                ),
-                onTap: () => Navigator.pop(ctx, 'delete'),
-              ),
-            ],
-          ),
+    final action = await showActionSheet<String>(
+      context,
+      title: 'Última corrida lida',
+      actions: [
+        SheetAction(
+          value: 'toggle',
+          label: item.accepted ? 'Desmarcar corrida aceita' : 'Marcar como corrida aceita',
+          subtitle: item.accepted ? 'Remover status de aceita' : 'Registrar que esta corrida foi aceita',
+          icon: item.accepted ? Icons.check_circle : Icons.check_circle_outline,
+          color: Neon.okGreen,
         ),
-      ),
+        const SheetAction(
+          value: 'delete',
+          label: 'Excluir corrida',
+          subtitle: 'Remove este card do histórico',
+          icon: Icons.delete_outline,
+          destructive: true,
+        ),
+      ],
     );
+    if (!mounted) return;
 
     if (action == 'toggle') {
       await _toggleAcceptedHome(item);
@@ -447,7 +521,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  void _showWhatsNewDialog(BuildContext context) {
+  static void _whatsNew(BuildContext context) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -491,6 +565,400 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
+                _whatsNewItem(
+                  icon: Icons.filter_list_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Filtros das Corridas numa Fileira Só (v1.5.84)',
+                  description:
+                      'À direita, abas deslizantes com o logo de cada app: Todos, Uber, 99 e inDrive (um toque troca). '
+                      'À esquerda, "Filtros" abre os blocos coloridos por situação (Semáforo, Corrida e Duração), cada um '
+                      'com seu ícone e quantos cards tem. No celular eles sobem numa gaveta; no tablet descem num painel '
+                      'de vidro, e o cabeçalho inteiro fica numa linha só. Com um filtro ligado, o botão mostra o nome dele.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.face_retouching_natural_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Ícone Novo do Amigão (v1.5.83)',
+                  description:
+                      'O motorista no volante agora é o ícone do aplicativo, a abertura do app e o botão flutuante. '
+                      'As notificações ganharam um volante próprio no lugar do ícone genérico.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.tune_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Corridas com Filtros em Gaveta (v1.5.83)',
+                  description:
+                      'As duas fileiras de filtros viraram um botão "Filtros": a gaveta separa Aplicativo e Situação, '
+                      'mostra quantos cards cada um tem e o rodapé diz "Ver N cards". Os filtros ligados ficam acima da '
+                      'lista e saem com um toque. No topo ficam o "+" e o ⋯ (backup, selecionar e limpar). O menu do '
+                      'toque longo segue o padrão das gavetas, e a dica dele aparece só até você tocar em "Entendi".',
+                ),
+                _whatsNewItem(
+                  icon: Icons.insights_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Assistente: Chat | Relatório (v1.5.83)',
+                  description:
+                      'O relatório do turno ganhou o próprio segmento no Assistente: ganho do dia, R\$ por hora '
+                      'trabalhada, corridas, custos e lucro, com gráficos e setas para ver outros dias. Um toque em '
+                      '"Perguntar ao Assistente" leva o dia para o chat. A escolha da IA também abre em gaveta. O R\$/h '
+                      'do cartão Hoje, no Início, passou a usar a mesma conta do relatório.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.sync_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Histórico em Tempo Real Entre os Aparelhos (v1.5.82)',
+                  description:
+                      'Cada card gravado, editado ou excluído num aparelho aparece no outro em segundos — só o que '
+                      'mudou vai, não o histórico inteiro. Fora de alcance, as mudanças ficam guardadas e saem quando os '
+                      'aparelhos se encontram (e ao ligar o serviço há uma conferência completa). O botão "Sincronizar '
+                      'tudo agora" saiu: em Ajustes → Modo de trabalho fica só o status ("Em dia com o SM-T505 • último '
+                      'envio às 14:32"). O bairro dos Correios também passa de um aparelho ao outro.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.traffic_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Semáforo Mais Limpo (v1.5.81)',
+                  description:
+                      'Geral | Uber | 99 | inDrive em segmentos no topo. No Geral ficam à vista o ajuste de R\$/hora e o '
+                      'tempo da tarja; cores, tamanho das letras, destaque das áreas de risco, popup "Sem corridas" e '
+                      'o comparativo abrem em gavetas. Taxa e tempo de embarque do inDrive aparecem uma vez só, no '
+                      'segmento inDrive; marcadores de corrida em gaveta em cada app. A legenda das cores fica no ⓘ. '
+                      'Sem botões de salvar: tudo grava na hora. Botões − e + maiores.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.palette_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Tema Areia Nobre (v1.5.80)',
+                  description:
+                      'Novo tema em Ajustes → Tema: fundo areia, cartões marfim, destaques em ouro velho e '
+                      'azul-petróleo, roxo em tom ameixa e texto carvão. Todas as cores com bom contraste para ler '
+                      'no sol; as cores do semáforo continuam as mesmas.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.space_dashboard_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Abas Reorganizadas: Início, Corridas, Semáforo, Assistente e Ajustes (v1.5.79)',
+                  description:
+                      'Início: painel do dia em cartões (tarja ligada, leitura, ganhos e R\$/h de hoje, lidas/boas/'
+                      'ruins, analisar print e Assistente); cada cartão leva à tela completa. Corridas: o histórico. '
+                      'Semáforo: "Parâmetros | Áreas de risco" no topo (a antiga aba Mapas entrou aqui). Ajustes: '
+                      'lista agrupada com busca ("waze", "backup", "tema"…) que leva direto a qualquer ajuste ou '
+                      'função; cada item abre sua página sem sumir a barra de abas, e tudo grava na hora.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.auto_awesome_rounded,
+                  iconColor: Neon.purple,
+                  title: 'Visual Novo: Vidro, Fonte Inter e Movimento com Mola (v1.5.78)',
+                  description: 'O app ganhou um visual moderno e limpo: fonte Inter, cartões de vidro fosco com cantos '
+                      'arredondados contínuos, barra de abas flutuante, toques que encolhem com mola e rolagem com '
+                      'elástico. Telas de carregando, vazio e erro agora são iguais em todo o app (com "Tentar de novo"), '
+                      'e a gaveta de endereços do GPS sobe da base no novo padrão. Primeira etapa da nova organização '
+                      'das abas.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.explore_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'São Paulo: Zona Depois do Bairro (v1.5.77)',
+                  description:
+                      'Em São Paulo, o bairro dos Correios vem com a zona, pelo CEP: "Parada Inglesa – Zona Norte, SP", '
+                      '"Capão Redondo – Zona Sul, SP", "Centro" para o 01. Na tarja e no card do histórico.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.fact_check_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Bairro dos Correios Gravado no Card (v1.5.76)',
+                  description:
+                      'O bairro corrigido pela base de CEP dos Correios, o mesmo do topo da tarja, também fica no card do '
+                      'histórico, embaixo de cada endereço: "📮 Correios: Jardim Paraíso ⚠ bairro diferente". Em âmbar quando '
+                      'a plataforma mostrou outro bairro. Vai junto para o outro aparelho na sincronização.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.markunread_mailbox_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Bairro dos Correios no Topo da Tarja (v1.5.75)',
+                  description:
+                      'A tarja mostra no topo o bairro do embarque e do destino pela base de CEP dos Correios: '
+                      '"📮 Emb. Jardim Paraíso ⚠ • Dest. Bananal". O ⚠ avisa que a plataforma mostrou outro bairro (ex.: a Uber '
+                      'pôs "Taboão" na Av. Silvestre Pires de Freitas, que para os Correios é Jardim Paraíso). Usa o número da '
+                      'casa nas avenidas que cortam vários bairros e o CEP quando ele vem no endereço. A rua consultada fica '
+                      'guardada no aparelho: na próxima vez sai na hora, mesmo sem internet.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.person_search_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Uber: Nome do Passageiro pelo "Encontro com" (v1.5.73)',
+                  description:
+                      'Como antes: na Uber, o nome do passageiro vai para o card pelo "Encontro com <nome>" (ou no início '
+                      'da corrida). A leitura pelo painel da viagem, testada na v1.5.72, foi retirada.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.notifications_active_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Nº de Corridas do Passageiro na Notificação (v1.5.71)',
+                  description:
+                      'A caixa da nota nas notificações (oferta lida e corrida aceita) mostra também quantas corridas o '
+                      'passageiro já fez: "4,91 • 438", "+999" ou "novo". Em Configurações → Notificações com mapa dá para '
+                      'desligar neste aparelho ou nos dois.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.flag_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Marcadores Ajustados: 99, inDrive e Todas as Categorias (v1.5.70)',
+                  description:
+                      'Combinado com o motorista em 09/12 e aplicado sozinho nos dois aparelhos (e no Padrão): na 99, o '
+                      'início é pelo PIN ("Cheguei no embarque" aparece ainda na aproximação e marcava cedo) e o fim é '
+                      'quando o botão "Finalizar corrida"/"Cobrar pagamento" some ao deslizar (ele aparece antes do fim e '
+                      'fechava a corrida errada). Na inDrive, o fim também vale pela avaliação sem título ("Comentários" '
+                      '+ "Enviar"). Início e fim passam a reconhecer as categorias conhecidas: na Uber, UberX, Priority, '
+                      'Comfort, Black, Flash, Moto, Bag, Juntos, XL, Green e Elétrico (e "Coletar pagamento"); na 99, '
+                      'Pop, Plus, Comfort, Black, Top, Electric, Moto e Entrega.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.person_search_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Nome do Passageiro no Histórico (v1.5.69)',
+                  description:
+                      'No card do Histórico, o nome do passageiro aparece antes da nota e do nº de corridas — ex.: '
+                      '"Passageiro: Karen ★ 4.9 · 438 corridas" — para achar o card mais rápido. Vale para os nomes '
+                      'lidos no PIN da 99, no "Encontro com" da Uber e, agora, na tela da corrida da inDrive. O nº de '
+                      'corridas do passageiro, que não chegava ao Histórico, também passa a aparecer.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.edit_note_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Corrida Não Lida Vira Card a Preencher (v1.5.68)',
+                  description:
+                      'Quando o Amigão vê o aceite de uma corrida cuja oferta não leu (encadeada na 99 ou na Uber com '
+                      'passageiro a bordo, tela "Cancelar viagem" da inDrive sem valor), ou vê uma corrida começar sem '
+                      'ter visto o aceite, ele cria o card vazio em vez de perder a corrida. Um pop-up pede valor, '
+                      'distância percorrida e tempo total — agora ou "Depois". No fim da corrida, se ainda faltar algo, '
+                      'ele volta uma vez com o tempo já calculado pelo início e pelo fim: só faltam valor e distância. '
+                      '"Excluir" apaga o card se não houve viagem.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.sync_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Sincronismo Automático ao Salvar (v1.5.68)',
+                  description:
+                      'Salvou um card, uma configuração, um marcador, um mapa ou excluiu cards? Em 3 segundos o outro '
+                      'aparelho recebe, sem apertar "Sincronizar tudo". Corrida concluída vai para o histórico do outro '
+                      'aparelho sozinha (90 s depois do fim, para a tela final completar o valor); fora de alcance, '
+                      'tenta de novo a cada 2 min.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.star_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Corridas do Passageiro na Tarja (v1.5.68)',
+                  description:
+                      'Semáforo → Tamanho das Letras da Tarja: liga ou desliga o nº de corridas do passageiro ao lado '
+                      'da nota ("★ 4,91 • 438 corridas") e ajusta o tamanho da letra da nota, como nos outros campos. '
+                      'Se não couber na linha, as corridas descem para a linha de baixo.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.notifications_active_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Notificações com Mapa: Ligar ou Desligar (v1.5.68)',
+                  description:
+                      'Configurações → Notificações com Mapa: liga ou desliga as notificações da oferta lida e da '
+                      'corrida aceita, com os botões do mapa do embarque e do destino. Escolha se vale só neste '
+                      'aparelho ou nos dois.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.map_rounded,
+                  iconColor: Neon.magenta,
+                  title: 'Compartilhar e Restaurar Mapas (v1.5.68)',
+                  description:
+                      'Backup → "COMPARTILHAR MAPAS" gera um arquivo só com os seus mapas (WhatsApp, e-mail, Drive). '
+                      'Quem recebe toca em "RESTAURAR MAPAS": os mapas são somados aos dele, sem apagar nada.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.post_add_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Card Manual Mais Simples (v1.5.68)',
+                  description:
+                      'Para criar um card à mão, só são obrigatórios o valor, a distância percorrida e o tempo total. '
+                      'O trecho até o embarque e o resto ficam opcionais.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.rule_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Marcadores: Salvar Grava Todas as Abas (v1.5.67)',
+                  description:
+                      'Editou os marcadores de uma plataforma e trocou de aba? O botão agora mostra quais ficaram sem '
+                      'salvar, ex.: "SALVAR MARCADORES (inDrive e 99)", e grava todas de uma vez. Antes, só a aba aberta '
+                      'era gravada e a outra edição se perdia. E o Semáforo aberto passa a mostrar sozinho o que chega '
+                      'do outro aparelho na sincronização.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.keyboard_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Datas e Horas Digitadas no Card (v1.5.66)',
+                  description:
+                      'Ao editar ou criar um card, aceite, embarque e fim agora são digitados: dia/mês/ano, hora e '
+                      'minuto, sem calendário nem relógio. Etapa vazia abre com o dia do card (hoje, num card de '
+                      'hoje) e a hora de agora: é só confirmar ou ajustar. Tocar num campo seleciona o que está nele, '
+                      'e a hora passa sozinha para os minutos.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.event_busy_rounded,
+                  iconColor: const Color(0xFFF87171),
+                  title: 'Excluir Tudo de Antes de Hoje (v1.5.66)',
+                  description:
+                      'Na seleção do Histórico, o novo atalho "Tudo antes de hoje" marca também as corridas aceitas, '
+                      'bônus e cards manuais dos dias anteriores ("Ofertas antes de hoje" continua deixando as '
+                      'corridas). Depois de excluir, o app já sincroniza: o outro aparelho apaga os mesmos cards na '
+                      'hora, sem esperar o fim da próxima corrida.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.checklist_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Histórico: Excluir Vários de Uma Vez (v1.5.65)',
+                  description: 'No Histórico, toque no ícone de lista ao lado da lixeira (ou toque longo num card → '
+                      '"Selecionar Vários") e marque os cards. O atalho "Ofertas antes de hoje" marca todas as '
+                      'ofertas não aceitas dos dias anteriores; corridas aceitas, bônus e cards manuais ficam. '
+                      'Confirme em EXCLUIR; o outro aparelho apaga os mesmos cards ao sincronizar.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.directions_car_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Uber: Corrida Aceita sem Oferta Lida (v1.5.65)',
+                  description:
+                      'Quando a Uber volta de minimizada e o "Aceitar" é tocado antes de o Amigão ler a oferta, '
+                      'o toque agora espera a Uber confirmar a viagem ("Encontro com…") e cria o card da corrida, '
+                      'com os trechos de embarque e viagem lidos da tela. O valor vem do aumento dos ganhos do dia '
+                      'quando a corrida termina. O horário do toque passou a ser o real, mesmo com a leitura ocupada.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.percent_rounded,
+                  iconColor: const Color(0xFF76BC21),
+                  title: 'Taxa da inDrive com Ajuste Fino (v1.5.65)',
+                  description:
+                      'Em Configurações, abaixo do controle deslizante da taxa da inDrive, há botões de −0,05, '
+                      '−0,01, +0,01 e +0,05 e o "Voltar ao padrão" (12,81%), para acertar o valor sem depender '
+                      'do arraste.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.format_size_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Tamanho das Letras da Tarja (v1.5.64)',
+                  description:
+                      'Em Semáforo → Geral, deslize para aumentar a fonte do R\$/km e da linha de baixo da tarja '
+                      '(distância total, tempo e valor da corrida). O padrão continua como era; vale só no aparelho '
+                      'onde você ajustar, e se o R\$/km grande não couber ao lado do R\$/h, ele desce uma linha.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.sync_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Sincronização: Vale a Alteração Mais Recente (v1.5.63)',
+                  description:
+                      'Entre tablet e celular vale a versão do card alterada por último, em qualquer aparelho — '
+                      'leitura automática ou correção sua. O que só o outro aparelho tem (ex.: o fim da corrida) '
+                      'é completado sem se perder. Aceite desmarcado de propósito não volta.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.brightness_auto_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Tema do Sistema (v1.5.61)',
+                  description:
+                      'Em Configurações → Aparência, o novo tema "Sistema" segue o aparelho: Claro de dia e Escuro '
+                      'quando o modo escuro está ligado, trocando na hora. É o padrão em instalações novas; '
+                      'quem já usava o app continua com o tema que tinha.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.directions_car_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Tempo Real Conta do Deslocamento ao Embarque (v1.5.60)',
+                  description:
+                      'Em todas as plataformas, a corrida começa a contar quando você parte para o embarque: no aceite '
+                      'ou, se aceitou durante outra corrida, no fim da anterior. A duração real do card, o R\$/hora real e '
+                      'as horas em corrida do relatório usam esse início, sem contar duas vezes o mesmo tempo. '
+                      'O marcador "Início" agora se chama "Embarque" (passageiro a bordo) e continua valendo como estava.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.call_missed_outgoing_rounded,
+                  iconColor: Neon.amber,
+                  title: 'inDrive: Contraproposta Que Não Veio (v1.5.60)',
+                  description:
+                      'Quando a tela da corrida de fato ("Cancelar viagem") aparece, as contrapropostas aceitas antes '
+                      'que o passageiro não pegou ficam marcadas "Contraproposta não veio": continuam aceitas, mas não '
+                      'recebem embarque nem fim de outra corrida. E "Cancelar viagem" durante a viagem não cria card novo.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.tab_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Marcadores na Aba de Cada Plataforma (v1.5.58)',
+                  description:
+                      'No Semáforo, a aba da 99 mostra só os marcadores da 99, a da Uber só os da Uber e a da inDrive '
+                      'só os da inDrive. A aba Geral não tem marcadores. Salvar numa aba não mexe nas outras plataformas.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.rule_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Marcadores de Corrida no Semáforo (v1.5.57)',
+                  description:
+                      'Na aba Semáforo, o card "Marcadores de Corrida" define o que marca o aceite, o início e o fim '
+                      'da corrida na 99, na Uber e na inDrive. Cada etapa tem 1º e 2º teste, e qualquer um dos dois marca. '
+                      'Escreva a frase que aparece na tela: "ou" vale como alternativa e "+" exige as duas '
+                      '(ex.: "Aguardando passageiro + Nota do passageiro"). Depois escolha onde ela aparece '
+                      '(parte superior, centro, parte inferior ou qualquer lugar) e o tipo: aparece na tela, '
+                      'toque no botão ou some da tela. Os campos já vêm com as regras de hoje, e o botão '
+                      '"Padrão" volta a elas.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.touch_app_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'Aceite da Uber na Hora do Toque (v1.5.57)',
+                  description: 'Ao tocar em "Aceitar" ou "Tenho interesse", o card já fica aceito com a hora do toque. '
+                      'O aceite é desfeito se chegar outra oferta da Uber ou outro toque antes da confirmação, '
+                      'ou se passarem 30 minutos sem sinal da corrida. Na 99, a corrida emendada (aceita durante outra) '
+                      'ganha o início quando a anterior termina.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.people_alt_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Nº de Corridas do Passageiro Agora em Configurações (v1.5.57)',
+                  description:
+                      'O ajuste vale para todas as plataformas, por isso saiu do Semáforo e foi para a aba Configurações, '
+                      'logo abaixo de Aparência.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.videocam_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'Câmera de Segurança Gravando de Verdade (v1.5.56)',
+                  description:
+                      'O botão "Câmera de segurança" não gravava nada. Agora ele grava a câmera frontal com som, '
+                      'em trechos de 10 minutos, na pasta Filmes/amigão/CameraSeguranca. Quando a pasta passa de 8 GB, '
+                      'os trechos mais antigos são apagados. Enquanto grava, fica só uma notificação discreta, '
+                      '"Amigão — Proteção ativa", e o Android mostra o pontinho verde de câmera em uso.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.people_alt_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Nº de Corridas do Passageiro no Histórico (v1.5.56)',
+                  description:
+                      'O card do histórico mostra ao lado da nota quantas corridas o passageiro tem, ou "passageiro novo". '
+                      'Na aba Configurações você escolhe se quer ver essa informação.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.location_on_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Destino da Uber Sem Avisos Colados (v1.5.55)',
+                  description:
+                      'Nas ofertas da fila do aeroporto, o aviso "Ganhe acesso prioritário à fila" era lido como parte do '
+                      'endereço de destino. Esse aviso e o "Viagem longa (mais de 45 min)" agora ficam de fora.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.verified_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'Corrida da Uber Só Conta Quando a Uber Confirma (v1.5.54)',
+                  description:
+                      'Tocar em "Aceitar" ou "Tenho interesse" não garante a viagem: a Uber pode dá-la a outro motorista. '
+                      'Agora o toque fica em espera e só vira corrida aceita quando a Uber confirma — tela "Encontro com", '
+                      'navegação até o passageiro, chegada ou PIN/Iniciar. Se chegar outra oferta antes, o toque é descartado. '
+                      '"Tenho interesse" (fila do aeroporto e Radar de Viagens) passa a ser reconhecido, e os ganhos do dia '
+                      'resgatam uma corrida tocada cuja confirmação não foi vista. O histórico também passa a sincronizar '
+                      'sozinho entre tablet e celular 90 segundos após cada corrida concluída ou cancelada.',
+                ),
                 _whatsNewItem(
                   icon: Icons.bubble_chart_rounded,
                   iconColor: Neon.lime,
@@ -605,7 +1073,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 _whatsNewItem(
                   icon: Icons.fact_check_outlined,
                   iconColor: Neon.lilac,
-                  title: 'Tarja Roxa Sem Confundir Bairro, Valor ou Avenida; Lista da 99; Corrida em Dinheiro; Pedágio (v1.5.37)',
+                  title:
+                      'Tarja Roxa Sem Confundir Bairro, Valor ou Avenida; Lista da 99; Corrida em Dinheiro; Pedágio (v1.5.37)',
                   description:
                       'A tarja roxa não confunde mais a rua com um bairro de mesmo nome (Vila São João Batista, Chácara Santa Fé), '
                       'com o valor da corrida (R\$19,20 não é a Rua 19) nem Rua com Avenida (Rua da Paz ≠ Avenida da Paz). '
@@ -953,7 +1422,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   icon: Icons.tag_rounded,
                   iconColor: Neon.cyan,
                   title: 'Versão na Tela Histórico (v1.5.1)',
-                  description: 'O número da versão instalada aparece ao lado do título HISTÓRICO, para conferir rápido nos dois aparelhos.',
+                  description:
+                      'O número da versão instalada aparece ao lado do título HISTÓRICO, para conferir rápido nos dois aparelhos.',
                 ),
                 const SizedBox(height: 10),
                 _whatsNewItem(
@@ -1465,8 +1935,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   icon: Icons.sync_rounded,
                   iconColor: Neon.purple,
                   title: 'Sincronização Entre Aparelhos Corrigida',
-                  description:
-                      'Bluetooth e Wi-Fi não travam mais na troca do histórico entre celular e tablet.',
+                  description: 'Bluetooth e Wi-Fi não travam mais na troca do histórico entre celular e tablet.',
                 ),
               ],
             ),
@@ -1621,17 +2090,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   child: Column(
                     children: [
                       _rowInfo('Valor da Corrida', 'R\$ ${rec.price.toStringAsFixed(2)}'),
-                      _rowInfo('Distância Total', '${rec.totalKm.toStringAsFixed(1)} km (Emb: ${rec.pickupKm.toStringAsFixed(1)}km, Viag: ${rec.tripKm.toStringAsFixed(1)}km)'),
-                      _rowInfo('Tempo Estimado', '${rec.totalMin} min (Emb: ${rec.pickupMin}min, Viag: ${rec.tripMin}min)'),
-                      if (rec.rating != null)
-                        _rowInfo('Nota Passageiro', '★ ${rec.rating!.toStringAsFixed(2)}'),
+                      _rowInfo('Distância Total',
+                          '${rec.totalKm.toStringAsFixed(1)} km (Emb: ${rec.pickupKm.toStringAsFixed(1)}km, Viag: ${rec.tripKm.toStringAsFixed(1)}km)'),
+                      _rowInfo(
+                          'Tempo Estimado', '${rec.totalMin} min (Emb: ${rec.pickupMin}min, Viag: ${rec.tripMin}min)'),
+                      if (rec.rating != null) _rowInfo('Nota Passageiro', '★ ${rec.rating!.toStringAsFixed(2)}'),
                       _rowInfo('Ganho / Km', 'R\$ ${rec.perKm.toStringAsFixed(2)}/km (${rec.kmStatus})'),
                       _rowInfo('Ganho / Hora', 'R\$ ${rec.perHour.toStringAsFixed(2)}/h (${rec.hourStatus})'),
                       if (rec.realPerHour != null)
                         _rowInfo('Ganho / Hora real',
                             'R\$ ${rec.realPerHour!.toStringAsFixed(2)}/h (${rec.actualDurationMin} min em vez de ${rec.totalMin})'),
-                      if (rec.badReason != null)
-                        _rowInfo('Motivo', rec.badReason!),
+                      if (rec.badReason != null) _rowInfo('Motivo', rec.badReason!),
                     ],
                   ),
                 ),
@@ -1713,11 +2182,335 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return _history.where((o) => o.time >= start).toList();
   }
 
+  Widget _captureCard() => NeonCard(
+        color: Neon.lime,
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // 1. Opção de Salvar Prints das Ofertas
+            Row(
+              children: [
+                Icon(Icons.photo_library, color: Neon.lime, size: 26),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Salvar Prints das Ofertas',
+                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                      ),
+                      Text(
+                        'Captura a foto da oferta e organiza nas pastas Uber, 99 e inDrive',
+                        style: TextStyle(color: Neon.textDim, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch(
+                  value: _settings.saveScreenshots,
+                  activeTrackColor: Neon.lime,
+                  onChanged: _setSaveScreenshots,
+                ),
+              ],
+            ),
+
+            Divider(color: Neon.white12, height: 20),
+
+            // 2. Opção de Gravar Vídeo do Interior (Câmera Frontal)
+            Row(
+              children: [
+                const Icon(Icons.videocam_rounded, color: Color(0xFF38BDF8), size: 26),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Gravar Vídeo do Interior (Câmera Frontal)',
+                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                      ),
+                      Text(
+                        'Câmera frontal discreta para segurança e proteção do motorista (cabine)',
+                        style: TextStyle(color: Neon.textDim, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch(
+                  value: _settings.securityCamera,
+                  activeTrackColor: const Color(0xFF38BDF8),
+                  onChanged: _cameraBusy ? null : _setSecurityCamera,
+                ),
+              ],
+            ),
+            if (_settings.securityCamera) _cameraStatusLine(),
+
+            if (_settings.saveScreenshots) ...[
+              Divider(color: Neon.white12, height: 20),
+              Text(
+                'Local de Armazenamento dos Prints:',
+                style: TextStyle(color: Neon.textDim, fontSize: 11.5, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Neon.surface,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: _settings.customStorageDirPath != null ? Neon.lime.withValues(alpha: 0.5) : Neon.white12,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      _settings.customStorageDirPath != null ? Icons.folder_special : Icons.folder,
+                      color: _settings.customStorageDirPath != null ? Neon.lime : Neon.cyan,
+                      size: 22,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _settings.customStorageDirPath != null
+                                ? 'Pasta Personalizada:'
+                                : 'Galeria Padrão do Android:',
+                            style: TextStyle(
+                              color: _settings.customStorageDirPath != null ? Neon.lime : Neon.cyan,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          Text(
+                            _settings.customStorageDirPath ?? 'Pictures/amigão/ (Pastas: Uber, 99, inDrive)',
+                            style: TextStyle(color: Neon.white, fontSize: 13, fontWeight: FontWeight.w600),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      onPressed: _pickStorageFolder,
+                      icon: Icon(Icons.folder_open, size: 18, color: Neon.onAccent),
+                      label: Text(
+                        'ESCOLHER LUGAR PARA SALVAR',
+                        style: TextStyle(color: Neon.onAccent, fontWeight: FontWeight.w800, fontSize: 12),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Neon.lime,
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                    ),
+                  ),
+                  if (_settings.customStorageDirPath != null) ...[
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      onPressed: _resetStorageFolder,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Neon.textDim,
+                        side: BorderSide(color: Neon.white24),
+                        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      child: const Text('PADRÃO', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Neon.surface,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '• Organização inteligente de arquivos:',
+                      style: TextStyle(color: Neon.white, fontSize: 11.5, fontWeight: FontWeight.bold),
+                    ),
+                    SizedBox(height: 4),
+                    Text(
+                      '• Prints das corridas: separados automaticamente por app (Uber, 99, inDrive).\n• Vídeos de segurança: gravados pela câmera frontal na pasta Movies/amigão/.',
+                      style: TextStyle(color: Neon.textDim, fontSize: 11),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+
+  Widget _backupCard() => NeonCard(
+        color: Neon.purple,
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.cloud_sync, color: Neon.purple, size: 26),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Backup e Restauração de Dados',
+                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                      ),
+                      Text(
+                        'Backup geral (sem histórico): semáforo, mapas, custos, IA e prompts. Salve no Google Drive pela sua conta Google e restaure em qualquer aparelho. O backup do histórico fica na tela Histórico.',
+                        style: TextStyle(color: Neon.textDim, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            // Conta Google: backups na pasta oculta do Amigão no seu Drive (restaura em qualquer aparelho)
+            Row(
+              children: [
+                Icon(Icons.account_circle, color: _googleEmail != null ? Neon.lime : Neon.textDim, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _googleEmail != null ? 'Conta Google: $_googleEmail' : 'Conta Google não conectada',
+                    style: TextStyle(color: Neon.white70, fontSize: 12),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                TextButton(
+                  onPressed: _driveBusy != null ? null : _googleConnect,
+                  child: Text(_googleEmail != null ? 'SAIR' : 'ENTRAR',
+                      style: TextStyle(color: Neon.cyan, fontWeight: FontWeight.bold)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(children: [
+              Expanded(child: _driveButton('SALVAR GERAL', Icons.cloud_upload_rounded, 'geral', restore: false)),
+              const SizedBox(width: 8),
+              Expanded(child: _driveButton('RESTAURAR GERAL', Icons.cloud_download_rounded, 'geral', restore: true)),
+            ]),
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(
+                  child: _driveButton('SALVAR HISTÓRICO', Icons.cloud_upload_rounded, 'historico', restore: false)),
+              const SizedBox(width: 8),
+              Expanded(
+                  child: _driveButton('RESTAURAR HISTÓRICO', Icons.cloud_download_rounded, 'historico', restore: true)),
+            ]),
+            const SizedBox(height: 10),
+            // Mapas em arquivo: compartilhar com outro motorista, que restaura somando aos dele
+            Text('Mapas em arquivo (para compartilhar com outro motorista):',
+                style: TextStyle(color: Neon.textDim, fontSize: 11)),
+            const SizedBox(height: 6),
+            Row(children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: _shareMaps,
+                  icon: Icon(Icons.share_rounded, size: 17, color: Neon.white),
+                  label: Text('COMPARTILHAR MAPAS',
+                      style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold, fontSize: 11.5)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0E7490),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _restoreBackup,
+                  icon: Icon(Icons.map_rounded, size: 17, color: Neon.cyan),
+                  label: Text('RESTAURAR MAPAS',
+                      style: TextStyle(color: Neon.cyan, fontWeight: FontWeight.bold, fontSize: 11.5)),
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: Neon.cyan),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 10),
+            Text('Ou em arquivo (menu de compartilhar):', style: TextStyle(color: Neon.textDim, fontSize: 11)),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: _exportBackup,
+                    icon: Icon(Icons.backup_rounded, size: 17, color: Neon.white),
+                    label: Text(
+                      'BACKUP GERAL',
+                      style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold, fontSize: 11.5),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Neon.purpleDeep,
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _restoreBackup,
+                    icon: Icon(Icons.restore_page_rounded, size: 17, color: Neon.purple),
+                    label: Text(
+                      'RESTAURAR BACKUP',
+                      style: TextStyle(color: Neon.purple, fontWeight: FontWeight.bold, fontSize: 11.5),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(color: Neon.purple),
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
+    if (widget.view != HomeView.inicio) {
+      // Subpáginas Captura e Backup da aba Ajustes (o título fica na subpágina)
+      if (!_loaded) return const LoadingState();
+      return widget.view == HomeView.captura ? _captureCard() : _backupCard();
+    }
     final today = _today;
     final goodCount = today.where((o) => o.overallStatus == 'GOOD').length;
     final badCount = today.where((o) => o.overallStatus == 'BAD').length;
+    final report = DayReport.build(_allHistory);
+    final hours = report.workHours;
+    String brl(double v) => 'R\$ ${v.toStringAsFixed(2).replaceAll('.', ',')}';
+    // Mesmo cálculo do Relatório: corridas concluídas ÷ horas trabalhadas (sem pausas)
+    final perHour = hours > 0.05 ? '${brl(report.revenue / hours)}/h' : null;
+    final done = report.completed.length;
 
     return RefreshIndicator(
       color: Neon.cyan,
@@ -1728,404 +2521,92 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         children: [
           _Header(
             versionText: _versionDisplay,
-            onHelp: () => _showWhatsNewDialog(context),
+            onHelp: () => _whatsNew(context),
           ),
           const SizedBox(height: 18),
 
-          // Status do Serviço de Acessibilidade
-          _StatusCard(on: _accessibilityOn, onOpen: Native.openAccessibilitySettings),
-          const SizedBox(height: 14),
-
-          // Card do amigão / Tarja Flutuante
-          NeonCard(
-            color: Neon.cyan,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: Row(
-              children: [
-                Icon(Icons.picture_in_picture_alt, color: Neon.cyan, size: 26),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Amigão (Tarja na Tela)',
-                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                      ),
-                      Text(
-                        'Mostra \$/Km e \$/Hora sobre Uber, 99 e inDrive',
-                        style: TextStyle(color: Neon.textDim, fontSize: 12),
-                      ),
-                    ],
-                  ),
-                ),
-                Switch(value: _settings.overlayEnabled, onChanged: _setOverlay),
-              ],
+          // Grade (Bento): cada cartão é um resumo que leva ao fluxo completo
+          BentoRow(children: [
+            BentoTile(
+              icon: Icons.picture_in_picture_alt_rounded,
+              color: Neon.cyan,
+              title: 'Tarja na tela',
+              value: _settings.overlayEnabled ? 'Ligada' : 'Desligada',
+              subtitle: r'$/Km e $/Hora sobre Uber, 99 e inDrive',
+              trailing: Switch(value: _settings.overlayEnabled, onChanged: _setOverlay),
             ),
-          ),
-          const SizedBox(height: 14),
-
-          // Card de Leitura de Prints via OCR
-          _OcrScanCard(onAnalyze: _analyzeScreenshot),
-          const SizedBox(height: 14),
-
-          // Card de Armazenamento: Salvar Prints e Gravação de Vídeo do Interior
-          NeonCard(
+            BentoTile(
+              icon: _accessibilityOn ? Icons.check_circle_rounded : Icons.error_outline_rounded,
+              color: _accessibilityOn ? Neon.lime : Neon.red,
+              title: 'Leitura',
+              value: _accessibilityOn ? 'Ativa' : 'Desligada',
+              subtitle:
+                  _accessibilityOn ? 'Lendo ofertas em segundo plano' : 'Toque para ativar em Acessibilidade',
+              onTap: Native.openAccessibilitySettings,
+              tint: _loaded && !_accessibilityOn,
+            ),
+          ]),
+          const SizedBox(height: 12),
+          BentoTile(
+            icon: Icons.payments_rounded,
             color: Neon.lime,
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // 1. Opção de Salvar Prints das Ofertas
-                Row(
-                  children: [
-                    Icon(Icons.photo_library, color: Neon.lime, size: 26),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Salvar Prints das Ofertas',
-                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                          ),
-                          Text(
-                            'Captura a foto da oferta e organiza nas pastas Uber, 99 e inDrive',
-                            style: TextStyle(color: Neon.textDim, fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Switch(
-                      value: _settings.saveScreenshots,
-                      activeTrackColor: Neon.lime,
-                      onChanged: _setSaveScreenshots,
-                    ),
-                  ],
-                ),
-
-                Divider(color: Neon.white12, height: 20),
-
-                // 2. Opção de Gravar Vídeo do Interior (Câmera Frontal)
-                Row(
-                  children: [
-                    const Icon(Icons.videocam_rounded, color: Color(0xFF38BDF8), size: 26),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Gravar Vídeo do Interior (Câmera Frontal)',
-                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                          ),
-                          Text(
-                            'Câmera frontal discreta para segurança e proteção do motorista (cabine)',
-                            style: TextStyle(color: Neon.textDim, fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Switch(
-                      value: _settings.saveVideos,
-                      activeTrackColor: const Color(0xFF38BDF8),
-                      onChanged: _setSaveVideos,
-                    ),
-                  ],
-                ),
-
-                if (_settings.saveScreenshots || _settings.saveVideos) ...[
-                  Divider(color: Neon.white12, height: 20),
-                  Text(
-                    'Local de Armazenamento (Prints e Vídeos):',
-                    style: TextStyle(color: Neon.textDim, fontSize: 11.5, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: Neon.surface,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: _settings.customStorageDirPath != null ? Neon.lime.withValues(alpha: 0.5) : Neon.white12,
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          _settings.customStorageDirPath != null ? Icons.folder_special : Icons.folder,
-                          color: _settings.customStorageDirPath != null ? Neon.lime : Neon.cyan,
-                          size: 22,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _settings.customStorageDirPath != null ? 'Pasta Personalizada:' : 'Galeria Padrão do Android:',
-                                style: TextStyle(
-                                  color: _settings.customStorageDirPath != null ? Neon.lime : Neon.cyan,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              Text(
-                                _settings.customStorageDirPath ?? 'Pictures/amigão/ (Pastas: Uber, 99, inDrive)',
-                                style: TextStyle(color: Neon.white, fontSize: 13, fontWeight: FontWeight.w600),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: _pickStorageFolder,
-                          icon: Icon(Icons.folder_open, size: 18, color: Neon.onAccent),
-                          label: Text(
-                            'ESCOLHER LUGAR PARA SALVAR',
-                            style: TextStyle(color: Neon.onAccent, fontWeight: FontWeight.w800, fontSize: 12),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Neon.lime,
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          ),
-                        ),
-                      ),
-                      if (_settings.customStorageDirPath != null) ...[
-                        const SizedBox(width: 8),
-                        OutlinedButton(
-                          onPressed: _resetStorageFolder,
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: Neon.textDim,
-                            side: BorderSide(color: Neon.white24),
-                            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          ),
-                          child: const Text('PADRÃO', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: Neon.surface,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '• Organização inteligente de arquivos:',
-                          style: TextStyle(color: Neon.white, fontSize: 11.5, fontWeight: FontWeight.bold),
-                        ),
-                        SizedBox(height: 4),
-                        Text(
-                          '• Prints das corridas: separados automaticamente por app (Uber, 99, inDrive).\n• Vídeos de segurança: gravados pela câmera frontal na pasta Movies/amigão/.',
-                          style: TextStyle(color: Neon.textDim, fontSize: 11),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ],
-            ),
+            title: 'Hoje',
+            value: brl(report.totalEarnings),
+            subtitle: [
+              '$done ${done == 1 ? 'corrida concluída' : 'corridas concluídas'}',
+              if (perHour != null) perHour,
+            ].join('  •  '),
+            onTap: widget.onNavigate == null ? null : () => widget.onNavigate!(1),
+            child: Row(children: [
+              Expanded(child: BentoStat(value: '${today.length}', label: 'Lidas', color: Neon.cyan)),
+              Expanded(child: BentoStat(value: '$goodCount', label: 'Boas', color: Neon.okGreen)),
+              Expanded(child: BentoStat(value: '$badCount', label: 'Ruins', color: Neon.red)),
+            ]),
           ),
-          const SizedBox(height: 14),
-
-          // Card de Backup e Restauração (Local / Nuvem)
-          NeonCard(
-            color: Neon.purple,
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.cloud_sync, color: Neon.purple, size: 26),
-                    SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Backup e Restauração de Dados',
-                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                          ),
-                          Text(
-                            'Backup geral (sem histórico): semáforo, mapas, custos, IA e prompts. Salve no Google Drive pela sua conta Google e restaure em qualquer aparelho. O backup do histórico fica na tela Histórico.',
-                            style: TextStyle(color: Neon.textDim, fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                // Conta Google: backups na pasta oculta do Amigão no seu Drive (restaura em qualquer aparelho)
-                Row(
-                  children: [
-                    Icon(Icons.account_circle, color: _googleEmail != null ? Neon.lime : Neon.textDim, size: 20),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _googleEmail != null ? 'Conta Google: $_googleEmail' : 'Conta Google não conectada',
-                        style: TextStyle(color: Neon.white70, fontSize: 12),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: _driveBusy != null ? null : _googleConnect,
-                      child: Text(_googleEmail != null ? 'SAIR' : 'ENTRAR', style: TextStyle(color: Neon.cyan, fontWeight: FontWeight.bold)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Row(children: [
-                  Expanded(child: _driveButton('SALVAR GERAL', Icons.cloud_upload_rounded, 'geral', restore: false)),
-                  const SizedBox(width: 8),
-                  Expanded(child: _driveButton('RESTAURAR GERAL', Icons.cloud_download_rounded, 'geral', restore: true)),
-                ]),
-                const SizedBox(height: 8),
-                Row(children: [
-                  Expanded(child: _driveButton('SALVAR HISTÓRICO', Icons.cloud_upload_rounded, 'historico', restore: false)),
-                  const SizedBox(width: 8),
-                  Expanded(child: _driveButton('RESTAURAR HISTÓRICO', Icons.cloud_download_rounded, 'historico', restore: true)),
-                ]),
-                const SizedBox(height: 10),
-                Text('Ou em arquivo (menu de compartilhar):', style: TextStyle(color: Neon.textDim, fontSize: 11)),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: _exportBackup,
-                        icon: Icon(Icons.backup_rounded, size: 17, color: Neon.white),
-                        label: Text(
-                          'BACKUP GERAL',
-                          style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold, fontSize: 11.5),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Neon.purpleDeep,
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _restoreBackup,
-                        icon: Icon(Icons.restore_page_rounded, size: 17, color: Neon.purple),
-                        label: Text(
-                          'RESTAURAR BACKUP',
-                          style: TextStyle(color: Neon.purple, fontWeight: FontWeight.bold, fontSize: 11.5),
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          side: BorderSide(color: Neon.purple),
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+          const SizedBox(height: 12),
+          BentoRow(children: [
+            BentoTile(
+              icon: Icons.add_photo_alternate_rounded,
+              color: Neon.purple,
+              title: 'Analisar print',
+              subtitle: 'Ler uma oferta de um print da galeria',
+              onTap: _analyzeScreenshot,
+              minHeight: 96,
             ),
-          ),
-          const SizedBox(height: 14),
+            BentoTile(
+              icon: Icons.auto_awesome_rounded,
+              color: Neon.magenta,
+              title: 'Assistente',
+              subtitle: 'Relatório do turno e perguntas',
+              onTap: widget.onNavigate == null ? null : () => widget.onNavigate!(3),
+              minHeight: 96,
+            ),
+          ]),
+          const SizedBox(height: 22),
 
-          // Estatísticas do dia com cores do semáforo
+          // Última oferta lida
           Row(
             children: [
-              Expanded(
-                child: _Stat(
-                  label: 'Lidas hoje',
-                  value: '${today.length}',
-                  color: Neon.cyan,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _Stat(
-                  label: 'Boas (Verde)',
-                  value: '$goodCount',
-                  color: const Color(0xFF22C55E),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _Stat(
-                  label: 'Ruins (Vermelho)',
-                  value: '$badCount',
-                  color: const Color(0xFFEF4444),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 18),
-
-          // Última Oferta Lida
-          Row(
-            children: [
-              Text(
-                'ÚLTIMA CORRIDA LIDA',
-                style: TextStyle(
-                  color: Neon.textDim,
-                  fontSize: 12,
-                  letterSpacing: 2,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const Spacer(),
+              Expanded(child: SectionTitle(icon: Icons.radar_rounded, color: Neon.cyan, title: 'Última corrida lida')),
               if (_history.isNotEmpty)
-                Text(
-                  _history.first.source,
-                  style: TextStyle(color: Neon.cyan, fontSize: 12, fontWeight: FontWeight.bold),
-                ),
+                Text(_history.first.source,
+                    style: AppText.caption.copyWith(color: Neon.cyan, fontWeight: FontWeight.w700)),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
 
           if (_history.isEmpty)
             NeonCard(
               color: Neon.surfaceHi,
-              child: Column(
-                children: [
-                  Icon(Icons.radar, color: Neon.textDim, size: 36),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Nenhuma oferta lida ainda.',
-                    style: TextStyle(color: Neon.white, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
+              child: EmptyState(
+                compact: true,
+                icon: Icons.radar_rounded,
+                title: 'Nenhuma oferta lida ainda',
+                message:
                     'Ative o serviço de Acessibilidade e abra o app de corridas (Uber, 99 ou inDrive) para ver a tarja.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Neon.textDim, fontSize: 12),
-                  ),
-                  const SizedBox(height: 12),
-                  OutlinedButton.icon(
-                    onPressed: () => Native.testOverlay(),
-                    icon: const Icon(Icons.play_arrow, size: 18),
-                    label: const Text('Simular leitura de corrida'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Neon.cyan,
-                      side: BorderSide(color: Neon.cyan),
-                    ),
-                  ),
-                ],
+                actionLabel: 'Simular leitura de corrida',
+                actionIcon: Icons.play_arrow_rounded,
+                onAction: () => Native.testOverlay(),
               ),
             )
           else ...[
@@ -2147,9 +2628,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               onLongPress: () => _showItemOptionsHome(_history.first),
             ),
           ],
-          const SizedBox(height: 24),
-          // Tela dividida, conexão entre aparelhos, sincronização e custos do veículo
-          SettingsScreen(section: SettingsSection.configuracoes, active: widget.active),
         ],
       ),
     );
@@ -2186,32 +2664,18 @@ class _Header extends StatelessWidget {
                 spacing: 8,
                 runSpacing: 4,
                 children: [
-                  Text(
-                    'AMIGÃO',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 3,
-                      color: Neon.cyan,
-                      shadows: [Shadow(color: Neon.cyan, blurRadius: 12)],
-                    ),
-                  ),
+                  Text('Amigão', style: AppText.largeTitle),
                   if (versionText != null && versionText!.isNotEmpty)
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: Neon.cyan.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: Neon.cyan.withValues(alpha: 0.4), width: 1),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: ShapeDecoration(
+                        color: Neon.cyan.withValues(alpha: Neon.isLight ? 0.10 : 0.18),
+                        shape: const StadiumBorder(),
                       ),
                       child: Text(
                         versionText!,
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w800,
-                          color: Neon.cyan,
-                          letterSpacing: 0.5,
-                        ),
+                        style:
+                            TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Neon.cyan, letterSpacing: -0.1),
                       ),
                     ),
                 ],
@@ -2236,87 +2700,6 @@ class _Header extends StatelessWidget {
             ),
           ),
       ],
-    );
-  }
-}
-
-class _StatusCard extends StatelessWidget {
-  const _StatusCard({required this.on, required this.onOpen});
-
-  final bool on;
-  final VoidCallback onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = on ? Neon.lime : Neon.red;
-    return NeonCard(
-      color: color,
-      glowing: true,
-      child: Row(
-        children: [
-          Icon(on ? Icons.check_circle : Icons.error_outline, color: color, size: 30),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  on ? 'Leitura ativa (Semáforo ON)' : 'Leitura desligada',
-                  style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 15),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  on
-                      ? 'Lendo ofertas em segundo plano sobre os apps.'
-                      : 'Ative o Amigão em Acessibilidade para ler as corridas.',
-                  style: TextStyle(color: Neon.textDim, fontSize: 12),
-                ),
-              ],
-            ),
-          ),
-          if (!on)
-            TextButton(
-              onPressed: onOpen,
-              style: TextButton.styleFrom(foregroundColor: Neon.lime),
-              child: const Text('ATIVAR'),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Stat extends StatelessWidget {
-  const _Stat({required this.label, required this.value, required this.color});
-
-  final String label;
-  final String value;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return NeonCard(
-      color: color,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-      child: Column(
-        children: [
-          Text(
-            value,
-            style: TextStyle(
-              color: color,
-              fontSize: 22,
-              fontWeight: FontWeight.w900,
-              shadows: [Shadow(color: color, blurRadius: 8)],
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(color: Neon.textDim, fontSize: 11),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -2352,13 +2735,37 @@ class OfferTile extends StatelessWidget {
 
   /// Botão de mapa do card: o modo de trabalho deste aparelho decide onde abre o Street View/Rota (aqui ou no
   /// outro aparelho). O ícone ao lado envia sempre ao outro aparelho.
+  /// "📮 Correios: Jardim Paraíso ⚠" sob o endereço (âmbar quando a plataforma mostrou outro bairro).
+  Widget _correiosLine(String bairro, bool differs) => Padding(
+        padding: const EdgeInsets.only(left: 12, bottom: 1),
+        child: Text(
+          '📮 Correios: $bairro${differs ? '  ⚠ bairro diferente' : ''}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: differs ? Neon.amber : Neon.textDim,
+            fontSize: 11,
+            fontWeight: differs ? FontWeight.w700 : FontWeight.w500,
+          ),
+        ),
+      );
+
+  /// "MAPA EMB." → "Embarque", "MAPA DEST." → "Destino".
+  static String _mapLabel(String l) => switch (l) {
+        'MAPA EMB.' => 'Embarque',
+        'MAPA DEST.' => 'Destino',
+        _ => l,
+      };
+
   Widget _mapButton(BuildContext context, String label, String address, Color color) {
     final messenger = ScaffoldMessenger.of(context);
     Future<void> toPeer() async {
-      messenger.showSnackBar(const SnackBar(content: Text('Enviando ao outro aparelho…'), duration: Duration(seconds: 6)));
+      messenger
+          .showSnackBar(const SnackBar(content: Text('Enviando ao outro aparelho…'), duration: Duration(seconds: 6)));
       final r = await Native.linkSend('map', address);
       messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(SnackBar(content: Text(r.message), backgroundColor: r.success ? const Color(0xFF15803D) : Neon.red));
+      messenger.showSnackBar(
+          SnackBar(content: Text(r.message), backgroundColor: r.success ? const Color(0xFF15803D) : Neon.red));
     }
 
     Future<void> open() async {
@@ -2373,37 +2780,45 @@ class OfferTile extends StatelessWidget {
       children: [
         Expanded(
           child: SizedBox(
-            height: 34,
-            // Cappuccino: fundo marrom cheio com fonte clara; nos outros temas, o botão vazado de sempre
+            height: 38,
+            // Cappuccino: fundo marrom cheio com fonte clara; nos outros temas, botão de vidro no tom da cor
             child: Neon.theme == AppTheme.cappuccino
                 ? FilledButton.icon(
                     onPressed: open,
                     icon: Icon(Icons.map_rounded, size: 15, color: Neon.creamText),
-                    label: Text(label, style: TextStyle(color: Neon.creamText, fontSize: 11, fontWeight: FontWeight.w800)),
+                    label:
+                        Text(label, style: TextStyle(color: Neon.creamText, fontSize: 11, fontWeight: FontWeight.w800)),
                     style: FilledButton.styleFrom(
                       backgroundColor: color,
                       padding: const EdgeInsets.symmetric(horizontal: 6),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      shape: Radii.shape(Radii.sm),
                     ),
                   )
-                : OutlinedButton.icon(
+                : FilledButton.icon(
                     onPressed: open,
-                    icon: Icon(Icons.map_rounded, size: 15, color: color),
-                    label: Text(label, style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w800)),
-                    style: OutlinedButton.styleFrom(
+                    icon: Icon(Icons.map_rounded, size: 16, color: color),
+                    label: Text(_mapLabel(label),
+                        style: TextStyle(color: color, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 38),
+                      backgroundColor: color.withValues(alpha: Neon.isLight ? 0.10 : 0.16),
                       padding: const EdgeInsets.symmetric(horizontal: 6),
-                      side: BorderSide(color: color.withValues(alpha: 0.6)),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      shape: Radii.shape(Radii.sm),
                     ),
                   ),
           ),
         ),
+        const SizedBox(width: 6),
         SizedBox(
-          width: 34,
-          height: 34,
+          width: 38,
+          height: 38,
           child: IconButton(
             tooltip: 'Abrir no outro aparelho',
             padding: EdgeInsets.zero,
+            style: IconButton.styleFrom(
+              backgroundColor: color.withValues(alpha: Neon.isLight ? 0.10 : 0.16),
+              shape: Radii.shape(Radii.sm),
+            ),
             icon: Icon(Icons.send_to_mobile_rounded, size: 18, color: color),
             onPressed: toPeer,
           ),
@@ -2430,11 +2845,14 @@ class OfferTile extends StatelessWidget {
       case 'manual':
         return ' (manual)';
       default:
+        // "marcador 1º" / "marcador 2º": teste dos Marcadores de Corrida (Semáforo) que marcou a etapa
+        if (via != null && via.startsWith('marcador ')) return ' (${via.substring(9)} marcador)';
+        if (via == 'fim da anterior') return ' (fim da anterior)';
         return '';
     }
   }
 
-  /// Linha do ciclo de vida da corrida: Aceite → Início → Fim, com data e hora.
+  /// Linha do ciclo de vida da corrida: Aceite → Deslocamento → Chegada → Embarque → Fim, com data e hora.
   Widget _lifecycleRow(IconData icon, String label, int epochMs, String? via, Color color) {
     return Padding(
       padding: const EdgeInsets.only(top: 3),
@@ -2455,57 +2873,54 @@ class OfferTile extends StatelessWidget {
   }
 
   Widget _acceptedBadge() => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-    decoration: BoxDecoration(
-      color: const Color(0xFF15803D).withValues(alpha: Neon.isLight ? 0.14 : 0.3),
-      borderRadius: BorderRadius.circular(20),
-      border: Border.all(color: Neon.isLight ? const Color(0xFF166534) : const Color(0xFF22C55E), width: 1.5),
-      boxShadow: [
-        BoxShadow(
-          color: const Color(0xFF22C55E).withValues(alpha: 0.25),
-          blurRadius: 6,
-          spreadRadius: 1,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: ShapeDecoration(
+          color: const Color(0xFF34C759).withValues(alpha: Neon.isLight ? 0.14 : 0.20),
+          shape: const StadiumBorder(),
         ),
-      ],
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(Icons.check_circle_rounded, size: 13, color: Neon.okGreen),
-        SizedBox(width: 4),
-        Text(
-          'CORRIDA ACEITA',
-          style: TextStyle(
-            color: Neon.okGreen,
-            fontWeight: FontWeight.w900,
-            fontSize: 11,
-            letterSpacing: 0.5,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.check_circle_rounded, size: 14, color: Neon.okGreen),
+            const SizedBox(width: 5),
+            Text('Corrida aceita',
+                style: TextStyle(color: Neon.okGreen, fontWeight: FontWeight.w700, fontSize: 12, letterSpacing: -0.1)),
+          ],
         ),
-      ],
-    ),
-  );
+      );
 
   Widget _statusBadge(Color statusColor, String statusLabel) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-    decoration: BoxDecoration(
-      color: statusColor.withValues(alpha: 0.15),
-      borderRadius: BorderRadius.circular(20),
-      border: Border.all(color: statusColor),
-    ),
-    child: Text(
-      statusLabel,
-      style: TextStyle(color: Neon.semaforoText(offer.overallStatus), fontWeight: FontWeight.w900, fontSize: 12),
-    ),
-  );
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: ShapeDecoration(
+          color: statusColor.withValues(alpha: Neon.isLight ? 0.13 : 0.20),
+          shape: const StadiumBorder(),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(width: 7, height: 7, decoration: BoxDecoration(color: statusColor, shape: BoxShape.circle)),
+          const SizedBox(width: 6),
+          Text(
+            statusLabel.isEmpty ? statusLabel : statusLabel[0] + statusLabel.substring(1).toLowerCase(),
+            style: TextStyle(
+                color: Neon.semaforoText(offer.overallStatus),
+                fontWeight: FontWeight.w700,
+                fontSize: 12,
+                letterSpacing: -0.1),
+          ),
+        ]),
+      );
 
   @override
   Widget build(BuildContext context) {
     final statusColor = Neon.forSemaforo(offer.overallStatus);
     final statusLabel = Neon.labelForSemaforo(offer.overallStatus);
     final timeStr = _formatTime(offer.time);
+    // Nº de corridas do passageiro (ajuste do Semáforo; some quando desligado ou não lido no card)
+    final tripsLabel = Native.showPassengerTrips.value ? offer.passengerTripsLabel : null;
+    // Nome do passageiro antes da nota: ajuda a achar o card no Histórico
+    final passenger = passengerShort(offer.passengerName);
     // R$/hora pelo tempo real, só quando muda o valor mostrado
-    final realPerHour = (offer.realPerHour != null && offer.realPerHour!.round() != offer.perHour.round()) ? offer.realPerHour : null;
+    final realPerHour =
+        (offer.realPerHour != null && offer.realPerHour!.round() != offer.perHour.round()) ? offer.realPerHour : null;
     // Celular: os selos dividiam a linha com o valor e o FittedBox encolhia o valor (27/11)
     final stackBadges = MediaQuery.sizeOf(context).width < 600;
 
@@ -2564,7 +2979,8 @@ class OfferTile extends StatelessWidget {
                                       const SizedBox(width: 3),
                                       Text(
                                         timeStr,
-                                        style: TextStyle(color: Neon.white70, fontSize: 11, fontWeight: FontWeight.bold),
+                                        style:
+                                            TextStyle(color: Neon.white70, fontSize: 11, fontWeight: FontWeight.bold),
                                       ),
                                     ],
                                   ),
@@ -2584,368 +3000,343 @@ class OfferTile extends StatelessWidget {
                 ],
               ],
             ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              _metricBadge(
-                label: '\$/Km',
-                value: 'R\$ ${offer.perKm.toStringAsFixed(2)}',
-                color: Neon.forSemaforo(offer.kmStatus),
-              ),
-              _metricBadge(
-                label: '\$/Hora',
-                value: 'R\$ ${offer.perHour.toStringAsFixed(0)}/h',
-                color: Neon.forSemaforo(offer.hourStatus),
-                extra: realPerHour == null ? null : '→ R\$ ${realPerHour.toStringAsFixed(0)}/h real',
-                extraColor: realPerHour != null && realPerHour > offer.perHour ? Neon.okGreen : const Color(0xFFF87171),
-              ),
-              if (offer.rating != null)
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
                 _metricBadge(
-                  label: 'Nota',
-                  value: '★ ${offer.rating!.toStringAsFixed(1)}',
-                  color: Neon.forSemaforo(offer.ratingStatus),
+                  label: '\$/Km',
+                  value: 'R\$ ${offer.perKm.toStringAsFixed(2)}',
+                  color: Neon.forSemaforo(offer.kmStatus),
+                ),
+                _metricBadge(
+                  label: '\$/Hora',
+                  value: 'R\$ ${offer.perHour.toStringAsFixed(0)}/h',
+                  color: Neon.forSemaforo(offer.hourStatus),
+                  extra: realPerHour == null ? null : '→ R\$ ${realPerHour.toStringAsFixed(0)}/h real',
+                  extraColor:
+                      realPerHour != null && realPerHour > offer.perHour ? Neon.okGreen : const Color(0xFFF87171),
+                ),
+                if (offer.rating != null || tripsLabel != null || passenger != null)
+                  _metricBadge(
+                    label: passenger != null ? 'Passageiro' : 'Nota',
+                    lead: passenger,
+                    value: offer.rating != null ? '★ ${offer.rating!.toStringAsFixed(1)}' : '★ —',
+                    color: Neon.forSemaforo(offer.ratingStatus),
+                    // Ajuste do Semáforo "Nº de corridas do passageiro no histórico"
+                    extra: tripsLabel == null ? null : '· $tripsLabel',
+                    extraColor: Neon.textDim,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '${offer.totalKm.toStringAsFixed(1)} km · ${offer.totalMin} min'
+              '${offer.pickupKm > 0 ? ' (Busca: ${offer.pickupKm.toStringAsFixed(1)}km, Viagem: ${offer.tripKm.toStringAsFixed(1)}km)' : ''}',
+              style: TextStyle(color: Neon.textDim, fontSize: 12),
+            ),
+            if (offer.feePct > 0 && offer.price > 0) ...[
+              const SizedBox(height: 2),
+              Text(
+                'Repasse ao motorista R\$ ${offer.netPrice.toStringAsFixed(2).replaceAll('.', ',')}'
+                ' (taxa ${offer.feePct.toStringAsFixed(offer.feePct % 1 == 0 ? 0 : 2).replaceAll('.', ',')}%'
+                '${offer.feeFromOffer ? ' do card' : ' padrão'}: −R\$ ${offer.feeValue.toStringAsFixed(2).replaceAll('.', ',')})',
+                style: TextStyle(
+                  color: offer.feeFromOffer ? Neon.lime : Neon.cyan,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+            if (offer.cancelFee > 0) ...[
+              const SizedBox(height: 2),
+              Text(
+                'Taxa de deslocamento +R\$ ${offer.cancelFee.toStringAsFixed(2).replaceAll('.', ',')} (paga no cancelamento, conta nos ganhos)',
+                style: TextStyle(color: Neon.lime, fontSize: 11.5, fontWeight: FontWeight.w700),
+              ),
+            ],
+            if (offer.tip > 0) ...[
+              const SizedBox(height: 2),
+              Text(
+                'Extra/gorjeta +R\$ ${offer.tip.toStringAsFixed(2).replaceAll('.', ',')} (sem taxa)'
+                ' · Total ao motorista R\$ ${offer.netPrice.toStringAsFixed(2).replaceAll('.', ',')}',
+                style: TextStyle(color: Neon.lime, fontSize: 11.5, fontWeight: FontWeight.w700),
+              ),
+            ],
+            if (offer.toll > 0) ...[
+              const SizedBox(height: 2),
+              Text(
+                'Pedágio −R\$ ${offer.toll.toStringAsFixed(2).replaceAll('.', ',')} (pago por você, sai do líquido)'
+                '${offer.operatingCost == null || offer.operatingCost! <= 0 ? ' · Líquido R\$ ${(offer.netPrice - offer.toll).toStringAsFixed(2).replaceAll('.', ',')}' : ''}',
+                style: TextStyle(color: Neon.amber, fontSize: 11.5, fontWeight: FontWeight.w700),
+              ),
+            ],
+            if (offer.operatingCost != null && offer.operatingCost! > 0) ...[
+              const SizedBox(height: 2),
+              Text(
+                'Custo operacional R\$ ${offer.operatingCost!.toStringAsFixed(2).replaceAll('.', ',')}'
+                ' · Líquido R\$ ${(offer.netPrice - offer.operatingCost! - offer.toll).toStringAsFixed(2).replaceAll('.', ',')}'
+                '${offer.costPerKm != null ? ' (R\$ ${offer.costPerKm!.toStringAsFixed(3).replaceAll('.', ',')}/km)' : ''}',
+                style: TextStyle(
+                  color: offer.netPrice - offer.operatingCost! - offer.toll < 0 ? Neon.red : const Color(0xFF22C55E),
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+            if (offer.manual) ...[
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Icon(Icons.edit_note_rounded, size: 14, color: Neon.magenta),
+                  const SizedBox(width: 4),
+                  Text('Manual', style: TextStyle(color: Neon.magenta, fontSize: 10.5, fontWeight: FontWeight.w800)),
+                  if (offer.note != null && offer.note!.isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text('· ${offer.note!}',
+                          style: TextStyle(color: Neon.textDim, fontSize: 11), overflow: TextOverflow.ellipsis),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+            if ((offer.pickupAddress ?? '').isNotEmpty || (offer.dropoffAddress ?? '').isNotEmpty) ...[
+              const SizedBox(height: 4),
+              if ((offer.pickupAddress ?? '').isNotEmpty) ...[
+                Text('○ ${offer.pickupAddress}',
+                    style: TextStyle(color: Neon.textDim, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
+                if (offer.pickupBairroCorreios != null)
+                  _correiosLine(offer.pickupBairroCorreios!, offer.pickupBairroDiffers),
+              ],
+              if ((offer.dropoffAddress ?? '').isNotEmpty) ...[
+                Text('● ${offer.dropoffAddress}',
+                    style: TextStyle(color: Neon.textDim, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
+                if (offer.dropoffBairroCorreios != null)
+                  _correiosLine(offer.dropoffBairroCorreios!, offer.dropoffBairroDiffers),
+              ],
+              const SizedBox(height: 6),
+              // Mesmos botões da notificação: MAPA EMB. e MAPA DEST. (abre o mapa/Street View do endereço)
+              Row(
+                children: [
+                  if ((offer.pickupAddress ?? '').isNotEmpty)
+                    Expanded(child: _mapButton(context, 'MAPA EMB.', offer.pickupAddress!, Neon.cyan)),
+                  if ((offer.pickupAddress ?? '').isNotEmpty && (offer.dropoffAddress ?? '').isNotEmpty)
+                    const SizedBox(width: 8),
+                  if ((offer.dropoffAddress ?? '').isNotEmpty)
+                    Expanded(child: _mapButton(context, 'MAPA DEST.', offer.dropoffAddress!, Neon.magenta)),
+                ],
+              ),
+            ],
+            if (offer.reservation) ...[
+              const SizedBox(height: 4),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Neon.amber.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: Neon.amber.withValues(alpha: 0.5)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.event_rounded, size: 12, color: Neon.amber),
+                    SizedBox(width: 4),
+                    Text('Reserva', style: TextStyle(color: Neon.amber, fontSize: 10.5, fontWeight: FontWeight.w800)),
+                  ],
+                ),
+              ),
+            ],
+            if (offer.offerPrice != null && (offer.offerPrice! - offer.price).abs() >= 0.01) ...[
+              const SizedBox(height: 3),
+              Text(
+                'Valor combinado R\$ ${offer.price.toStringAsFixed(2).replaceAll('.', ',')} '
+                '(oferta inicial R\$ ${offer.offerPrice!.toStringAsFixed(2).replaceAll('.', ',')})',
+                style: TextStyle(color: Neon.lime, fontSize: 11, fontWeight: FontWeight.w700),
+              ),
+            ],
+            if (offer.acceptedAt != null ||
+                offer.arrivedAt != null ||
+                offer.tripStartedAt != null ||
+                offer.tripEndedAt != null ||
+                offer.canceledAt != null) ...[
+              const SizedBox(height: 4),
+              if (offer.acceptedAt != null)
+                _lifecycleRow(Icons.check_circle_rounded, 'Aceita', offer.acceptedAt!, offer.acceptedVia, Neon.okGreen),
+              // Aceita durante outra corrida: o deslocamento ao embarque começou no fim da anterior
+              if (offer.travelStartAt != null &&
+                  offer.acceptedAt != null &&
+                  offer.travelStartAt! - offer.acceptedAt! >= 60000)
+                _lifecycleRow(
+                    Icons.directions_car_rounded, 'Deslocamento', offer.travelStartAt!, 'fim da anterior', Neon.cyan),
+              if (offer.bidNotTakenAt != null)
+                _lifecycleRow(Icons.call_missed_outgoing_rounded, 'Contraproposta não veio', offer.bidNotTakenAt!, null,
+                    Neon.textDim),
+              if (offer.arrivedAt != null)
+                _lifecycleRow(Icons.place_rounded, 'Chegada', offer.arrivedAt!, offer.arrivedVia, Neon.amber),
+              if (offer.tripStartedAt != null)
+                _lifecycleRow(Icons.hail_rounded, 'Embarque', offer.tripStartedAt!, offer.tripStartedVia, Neon.cyan),
+              if (offer.tripEndedAt != null)
+                _lifecycleRow(Icons.flag_rounded, 'Fim', offer.tripEndedAt!, null, Neon.white70),
+              if (offer.canceledAt != null)
+                _lifecycleRow(
+                  Icons.cancel_rounded,
+                  offer.canceledBy == 'passageiro'
+                      ? 'Cancelada pelo passageiro'
+                      : offer.canceledBy == 'motorista'
+                          ? 'Cancelada por você'
+                          : 'Cancelada',
+                  offer.canceledAt!,
+                  offer.canceledBy == 'manual' ? 'manual' : null,
+                  const Color(0xFFF87171),
                 ),
             ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '${offer.totalKm.toStringAsFixed(1)} km · ${offer.totalMin} min'
-            '${offer.pickupKm > 0 ? ' (Busca: ${offer.pickupKm.toStringAsFixed(1)}km, Viagem: ${offer.tripKm.toStringAsFixed(1)}km)' : ''}',
-            style: TextStyle(color: Neon.textDim, fontSize: 12),
-          ),
-          if (offer.feePct > 0 && offer.price > 0) ...[
-            const SizedBox(height: 2),
-            Text(
-              'Repasse ao motorista R\$ ${offer.netPrice.toStringAsFixed(2).replaceAll('.', ',')}'
-              ' (taxa ${offer.feePct.toStringAsFixed(offer.feePct % 1 == 0 ? 0 : 2).replaceAll('.', ',')}%'
-              '${offer.feeFromOffer ? ' do card' : ' padrão'}: −R\$ ${offer.feeValue.toStringAsFixed(2).replaceAll('.', ',')})',
-              style: TextStyle(
-                color: offer.feeFromOffer ? Neon.lime : Neon.cyan,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ],
-          if (offer.cancelFee > 0) ...[
-            const SizedBox(height: 2),
-            Text(
-              'Taxa de deslocamento +R\$ ${offer.cancelFee.toStringAsFixed(2).replaceAll('.', ',')} (paga no cancelamento, conta nos ganhos)',
-              style: TextStyle(color: Neon.lime, fontSize: 11.5, fontWeight: FontWeight.w700),
-            ),
-          ],
-          if (offer.tip > 0) ...[
-            const SizedBox(height: 2),
-            Text(
-              'Extra/gorjeta +R\$ ${offer.tip.toStringAsFixed(2).replaceAll('.', ',')} (sem taxa)'
-              ' · Total ao motorista R\$ ${offer.netPrice.toStringAsFixed(2).replaceAll('.', ',')}',
-              style: TextStyle(color: Neon.lime, fontSize: 11.5, fontWeight: FontWeight.w700),
-            ),
-          ],
-          if (offer.toll > 0) ...[
-            const SizedBox(height: 2),
-            Text(
-              'Pedágio −R\$ ${offer.toll.toStringAsFixed(2).replaceAll('.', ',')} (pago por você, sai do líquido)'
-              '${offer.operatingCost == null || offer.operatingCost! <= 0 ? ' · Líquido R\$ ${(offer.netPrice - offer.toll).toStringAsFixed(2).replaceAll('.', ',')}' : ''}',
-              style: TextStyle(color: Neon.amber, fontSize: 11.5, fontWeight: FontWeight.w700),
-            ),
-          ],
-          if (offer.operatingCost != null && offer.operatingCost! > 0) ...[
-            const SizedBox(height: 2),
-            Text(
-              'Custo operacional R\$ ${offer.operatingCost!.toStringAsFixed(2).replaceAll('.', ',')}'
-              ' · Líquido R\$ ${(offer.netPrice - offer.operatingCost! - offer.toll).toStringAsFixed(2).replaceAll('.', ',')}'
-              '${offer.costPerKm != null ? ' (R\$ ${offer.costPerKm!.toStringAsFixed(3).replaceAll('.', ',')}/km)' : ''}',
-              style: TextStyle(
-                color: offer.netPrice - offer.operatingCost! - offer.toll < 0 ? Neon.red : const Color(0xFF22C55E),
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ],
-          if (offer.manual) ...[
-            const SizedBox(height: 4),
-            Row(
-              children: [
-                Icon(Icons.edit_note_rounded, size: 14, color: Neon.magenta),
-                const SizedBox(width: 4),
-                Text('Manual', style: TextStyle(color: Neon.magenta, fontSize: 10.5, fontWeight: FontWeight.w800)),
-                if (offer.note != null && offer.note!.isNotEmpty) ...[
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text('· ${offer.note!}',
-                        style: TextStyle(color: Neon.textDim, fontSize: 11), overflow: TextOverflow.ellipsis),
-                  ),
-                ],
-              ],
-            ),
-          ],
-          if ((offer.pickupAddress ?? '').isNotEmpty || (offer.dropoffAddress ?? '').isNotEmpty) ...[
-            const SizedBox(height: 4),
-            if ((offer.pickupAddress ?? '').isNotEmpty)
-              Text('○ ${offer.pickupAddress}',
-                  style: TextStyle(color: Neon.textDim, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
-            if ((offer.dropoffAddress ?? '').isNotEmpty)
-              Text('● ${offer.dropoffAddress}',
-                  style: TextStyle(color: Neon.textDim, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
-            const SizedBox(height: 6),
-            // Mesmos botões da notificação: MAPA EMB. e MAPA DEST. (abre o mapa/Street View do endereço)
-            Row(
-              children: [
-                if ((offer.pickupAddress ?? '').isNotEmpty)
-                  Expanded(child: _mapButton(context, 'MAPA EMB.', offer.pickupAddress!, Neon.cyan)),
-                if ((offer.pickupAddress ?? '').isNotEmpty && (offer.dropoffAddress ?? '').isNotEmpty)
-                  const SizedBox(width: 8),
-                if ((offer.dropoffAddress ?? '').isNotEmpty)
-                  Expanded(child: _mapButton(context, 'MAPA DEST.', offer.dropoffAddress!, Neon.magenta)),
-              ],
-            ),
-          ],
-          if (offer.reservation) ...[
-            const SizedBox(height: 4),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-              decoration: BoxDecoration(
-                color: Neon.amber.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: Neon.amber.withValues(alpha: 0.5)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.event_rounded, size: 12, color: Neon.amber),
-                  SizedBox(width: 4),
-                  Text('Reserva', style: TextStyle(color: Neon.amber, fontSize: 10.5, fontWeight: FontWeight.w800)),
-                ],
-              ),
-            ),
-          ],
-          if (offer.offerPrice != null && (offer.offerPrice! - offer.price).abs() >= 0.01) ...[
-            const SizedBox(height: 3),
-            Text(
-              'Valor combinado R\$ ${offer.price.toStringAsFixed(2).replaceAll('.', ',')} '
-              '(oferta inicial R\$ ${offer.offerPrice!.toStringAsFixed(2).replaceAll('.', ',')})',
-              style: TextStyle(color: Neon.lime, fontSize: 11, fontWeight: FontWeight.w700),
-            ),
-          ],
-          if (offer.acceptedAt != null || offer.arrivedAt != null || offer.tripStartedAt != null || offer.tripEndedAt != null || offer.canceledAt != null) ...[
-            const SizedBox(height: 4),
-            if (offer.acceptedAt != null)
-              _lifecycleRow(Icons.check_circle_rounded, 'Aceita', offer.acceptedAt!, offer.acceptedVia, Neon.okGreen),
-            if (offer.arrivedAt != null)
-              _lifecycleRow(Icons.place_rounded, 'Chegada', offer.arrivedAt!, offer.arrivedVia, Neon.amber),
-            if (offer.tripStartedAt != null)
-              _lifecycleRow(Icons.play_circle_fill_rounded, 'Início', offer.tripStartedAt!, offer.tripStartedVia, Neon.cyan),
-            if (offer.tripEndedAt != null)
-              _lifecycleRow(Icons.flag_rounded, 'Fim', offer.tripEndedAt!, null, Neon.white70),
-            if (offer.canceledAt != null)
-              _lifecycleRow(
-                Icons.cancel_rounded,
-                offer.canceledBy == 'passageiro'
-                    ? 'Cancelada pelo passageiro'
-                    : offer.canceledBy == 'motorista'
-                        ? 'Cancelada por você'
-                        : 'Cancelada',
-                offer.canceledAt!,
-                offer.canceledBy == 'manual' ? 'manual' : null,
-                const Color(0xFFF87171),
-              ),
-          ],
-          if (offer.actualDurationMin != null) ...[
-            const SizedBox(height: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: (offer.durationArrow == 'UP'
-                        ? const Color(0xFF22C55E)
-                        : (offer.durationArrow == 'DOWN' ? const Color(0xFFEF4444) : Neon.white24))
-                    .withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(
-                  color: offer.durationArrow == 'UP'
-                      ? const Color(0xFF22C55E)
-                      : (offer.durationArrow == 'DOWN' ? const Color(0xFFEF4444) : Neon.white30),
-                  width: 1,
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    offer.durationArrow == 'UP'
-                        ? Icons.arrow_upward_rounded
-                        : (offer.durationArrow == 'DOWN'
-                            ? Icons.arrow_downward_rounded
-                            : Icons.compare_arrows_rounded),
-                    size: 15,
+            if (offer.actualDurationMin != null) ...[
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: (offer.durationArrow == 'UP'
+                          ? const Color(0xFF22C55E)
+                          : (offer.durationArrow == 'DOWN' ? const Color(0xFFEF4444) : Neon.white24))
+                      .withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
                     color: offer.durationArrow == 'UP'
-                        ? Neon.okGreen
-                        : (offer.durationArrow == 'DOWN' ? const Color(0xFFF87171) : Neon.white70),
+                        ? const Color(0xFF22C55E)
+                        : (offer.durationArrow == 'DOWN' ? const Color(0xFFEF4444) : Neon.white30),
+                    width: 1,
                   ),
-                  const SizedBox(width: 5),
-                  Text(
-                    'Previsto: ${offer.totalMin} min · Real: ${offer.actualDurationMin} min'
-                    '${offer.durationDiffMin != null && offer.durationDiffMin != 0 ? " (${offer.durationDiffMin! > 0 ? "+${offer.durationDiffMin}" : "${offer.durationDiffMin}"} min)" : ""}',
-                    style: TextStyle(
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      offer.durationArrow == 'UP'
+                          ? Icons.arrow_upward_rounded
+                          : (offer.durationArrow == 'DOWN'
+                              ? Icons.arrow_downward_rounded
+                              : Icons.compare_arrows_rounded),
+                      size: 15,
                       color: offer.durationArrow == 'UP'
                           ? Neon.okGreen
                           : (offer.durationArrow == 'DOWN' ? const Color(0xFFF87171) : Neon.white70),
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
                     ),
-                  ),
-                ],
-              ),
-            ),
-          ] else if (offer.tripStartedAt != null && offer.tripEndedAt == null && !offer.isCanceled) ...[
-            const SizedBox(height: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: Neon.cyan.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: Neon.cyan.withValues(alpha: 0.4)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.navigation_rounded, size: 14, color: Neon.cyan),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      'Corrida em andamento (iniciada em ${_formatDateTime(offer.tripStartedAt!)})',
-                      style: TextStyle(color: Neon.cyan, fontSize: 11, fontWeight: FontWeight.bold),
-                      softWrap: true,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          if (offer.overallStatus == 'PURPLE' || offer.overallStatus == 'BAD' || offer.badReason != null) ...[
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-              decoration: BoxDecoration(
-                color: (offer.overallStatus == 'PURPLE' ? const Color(0xFF9333EA) : const Color(0xFFEF4444))
-                    .withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(
-                  color: (offer.overallStatus == 'PURPLE' ? const Color(0xFF9333EA) : const Color(0xFFEF4444))
-                      .withValues(alpha: 0.5),
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    offer.overallStatus == 'PURPLE' ? Icons.block : Icons.warning_amber_rounded,
-                    size: 13,
-                    color: Neon.isLight
-                        ? (offer.overallStatus == 'PURPLE' ? const Color(0xFF6B21A8) : const Color(0xFF991B1B))
-                        : (offer.overallStatus == 'PURPLE' ? const Color(0xFFD8B4FE) : const Color(0xFFFCA5A5)),
-                  ),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      offer.overallStatus == 'PURPLE'
-                          ? (offer.badReason ?? 'Área de Risco')
-                          : 'Motivo: ${offer.badReason ?? (offer.kmStatus == 'BAD' && offer.hourStatus == 'BAD' ? 'R\$/Hora e R\$/Km' : (offer.kmStatus == 'BAD' ? 'R\$/Km' : 'R\$/Hora'))}',
+                    const SizedBox(width: 5),
+                    Text(
+                      'Previsto: ${offer.totalMin} min · Real: ${offer.actualDurationMin} min'
+                      '${offer.durationDiffMin != null && offer.durationDiffMin != 0 ? " (${offer.durationDiffMin! > 0 ? "+${offer.durationDiffMin}" : "${offer.durationDiffMin}"} min)" : ""}',
                       style: TextStyle(
-                        color: Neon.isLight
-                            ? (offer.overallStatus == 'PURPLE' ? const Color(0xFF581C87) : const Color(0xFF7F1D1D))
-                            : (offer.overallStatus == 'PURPLE' ? const Color(0xFFE9D5FF) : const Color(0xFFFEE2E2)),
-                        fontSize: 11,
+                        color: offer.durationArrow == 'UP'
+                            ? Neon.okGreen
+                            : (offer.durationArrow == 'DOWN' ? const Color(0xFFF87171) : Neon.white70),
+                        fontSize: 11.5,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
+            ] else if (offer.tripStartedAt != null && offer.tripEndedAt == null && !offer.isCanceled) ...[
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Neon.cyan.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: Neon.cyan.withValues(alpha: 0.4)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.navigation_rounded, size: 14, color: Neon.cyan),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        'Corrida em andamento (iniciada em ${_formatDateTime(offer.tripStartedAt!)})',
+                        style: TextStyle(color: Neon.cyan, fontSize: 11, fontWeight: FontWeight.bold),
+                        softWrap: true,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            if (offer.overallStatus == 'PURPLE' || offer.overallStatus == 'BAD' || offer.badReason != null) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                decoration: BoxDecoration(
+                  color: (offer.overallStatus == 'PURPLE' ? const Color(0xFF9333EA) : const Color(0xFFEF4444))
+                      .withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: (offer.overallStatus == 'PURPLE' ? const Color(0xFF9333EA) : const Color(0xFFEF4444))
+                        .withValues(alpha: 0.5),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      offer.overallStatus == 'PURPLE' ? Icons.block : Icons.warning_amber_rounded,
+                      size: 13,
+                      color: Neon.isLight
+                          ? (offer.overallStatus == 'PURPLE' ? const Color(0xFF6B21A8) : const Color(0xFF991B1B))
+                          : (offer.overallStatus == 'PURPLE' ? const Color(0xFFD8B4FE) : const Color(0xFFFCA5A5)),
+                    ),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        offer.overallStatus == 'PURPLE'
+                            ? (offer.badReason ?? 'Área de Risco')
+                            : 'Motivo: ${offer.badReason ?? (offer.kmStatus == 'BAD' && offer.hourStatus == 'BAD' ? 'R\$/Hora e R\$/Km' : (offer.kmStatus == 'BAD' ? 'R\$/Km' : 'R\$/Hora'))}',
+                        style: TextStyle(
+                          color: Neon.isLight
+                              ? (offer.overallStatus == 'PURPLE' ? const Color(0xFF581C87) : const Color(0xFF7F1D1D))
+                              : (offer.overallStatus == 'PURPLE' ? const Color(0xFFE9D5FF) : const Color(0xFFFEE2E2)),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
-    ),
     );
   }
 
-  Widget _metricBadge({required String label, required String value, required Color color, String? extra, Color? extraColor}) {
+  Widget _metricBadge(
+      {required String label,
+      required String value,
+      required Color color,
+      String? lead,
+      String? extra,
+      Color? extraColor}) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: color.withValues(alpha: 0.5)),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
+      decoration: ShapeDecoration(
+        color: color.withValues(alpha: Neon.isLight ? 0.10 : 0.16),
+        shape: Radii.shape(Radii.sm - 2),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text('$label: ', style: TextStyle(color: Neon.textDim, fontSize: 11)),
+          Text('$label ', style: TextStyle(color: Neon.textDim, fontSize: 11.5, fontWeight: FontWeight.w500)),
+          if (lead != null) ...[
+            Text(lead, style: TextStyle(color: Neon.white, fontWeight: FontWeight.w800, fontSize: 11.5)),
+            const SizedBox(width: 5),
+          ],
           Text(value, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 11.5)),
           if (extra != null) ...[
             const SizedBox(width: 5),
             Text(extra, style: TextStyle(color: extraColor ?? color, fontWeight: FontWeight.w800, fontSize: 11.5)),
           ],
-        ],
-      ),
-    );
-  }
-}
-
-class _OcrScanCard extends StatelessWidget {
-  const _OcrScanCard({required this.onAnalyze});
-  final VoidCallback onAnalyze;
-
-  @override
-  Widget build(BuildContext context) {
-    return NeonCard(
-      color: Neon.lime,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      child: Row(
-        children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: Neon.lime.withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Neon.lime.withValues(alpha: 0.4)),
-            ),
-            child: Icon(Icons.add_photo_alternate, color: Neon.lime, size: 22),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Analisar Print da Galeria',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Neon.white),
-                ),
-                SizedBox(height: 2),
-                Text(
-                  'Leitura automática de prints da Uber, 99 e inDrive',
-                  style: TextStyle(color: Neon.textDim, fontSize: 11.5),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          ElevatedButton(
-            onPressed: onAnalyze,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Neon.lime,
-              foregroundColor: Neon.onAccent,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            ),
-            child: const Text(
-              'LER',
-              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13),
-            ),
-          ),
         ],
       ),
     );

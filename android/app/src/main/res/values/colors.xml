@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fundo amarelo do ícone adaptativo (mesmo tom da arte). -->
+    <color name="ic_launcher_background">#FFCC02</color>
+</resources>

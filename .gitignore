@@ -51,3 +51,6 @@ app.*.map.json
 
 # cópias dos dados dos aparelhos (dados pessoais)
 tools/backup-*/
+
+# Prévias visuais geradas pelo teste de design
+test/design/out/

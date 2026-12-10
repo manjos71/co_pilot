@@ -1,0 +1,4 @@
+tags:
+  preview:
+    # Prévias visuais das telas (PNGs em test/design/out/): flutter test --run-skipped -t preview --update-goldens
+    skip: "prévia visual: rodar com --run-skipped -t preview"
