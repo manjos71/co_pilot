@@ -816,6 +816,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             _items[idx] = _items[idx].copyWith(accepted: newStatus);
           }
         });
+        unawaited(_load()); // traz a hora do aceite gravada (a da leitura)
         ScaffoldMessenger.of(context).clearSnackBars();
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -846,8 +847,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   Future<void> _showItemOptions(OfferRecord item) async {
     _dismissHint(); // já descobriu o toque longo
-    final hasPickup = (item.pickupAddress ?? '').isNotEmpty;
-    final hasDropoff = (item.dropoffAddress ?? '').isNotEmpty;
     final action = await showActionSheet<String>(
       context,
       title: item.isBonus ? 'Bônus' : 'Corrida',
@@ -857,17 +856,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
           'R\$ ${item.price.toStringAsFixed(2).replaceAll('.', ',')}',
       ].where((t) => t.isNotEmpty).join(' · '),
       actions: [
-        if (!item.isBonus)
+        // Desmarcar o aceite fica no "Editar corrida" (apagar a hora do aceite): no menu, só marcar
+        if (!item.isBonus && !item.accepted)
           SheetAction(
             value: 'toggle',
-            label: item.accepted
-                ? 'Desmarcar corrida aceita'
-                : 'Marcar como corrida aceita',
-            subtitle: item.accepted
-                ? 'Remover status de aceita'
-                : 'Registrar que esta corrida foi aceita',
-            icon:
-                item.accepted ? Icons.check_circle : Icons.check_circle_outline,
+            label: 'Marcar como corrida aceita',
+            subtitle: 'Aceite às ${item.readHhmm}, hora da leitura',
+            icon: Icons.check_circle_outline,
             color: Neon.okGreen,
           ),
         SheetAction(
@@ -884,30 +879,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
             subtitle: '1 ou 2 prints dos detalhes preenchem o que falta',
             icon: Icons.document_scanner_rounded,
             color: Neon.lime,
-          ),
-        if (hasPickup)
-          SheetAction(
-            value: 'gps_pickup',
-            label: 'Embarque → GPS do celular',
-            subtitle: item.pickupAddress,
-            icon: Icons.send_to_mobile_rounded,
-            color: Neon.lime,
-          ),
-        if (hasDropoff)
-          SheetAction(
-            value: 'gps_dropoff',
-            label: 'Destino → GPS do celular',
-            subtitle: item.dropoffAddress,
-            icon: Icons.send_to_mobile_rounded,
-            color: Neon.magenta,
-          ),
-        if (hasPickup || hasDropoff)
-          SheetAction(
-            value: 'map_peer',
-            label: 'Street View no outro aparelho',
-            subtitle: 'Abre o local de embarque no aparelho ligado',
-            icon: Icons.streetview_rounded,
-            color: Neon.amber,
           ),
         if (!item.isBonus && item.accepted)
           SheetAction(
@@ -937,18 +908,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
     if (action == null || !mounted) return;
 
-    Future<void> linkSend(String act, String address) async {
-      final messenger = ScaffoldMessenger.of(context);
-      messenger.showSnackBar(const SnackBar(
-          content: Text('Enviando ao outro aparelho…'),
-          duration: Duration(seconds: 8)));
-      final r = await Native.linkSend(act, address);
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(SnackBar(
-          content: Text(r.message),
-          backgroundColor: r.success ? const Color(0xFF15803D) : Neon.red));
-    }
-
     if (action == 'edit') {
       final saved = await Navigator.push<bool>(
         context,
@@ -969,16 +928,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
             content: Text('✓ Card completado pelo print'),
             backgroundColor: Color(0xFF15803D)));
       }
-    } else if (action == 'gps_pickup') {
-      await linkSend('navigate', item.pickupAddress!);
-    } else if (action == 'gps_dropoff') {
-      await linkSend('navigate', item.dropoffAddress!);
-    } else if (action == 'map_peer') {
-      await linkSend(
-          'map',
-          (item.pickupAddress ?? '').isNotEmpty
-              ? item.pickupAddress!
-              : item.dropoffAddress!);
     } else if (action == 'cancel') {
       await Native.toggleCanceled(item.time);
       await _load();

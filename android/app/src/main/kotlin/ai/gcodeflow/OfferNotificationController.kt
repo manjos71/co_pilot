@@ -168,6 +168,11 @@ class OfferNotificationController(private val context: Context) {
                 remoteViews.setViewVisibility(R.id.layout_actions, View.VISIBLE)
             }
 
+            // Carteira do inDrive: com a corrida aceita, se o saldo vai ficar negativo, avisa e oferece informar a recarga
+            val walletAfter = if (accepted && offer.source.equals("inDrive", true)) try {
+                Store(context.applicationContext).inDriveProjected(offer.price * DecisionEngine.serviceFeePct(offer, settings) / 100.0)
+            } catch (_: Exception) { null } else null
+
             val notification = NotificationCompat.Builder(context, if (accepted) CHANNEL_ID else CHANNEL_READ_ID)
                 .setSmallIcon(R.drawable.ic_stat_amigao)
                 .setCustomContentView(remoteViews)
@@ -178,6 +183,16 @@ class OfferNotificationController(private val context: Context) {
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setAutoCancel(true)
                 .setSilent(!accepted)
+                .apply {
+                    if (walletAfter != null && walletAfter < 0) {
+                        setSubText("Saldo inDrive após a corrida: ${InDriveWallet.brl(walletAfter)}")
+                        val pi = PendingIntent.getActivity(
+                            context, notifId * 10 + 3, InDriveRechargeActivity.intent(context, -walletAfter),
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                        )
+                        addAction(0, "Informar recarga", pi)
+                    }
+                }
                 .build()
 
             notificationManager.notify(notifId, notification)

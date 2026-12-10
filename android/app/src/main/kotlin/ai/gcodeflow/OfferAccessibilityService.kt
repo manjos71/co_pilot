@@ -415,12 +415,16 @@ class OfferAccessibilityService : AccessibilityService() {
         store = Store(this)
         DiagLog.init(this)
         try { store.migrateRideMarkers1570() } catch (_: Exception) {}
+        try { store.fixHistory1012() } catch (_: Exception) {}
+        try { store.fixHistory1012b() } catch (_: Exception) {}
+        try { store.fixHistory1012c() } catch (_: Exception) {}
         // Ligação permanente com o outro aparelho (mapas/GPS enviados do tablet ao celular e vice-versa)
         LinkManager.start(this)
         // Conferência ao ligar: sincronização completa (o que mudou enquanto um dos aparelhos estava desligado ou
         // fora de alcance); depois disso, o histórico vai em tempo real a cada gravação (HistoryPush)
         AutoSync.request(this, "serviço iniciado", 20_000L)
         NavRelay.onPlatformNavigation = { src ->
+            lastGpsOpenedAt = System.currentTimeMillis()
             if (src == "Uber") ioExecutor.execute { try { confirmUberTap(UberTapTracker.Signal.NAV, "navegação ao embarque") } catch (_: Exception) {} }
         }
         if (LinkManager.isTablet(this)) NavRelay.start(this)
@@ -509,7 +513,10 @@ class OfferAccessibilityService : AccessibilityService() {
         if (isOurApp(pkg)) return
         // GPS entrou em foco: o app da corrida pode tê-lo aberto com a coordenada (Android 13+, ver NavRelay)
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            (pkg.startsWith("com.google.android.apps.maps") || pkg.startsWith("com.waze"))) NavRelay.poke(this)
+            (pkg.startsWith("com.google.android.apps.maps") || pkg.startsWith("com.waze"))) {
+            lastGpsOpenedAt = System.currentTimeMillis()
+            NavRelay.poke(this)
+        }
 
         val settings = store.settings()
         tabletModeActive = settings.tabletSplitMode
@@ -2446,6 +2453,12 @@ class OfferAccessibilityService : AccessibilityService() {
             try {
                 if (pk == "uber") confirmUberTap(if (strong) UberTapTracker.Signal.START_STRONG else UberTapTracker.Signal.START_WEAK,
                     what, passenger)
+                // inDrive: "Aperte o cinto" logo depois de um "Viagem concluída" → aquele toque foi o início
+                if (pk == "indrive" && !strong) store.reopenFalseEndAsStart(source, at)?.let { t ->
+                    DiagLog.log("FIM", "$source: \"Viagem concluída\" seguido de \"${test.expr}\" → era o início; corrida " +
+                        "(${Store.formatDateTime(t)}) reaberta, em andamento")
+                    return@execute
+                }
                 val r = store.markTripStartedChained(source, at, via, strong, passenger)
                 if (r.closedPrevious != null) DiagLog.log("FIM", "$source: corrida anterior (${Store.formatDateTime(r.closedPrevious)}) encerrada — a seguinte começou ($what)")
                 val started = r.started
@@ -2541,11 +2554,22 @@ class OfferAccessibilityService : AccessibilityService() {
         return out
     }
 
-    /** Toque na janela da plataforma com o botão de um marcador de toque na tela: se o botão sumiu, o toque foi nele. */
+    /** Início marcado porque o botão sumiu depois do toque (plataforma → hora): desfeito se o botão voltar. */
+    private val toqueStartAt = ConcurrentHashMap<String, Long>()
+
+    /** GPS (Maps/Waze) aberto ou navegação de app de corrida vista no registro do sistema: instante. */
+    @Volatile private var lastGpsOpenedAt = 0L
+
+    /**
+     * Toque na janela da plataforma com o botão de um marcador de toque na tela: se o botão sumiu, o toque foi nele.
+     * Exceto no inDrive quando o toque abriu o GPS: o botão sumiu porque a tela mudou (10/12 13:37, toque em "Navegar"
+     * escondeu o "Estou aqui" e virou embarque falso).
+     */
     private fun checkButtonTap(source: String, at: Long, before: Map<String, String>) {
         val after = try { toqueButtons(source) } catch (_: Exception) { null } ?: return
         val cfg = markerConfig()
         val pk = source.lowercase().trim()
+        val gone = ArrayList<Triple<RideMarkers.Stage, Int, String>>()
         for ((key, text) in before) {
             if (key in after) {
                 DiagLog.log("TOQUE", "$source: toque com \"$text\" na tela, botão continua (não foi nele)")
@@ -2554,11 +2578,24 @@ class OfferAccessibilityService : AccessibilityService() {
             val parts = key.split('|')
             val stage = RideMarkers.Stage.of(parts.getOrNull(0)) ?: continue
             val idx = parts.getOrNull(1)?.toIntOrNull() ?: continue
-            if (at - (lastToqueMarkerAt["$pk|${stage.key}"] ?: 0L) < 10_000L) continue // o clique já marcou
-            val test = cfg.tests(source, stage).getOrNull(idx) ?: continue
-            DiagLog.log("TOQUE", "$source: toque com \"$text\" na tela e o botão sumiu → ${stage.label}")
-            fireToque(source, stage, idx, test, at, listOf(text))
+            gone.add(Triple(stage, idx, text))
         }
+        if (gone.isEmpty()) return
+        // O aviso de GPS aberto (registro do sistema, janela do Maps/Waze) pode chegar um pouco depois: espera 1,5 s.
+        // Só no inDrive: na Uber o próprio "Iniciar viagem" pode abrir o GPS, e esse toque é o único sinal de início
+        scanHandler.postDelayed({
+            if (pk == "indrive" && lastGpsOpenedAt >= at - 300L) {
+                DiagLog.log("TOQUE", "$source: o toque abriu o GPS (botão Navegar), não foi em \"${gone.joinToString(" / ") { it.third }}\"")
+                return@postDelayed
+            }
+            for ((stage, idx, text) in gone) {
+                if (at - (lastToqueMarkerAt["$pk|${stage.key}"] ?: 0L) < 10_000L) continue // o clique já marcou
+                val test = cfg.tests(source, stage).getOrNull(idx) ?: continue
+                DiagLog.log("TOQUE", "$source: toque com \"$text\" na tela e o botão sumiu → ${stage.label}")
+                if (stage == RideMarkers.Stage.INICIO) toqueStartAt[pk] = at
+                fireToque(source, stage, idx, test, at, listOf(text))
+            }
+        }, 1_500L)
     }
 
     /**
@@ -2784,8 +2821,11 @@ class OfferAccessibilityService : AccessibilityService() {
         // Oferta/pedido lido há pouco na mesma plataforma durante a corrida: o "cancelado" é desse PEDIDO (lista do
         // inDrive, oferta encadeada da 99), não da corrida em andamento (17/11: 99 07:57 e 08:11, inDrive 12:40 —
         // as três foram concluídas e avaliadas segundos depois)
+        // Exceto se a oferta lida É a corrida aceita agora (10/12 15:27 inDrive R$ 16,50: aceita, cancelada pelo
+        // motorista 36 s depois, aviso ignorado — a corrida ficou aberta e um "Enviar" às 15:35 a deu por concluída)
         val offerAt = lastOfferTimes[platformKey] ?: 0L
-        if (!explicitDriver && now - offerAt < 90_000L) {
+        val offerIsTheRide = try { store.isAcceptedFromOffer(source, offerAt) } catch (_: Exception) { false }
+        if (!explicitDriver && now - offerAt < 90_000L && !offerIsTheRide) {
             DiagLog.log("CANCELAMENTO", "$source: ignorado — oferta lida há ${(now - offerAt) / 1000}s (o aviso é do pedido): \"${lowerText.trim().take(100)}\"")
             return
         }
@@ -3948,6 +3988,22 @@ class OfferAccessibilityService : AccessibilityService() {
             val before = HashMap<String, Map<String, String>>()
             for (p in listOf("Uber", "inDrive")) {
                 try { toqueButtons(p)?.takeIf { it.isNotEmpty() }?.let { before[p] = it } } catch (_: Exception) {}
+            }
+            // Botão de início de volta à tela depois de um início pelo botão que sumiu: aquele início era falso
+            for ((p, b) in before) {
+                val pk = p.lowercase()
+                val startAt = toqueStartAt[pk] ?: continue
+                if (b.keys.none { it.startsWith("${RideMarkers.Stage.INICIO.key}|") }) continue
+                toqueStartAt.remove(pk)
+                if (at - startAt !in 5_000L..15 * 60_000L) continue
+                ioExecutor.execute {
+                    try {
+                        store.undoFalseStart(p, startAt)?.let {
+                            DiagLog.log("TOQUE", "$p: botão de início de volta à tela → o início de ${Store.formatDateTime(startAt)} " +
+                                "era falso (o toque abriu outra tela); corrida de ${Store.formatDateTime(it)} volta a aguardar o início")
+                        }
+                    } catch (_: Exception) {}
+                }
             }
             scanHandler.postDelayed({
                 val focused = try { focusedPlatform() } catch (_: Exception) { null }

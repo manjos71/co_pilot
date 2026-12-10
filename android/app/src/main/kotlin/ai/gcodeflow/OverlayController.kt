@@ -150,6 +150,12 @@ class OverlayController(private val context: Context) {
                 else -> Color.parseColor("#44FFFFFF")
             }
 
+            // Carteira do inDrive: saldo que sobra depois desta corrida (null = não é inDrive ou carteira não configurada)
+            val walletAfter: Double? = if (offer.source.equals("inDrive", true)) try {
+                Store(context).inDriveProjected(offer.price * DecisionEngine.serviceFeePct(offer, settings) / 100.0)
+            } catch (_: Exception) { null } else null
+            var walletLine: View? = null
+
             val card = object : LinearLayout(context) {
                 private var dismissed = false
 
@@ -157,6 +163,11 @@ class OverlayController(private val context: Context) {
                 override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
                     val action = ev?.actionMasked
                     if (action == MotionEvent.ACTION_DOWN) {
+                        // Toque no aviso de saldo: além de fechar a tarja, abre o pop-up para informar a recarga
+                        val wl = walletLine
+                        if (!dismissed && wl != null && ev.y >= wl.top && ev.y <= wl.bottom) {
+                            InDriveRechargeActivity.show(context, walletAfter?.let { -it })
+                        }
                         if (!dismissed) {
                             dismissed = true
                             android.util.Log.i("amigão", "Tarja de $platformKey tocada. Destruindo imediatamente!")
@@ -437,6 +448,10 @@ class OverlayController(private val context: Context) {
                 if (p != null && d != null) CepBairro.label(offer.pickupAddress, p, offer.dropoffAddress, d) ?: "" else null
             } catch (_: Exception) { "" }
             if (!cachedCep.isNullOrEmpty()) card.addView(cepLine(cachedCep, cepColor, isCompact), 0)
+            // Só aparece quando o saldo do inDrive vai ficar negativo com esta corrida
+            if (walletAfter != null && walletAfter < 0) {
+                walletLine = walletWarning(walletAfter, isCompact).also { card.addView(it) }
+            }
 
             val added = tryAddView(card, params, preferredType)
             if (added && cachedCep == null) {
@@ -815,6 +830,23 @@ class OverlayController(private val context: Context) {
     }
 
     /** Linha do topo: "📮 Emb. Jardim Paraíso ⚠  •  Dest. Bananal" (⚠ = a plataforma mostrou outro bairro). */
+    /** Aviso da carteira do inDrive no pé da tarja: fundo escuro próprio (contrasta em qualquer cor de tarja). */
+    private fun walletWarning(after: Double, compact: Boolean): TextView = TextView(context).apply {
+        text = "Saldo inDrive após esta corrida: ${InDriveWallet.brl(after)} · toque para informar a recarga"
+        setTextColor(Color.parseColor("#FECACA"))
+        textSize = ssp(if (compact) 11f else 12.5f)
+        typeface = Typeface.DEFAULT_BOLD
+        setPadding(sdp(10f), sdp(6f), sdp(10f), sdp(6f))
+        background = GradientDrawable().apply {
+            setColor(Color.parseColor("#E61F0A0A"))
+            cornerRadius = sdp(10f).toFloat()
+            setStroke(dp(1), Color.parseColor("#F87171"))
+        }
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = sdp(8f) }
+    }
+
     private fun cepLine(text: String, color: Int, compact: Boolean): TextView = TextView(context).apply {
         this.text = text
         setTextColor(color)

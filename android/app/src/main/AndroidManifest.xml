@@ -71,6 +71,16 @@
             android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar"
             android:windowSoftInputMode="stateHidden|adjustResize" />
 
+        <!-- Pop-up "Recarga do inDrive": aberto pelo aviso de saldo negativo da tarja ou pela notificação da corrida -->
+        <activity
+            android:name="ai.gcodeflow.InDriveRechargeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="ai.gcodeflow.recharge"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar"
+            android:windowSoftInputMode="stateVisible|adjustResize" />
+
         <!-- Celular: popup com os endereços da corrida aceita no tablet (um botão por endereço para o GPS) -->
         <activity
             android:name="ai.gcodeflow.RidePopupActivity"

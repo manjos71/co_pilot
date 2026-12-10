@@ -23,10 +23,13 @@ void main() {
     final r = DayReport.build(h, day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 18));
     expect(r.completed.length, 2);
     expect(r.revenue, closeTo(47.6, 0.001));
-    expect(DayReport.hhmm(r.journeyStart!), '05:30');
+    // 05:30 é só oferta lida: não é trabalho. A jornada começa na primeira corrida executada (05:55)
+    expect(DayReport.hhmm(r.journeyStart!), '05:55');
     final s = r.perHourSeries;
     expect(s.length, 2);
-    expect(s.first.value, closeTo(17.6 / (45 / 60), 0.01)); // 05:30 → 06:15
+    // 05:30 → 06:15 são 45 min, mas 05:30 → 05:55 ficou 25 min sem oferta nem corrida (pausa de 20+ min):
+    // sobram 20 min trabalhados
+    expect(s.first.value, closeTo(17.6 / (20 / 60), 0.01));
     final c = r.perHourChart(stepMin: 30, stepY: 5);
     expect(c.xStartMin, 5 * 60 + 30);
     expect(c.xStepMin, 30);
@@ -34,7 +37,7 @@ void main() {
     expect(r.toAiContext(), contains('ACEITA SEM INÍCIO'));
   });
 
-  test('pausas: 30+ min sem oferta nem corrida viram pausa; R\$/h conta só o tempo trabalhado', () {
+  test('pausas: 20+ min sem oferta nem corrida viram pausa; R\$/h conta só o tempo trabalhado', () {
     final h = [
       ride('Uber', 10, at(6, 0)), // início da jornada
       ride('Uber', 30, at(6, 5), acc: at(6, 5), start: at(6, 10), end: at(7, 0)),
@@ -43,20 +46,79 @@ void main() {
       ride('Uber', 30, at(10, 0), acc: at(10, 0), start: at(10, 5), end: at(11, 0)),
     ];
     final r = DayReport.build(h, day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 18));
+    // Oferta só lida às 07:20 não é trabalho: a pausa vai do fim da corrida das 07:00 até a das 10:05
     expect(r.pauses.length, 1);
-    expect(DayReport.hhmm(r.pauses.first.start), '07:20');
+    expect(DayReport.hhmm(r.pauses.first.start), '07:00');
     expect(DayReport.hhmm(r.pauses.first.end), '10:00');
-    expect(r.pauses.first.label, '2h40');
-    expect(r.workHours, closeTo(5 - 2 - 40 / 60, 0.01));
+    expect(r.pauses.first.label, '3h00');
+    // Jornada executada: 06:05 → 11:00 (4h55) − 3 h de pausa = 1h55 trabalhadas
+    expect(r.workHours, closeTo(4 + 55 / 60 - 3, 0.01));
     final s = r.perHourSeries;
-    expect(s.first.value, closeTo(30 / 1.0, 0.01)); // 06:00 → 07:00
+    expect(s.first.value, closeTo(30 / (55 / 60), 0.01)); // 06:05 → 07:00
     // 11:00: 60 R\$ em 5h de jornada, das quais 2h40 parado → 2h20 trabalhadas (antes dava 12/h, "despencando")
-    expect(s.last.value, closeTo(60 / (5 - 2 - 40 / 60), 0.01));
+    expect(s.last.value, closeTo(60 / (4 + 55 / 60 - 3), 0.01));
     final c = r.perHourChart();
     expect(c.bands.length, 1);
-    expect(c.bands.first.startMin, 7 * 60 + 20);
+    expect(c.bands.first.startMin, 7 * 60);
     expect(c.bands.first.endMin, 10 * 60);
-    expect(r.toAiContext(), contains('07:20–10:00'));
+    expect(r.toAiContext(), contains('07:00–10:00'));
+  });
+
+  test('sessões: pausa de 20+ min separa; duas jornadas iguais têm o mesmo R\$/h e o dobro do faturamento', () {
+    final h = [
+      ride('Uber', 30, at(6, 0), acc: at(6, 0), start: at(6, 5), end: at(7, 0)),
+      ride('Uber', 30, at(6, 30), acc: at(6, 30), start: at(6, 35), end: at(7, 0)),
+      // parou 20 min (07:00 → 07:20)
+      ride('Uber', 30, at(7, 20), acc: at(7, 20), start: at(7, 25), end: at(8, 20)),
+      ride('Uber', 30, at(7, 50), acc: at(7, 50), start: at(7, 55), end: at(8, 20)),
+    ];
+    final r = DayReport.build(h, day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 18));
+    expect(r.pauses.length, 1);
+    expect(r.sessions.length, 2);
+    final a = r.sessions[0], b = r.sessions[1];
+    expect(a.rides.length, 2);
+    expect(b.rides.length, 2);
+    expect(a.revenue, closeTo(60, 0.01));
+    expect(b.revenue, closeTo(60, 0.01));
+    expect(a.perHour, closeTo(b.perHour!, 0.01)); // mesmo ritmo nas duas sessões
+    expect(r.revenue, closeTo(a.revenue + b.revenue, 0.01)); // dobro do faturamento no dia
+    expect(a.hours + b.hours, closeTo(r.workHours, 0.01)); // sessões somam as horas trabalhadas
+  });
+
+  test('oferta vista e aceita sem executar não conta: só a corrida executada zera o relógio da pausa', () {
+    // Corrida das 07:00 termina; depois só ofertas vistas e uma aceita que não foi executada, por 25 min
+    final base = [
+      ride('Uber', 30, at(6, 0), acc: at(6, 0), start: at(6, 5), end: at(7, 0)),
+    ];
+    final dentro = DayReport.build([
+      ...base,
+      ride('Uber', 12, at(7, 10)), // vista
+      ride('99', 9, at(7, 15), acc: at(7, 15)), // aceita, não executada
+      ride('Uber', 30, at(7, 15), acc: at(7, 15), start: at(7, 20), end: at(7, 50)), // executa dentro de 20 min
+    ], day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 18));
+    expect(dentro.pauses, isEmpty); // 07:00 → 07:20: intervalo de 20 min seria pausa; aqui a próxima é 20 min depois, então é pausa
+
+    final fora = DayReport.build([
+      ...base,
+      ride('Uber', 12, at(7, 10)), // vista
+      ride('99', 9, at(7, 15), acc: at(7, 15)), // aceita, não executada
+      ride('Uber', 30, at(7, 40), acc: at(7, 40), start: at(7, 45), end: at(8, 20)),
+    ], day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 18));
+    expect(fora.pauses.length, 1);
+    expect(DayReport.hhmm(fora.pauses.first.start), '07:00'); // a vista e a aceita não executada não contam
+    expect(DayReport.hhmm(fora.pauses.first.end), '07:40');
+  });
+
+  test('duas corridas executadas de manhã com intervalo curto formam uma sessão só', () {
+    final h = [
+      ride('Uber', 30, at(7, 0), acc: at(7, 0), start: at(7, 5), end: at(7, 40)),
+      ride('99', 25, at(7, 50), acc: at(7, 50), start: at(7, 55), end: at(8, 30)), // 10 min depois
+    ];
+    final r = DayReport.build(h, day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 18));
+    expect(r.pauses, isEmpty);
+    expect(r.sessions.length, 1);
+    expect(r.sessions.first.rides.length, 2);
+    expect(r.sessions.first.revenue, closeTo(55, 0.01));
   });
 
   test('gráfico da IA com pausas', () {

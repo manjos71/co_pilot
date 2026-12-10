@@ -90,6 +90,8 @@ void main() {
             return _history;
           case 'getSettings':
             return <String, dynamic>{};
+          case 'inDriveWallet':
+            return <String, dynamic>{'configured': true, 'balance': 5.0, 'projected': 5.0};
           case 'getVersion':
           case 'appVersion':
             return '1.5.78';

@@ -66,6 +66,25 @@ class ChainedRidesTest {
     }
 
     @Test
+    fun toqueSemCorridaSeguinteNaoFechaAAberta() {
+        // 10/12 inDrive R$ 23: início falso 13:37 (toque em Navegar); "Estou aqui" 13:48 sem outra aceita → nada a fechar
+        val arr = JSONArray().put(ride(min(0), 23.0, source = "inDrive", started = min(1)))
+        val (target, open) = Store.pickTripToStart(arr, "inDrive", min(11), strong = true, passenger = null)
+        assertNull(target); assertNull(open)
+    }
+
+    @Test
+    fun toqueComCorridaSeguinteAceitaFechaAAberta() {
+        // Uber: iniciada min 1, outra aceita min 8; toque em "Iniciar" min 15 → começa a seguinte e fecha a anterior
+        val arr = JSONArray()
+            .put(ride(min(8), 12.0, source = "Uber"))
+            .put(ride(min(0), 20.0, source = "Uber", started = min(1)))
+        val (target, open) = Store.pickTripToStart(arr, "Uber", min(15), strong = true, passenger = null)
+        assertEquals(12.0, target!!.getDouble("price"), 0.0)
+        assertEquals(20.0, open!!.getDouble("price"), 0.0)
+    }
+
+    @Test
     fun inicioNormalSemCorridaAbertaContinuaIgual() {
         val arr = JSONArray().put(ride(min(0), 13.01, source = "Uber")).put(ride(min(-1), 34.09, source = "Uber"))
         val (target, open) = Store.pickTripToStart(arr, "Uber", min(6), strong = true, passenger = null)

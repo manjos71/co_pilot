@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../bridge.dart';
 import '../theme.dart';
+import 'indrive_wallet_sheet.dart';
 import '../widgets/app_sheet.dart';
 import '../widgets/semaforo_tarja.dart';
 import '../widgets/ui_states.dart';
@@ -48,6 +49,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String? _googleEmail; // conta Google conectada (backup no Drive)
   String? _driveBusy; // ação do Drive em andamento
   Map<String, dynamic> _camera = const {}; // câmera de segurança: {running, since, file, error, folder}
+  InDriveWalletStatus? _wallet; // carteira do inDrive (saldo pré-pago)
   bool _cameraBusy = false;
 
   @override
@@ -83,12 +85,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         widget.view == HomeView.inicio ? Native.getHistory() : Future.value(const <OfferRecord>[]),
         Native.getAppVersion(),
         Native.securityCameraStatus(),
+        widget.view == HomeView.inicio ? Native.inDriveWallet() : Future.value(null),
       ]);
       if (!mounted) return;
       final verInfo = results[3] as Map<String, dynamic>;
       setState(() {
         _loaded = true;
         _camera = results[4] as Map<String, dynamic>;
+        _wallet = results[5] as InDriveWalletStatus?;
         _accessibilityOn = results[0] as bool;
         _settings = results[1] as AppSettings;
         _allHistory = results[2] as List<OfferRecord>;
@@ -474,18 +478,68 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// Linha da carteira do inDrive: só com a carteira configurada e corrida do inDrive hoje (ou saldo negativo).
+  bool get _showWallet {
+    final w = _wallet;
+    if (w == null || !w.configured) return false;
+    return w.balance < 0 ||
+        w.projected < 0 ||
+        _today.any((o) => o.source.toLowerCase() == 'indrive');
+  }
+
+  Widget _walletLine(InDriveWalletStatus w) {
+    // Com corrida em andamento que deixaria o saldo negativo, mostra o saldo depois dela
+    final after = w.projected < 0 && w.projected != w.balance;
+    final v = after ? w.projected : w.balance;
+    return Pressable(
+      onTap: () async {
+        await showInDriveWalletSheet(context);
+        _refresh();
+      },
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 52),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: Glass.card(radius: Radii.md),
+        child: Row(
+          children: [
+            ClipRSuperellipse(
+              borderRadius: BorderRadius.circular(6),
+              child: Image.asset('assets/images/logo_indrive.png', width: 22, height: 22),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(after ? 'Carteira inDrive após a corrida' : 'Carteira inDrive',
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.body.copyWith(color: Neon.textDim)),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              walletBrl(v),
+              style: AppText.headline.copyWith(
+                color: v < 0 ? Neon.red : Neon.text,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            const SizedBox(width: 2),
+            Icon(Icons.chevron_right_rounded, size: 20, color: Neon.textDim),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _showItemOptionsHome(OfferRecord item) async {
     final action = await showActionSheet<String>(
       context,
       title: 'Última corrida lida',
       actions: [
-        SheetAction(
-          value: 'toggle',
-          label: item.accepted ? 'Desmarcar corrida aceita' : 'Marcar como corrida aceita',
-          subtitle: item.accepted ? 'Remover status de aceita' : 'Registrar que esta corrida foi aceita',
-          icon: item.accepted ? Icons.check_circle : Icons.check_circle_outline,
-          color: Neon.okGreen,
-        ),
+        if (!item.accepted)
+          SheetAction(
+            value: 'toggle',
+            label: 'Marcar como corrida aceita',
+            subtitle: 'Aceite às ${item.readHhmm}, hora da leitura',
+            icon: Icons.check_circle_outline,
+            color: Neon.okGreen,
+          ),
         const SheetAction(
           value: 'delete',
           label: 'Excluir corrida',
@@ -565,6 +619,85 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
+                _whatsNewItem(
+                  icon: Icons.fact_check_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'Corrida da Uber das 06:38 Corrigida (v1.5.93)',
+                  description:
+                      'Com a sua autorização, a corrida da Uber de R\$ 17,08 de 10/12 ficou com início às 06:45 e fim '
+                      'às 06:58, conforme o registro (o início das 06:40 era o toque que abriu o chat).',
+                ),
+                _whatsNewItem(
+                  icon: Icons.touch_app_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'Toque Longo Mais Enxuto e Início Falso Desfeito (v1.5.92)',
+                  description:
+                      'No toque longo do card saíram "Desmarcar corrida aceita" (use "Editar corrida" e apague a hora do '
+                      'aceite), o GPS do embarque e do destino e o Street View, que já estão no próprio card. Na Uber e '
+                      'no inDrive, um toque que abre outra tela (como o chat com o passageiro) escondia o botão '
+                      '"Iniciar" e virava embarque falso; agora, se o botão de início volta à tela, esse início é desfeito.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.cancel_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'inDrive: Cancelamento Logo Após o Aceite (v1.5.91)',
+                  description:
+                      'O aviso "viagem cancelada" que chega logo depois de aceitar era tomado como de outro pedido da '
+                      'lista e ignorado; a corrida ficava aberta e depois era dada por concluída. Agora, quando a oferta '
+                      'lida é a própria corrida aceita, o aviso cancela a corrida. A de R\$ 16,50 das 15:27 de 10/12 '
+                      'ficou como cancelada por você.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.fact_check_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'Histórico de 09 e 10/12 Corrigido (v1.5.90)',
+                  description:
+                      'Com a sua autorização: saiu o card duplicado da corrida da Gabrielly (inDrive R\$ 25, 10/12), que '
+                      'ficou com início às 13:21 e fim às 13:32, e saiu o card falso da 99 de 09/12 às 14:33 (R\$ 11,50). '
+                      'Os ganhos do inDrive de 10/12 batem com os da plataforma.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.flag_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'inDrive: Início Não Vira Mais Fim (v1.5.89)',
+                  description:
+                      'No inDrive, o toque em "Iniciar viagem" às vezes chegava como "Viagem concluída" e encerrava a '
+                      'corrida no embarque; depois, a mesma corrida virava um segundo card e os ganhos do dia subiam. '
+                      'Agora, se a tela "Aperte o cinto" aparece logo depois, a corrida volta a ficar em andamento, '
+                      'iniciada na hora do toque.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.task_alt_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'Aceite, Embarque e Fim Mais Confiáveis (v1.5.88)',
+                  description:
+                      'Aceite à mão (toque longo no card → "Marcar como corrida aceita") agora usa a hora da leitura da '
+                      'oferta, a do relógio do card. No inDrive, o toque em "Navegar" não vira mais embarque, e o '
+                      '"Estou aqui" sem outra corrida aceita não encerra a corrida em andamento. Na 99, um card tocado '
+                      'durante uma corrida e não usado vale por até 90 min: depois disso não trava mais o aceite da '
+                      'oferta seguinte.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.account_balance_wallet_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Carteira do inDrive (v1.5.87)',
+                  description:
+                      'Informe uma vez o saldo da carteira do inDrive (Ajustes → Corridas → Carteira do inDrive). A cada '
+                      'corrida concluída, o Amigão desconta a taxa de serviço (a do card, como 1%, ou a padrão). Quando uma '
+                      'oferta deixaria o saldo negativo, a tarja avisa no pé; um toque no aviso abre o campo da recarga. '
+                      'Com a corrida aceita, a notificação traz "Informar recarga". No Início, uma linha discreta mostra o '
+                      'saldo nos dias com inDrive. Saldo e recargas valem nos dois aparelhos.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.timer_rounded,
+                  iconColor: Neon.lime,
+                  title: 'R\$/h Descontando Pausas de 20 min (v1.5.86)',
+                  description:
+                      'Ficar 20 minutos ou mais sem executar corrida conta como pausa, e o R\$/h de hoje não inclui esse '
+                      'tempo. Ofertas só vistas, ou aceitas e não executadas, não contam como trabalho. Se você para e volta '
+                      'a rodar, o dia mostra quantas sessões teve. '
+                      'O botão de embarque no histórico também não quebra mais o texto em celulares estreitos.',
+                ),
                 _whatsNewItem(
                   icon: Icons.filter_list_rounded,
                   iconColor: Neon.cyan,
@@ -2554,6 +2687,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             value: brl(report.totalEarnings),
             subtitle: [
               '$done ${done == 1 ? 'corrida concluída' : 'corridas concluídas'}',
+              // Só aparece quando houve pausa de 20+ min: cada sessão tem o próprio R\$/h no Relatório
+              if (report.sessions.length > 1) '${report.sessions.length} sessões',
               if (perHour != null) perHour,
             ].join('  •  '),
             onTap: widget.onNavigate == null ? null : () => widget.onNavigate!(1),
@@ -2563,6 +2698,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               Expanded(child: BentoStat(value: '$badCount', label: 'Ruins', color: Neon.red)),
             ]),
           ),
+          if (_showWallet) ...[
+            const SizedBox(height: 8),
+            _walletLine(_wallet!),
+          ],
           const SizedBox(height: 12),
           BentoRow(children: [
             BentoTile(
@@ -2786,8 +2925,13 @@ class OfferTile extends StatelessWidget {
                 ? FilledButton.icon(
                     onPressed: open,
                     icon: Icon(Icons.map_rounded, size: 15, color: Neon.creamText),
-                    label:
-                        Text(label, style: TextStyle(color: Neon.creamText, fontSize: 11, fontWeight: FontWeight.w800)),
+                    // FittedBox: o rótulo encolhe em vez de quebrar ("Embar-que") em coluna estreita
+                    label: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(label,
+                          maxLines: 1,
+                          style: TextStyle(color: Neon.creamText, fontSize: 11, fontWeight: FontWeight.w800)),
+                    ),
                     style: FilledButton.styleFrom(
                       backgroundColor: color,
                       padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -2797,8 +2941,12 @@ class OfferTile extends StatelessWidget {
                 : FilledButton.icon(
                     onPressed: open,
                     icon: Icon(Icons.map_rounded, size: 16, color: color),
-                    label: Text(_mapLabel(label),
-                        style: TextStyle(color: color, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    label: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(_mapLabel(label),
+                          maxLines: 1,
+                          style: TextStyle(color: color, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    ),
                     style: FilledButton.styleFrom(
                       minimumSize: const Size(0, 38),
                       backgroundColor: color.withValues(alpha: Neon.isLight ? 0.10 : 0.16),

@@ -212,6 +212,12 @@ object LinkManager {
                         if (deleted.length() > 0) ", ${deleted.length()} exclusão(ões)" else "")
                     HistoryPush.peerSeen(context)
                 }
+                "indrive_wallet" -> {
+                    // Recarga ou saldo informado no outro aparelho: soma aqui na hora
+                    val changed = req.optJSONObject("wallet")?.let { Store(context).mergeInDriveWallet(it) } ?: false
+                    resp.put("ok", true)
+                    DiagLog.log("SYNC", "carteira inDrive recebida de $who${if (changed) "" else " (já igual)"}")
+                }
                 "shared_settings" -> {
                     // Modo de trabalho trocado no outro aparelho: vale aqui na hora
                     val changed = req.optJSONObject("shared")?.let { Store(context).applySharedSettings(it, req.optLong("sharedAt", 0L)) } ?: false
@@ -458,6 +464,16 @@ object LinkManager {
             val r = try { request(app, JSONObject().put("cmd", "shared_settings").put("shared", shared).put("sharedAt", at)) }
             catch (e: Exception) { Result(false, e.message ?: "erro") }
             DiagLog.log("SYNC", "modo de trabalho enviado ($shared): ${r.message}")
+        }.start()
+    }
+
+    /** Envia ao outro aparelho a carteira do inDrive (saldo informado e recargas), fora da main thread. */
+    fun pushInDriveWallet(context: Context, wallet: JSONObject) {
+        val app = context.applicationContext
+        Thread {
+            val r = try { request(app, JSONObject().put("cmd", "indrive_wallet").put("wallet", wallet)) }
+            catch (e: Exception) { Result(false, e.message ?: "erro") }
+            DiagLog.log("SYNC", "carteira inDrive enviada: ${r.message}")
         }.start()
     }
 

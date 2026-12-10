@@ -168,22 +168,32 @@ class DayReport {
         if (tolls > 0) 'pedágios ${brl(tolls)}',
       ].join(' + ');
 
-  /// Início da jornada: primeira atividade do dia (oferta lida, aceite ou início).
+  /// Corrida executada = passou do início (embarque ou deslocamento começou). Oferta só lida e aceite que não
+  /// foi executada NÃO são trabalho: não entram no início da jornada nem nas pausas.
+  bool _executed(OfferRecord o) => !o.isBonus && (o.tripStartedAt != null || o.tripEndedAt != null);
+
+  /// Quando a execução começou: deslocamento (ou aceite) até o embarque.
+  int _execStart(OfferRecord o) => o.travelStartAt ?? o.acceptedAt ?? o.tripStartedAt ?? o.time;
+
+  /// Quando a execução terminou (agora, se ainda está em andamento).
+  int _execEnd(OfferRecord o) => o.tripEndedAt ?? o.canceledAt ?? (o.isInProgress ? now.millisecondsSinceEpoch : o.tripStartedAt!);
+
+  List<OfferRecord> get _executedRecords => records.where(_executed).toList();
+
+  /// Início da jornada: início da primeira corrida executada.
   DateTime? get journeyStart {
-    if (records.isEmpty) return null;
-    final first = records
-        .map((o) => [o.time, o.acceptedAt, o.tripStartedAt].whereType<int>().reduce((a, b) => a < b ? a : b))
-        .reduce((a, b) => a < b ? a : b);
+    final ex = _executedRecords;
+    if (ex.isEmpty) return null;
+    final first = ex.map(_execStart).reduce((a, b) => a < b ? a : b);
     return DateTime.fromMillisecondsSinceEpoch(first);
   }
 
-  /// Fim da jornada: último fim de corrida ou última oferta lida (agora, se há corrida em andamento).
+  /// Fim da jornada: fim da última corrida executada (agora, se há corrida em andamento).
   DateTime? get journeyEnd {
-    if (records.isEmpty) return null;
+    final ex = _executedRecords;
+    if (ex.isEmpty) return null;
     if (inProgress.isNotEmpty && (isRange ? !to!.isBefore(now.subtract(const Duration(minutes: 1))) : _sameDay(now))) return now;
-    final last = records
-        .map((o) => [o.time, o.tripEndedAt, o.canceledAt].whereType<int>().reduce((a, b) => a > b ? a : b))
-        .reduce((a, b) => a > b ? a : b);
+    final last = ex.map(_execEnd).reduce((a, b) => a > b ? a : b);
     return DateTime.fromMillisecondsSinceEpoch(last);
   }
 
@@ -203,18 +213,15 @@ class DayReport {
       });
 
   /// Pausa = intervalo de [pauseMinutes]+ min sem nenhuma oferta lida e sem corrida em andamento (aceite → fim).
-  static const pauseMinutes = 30;
+  static const pauseMinutes = 20;
 
-  /// Pausas do dia (quando o motorista parou), dentro da jornada.
+  /// Pausas do dia: intervalos de [pauseMinutes]+ min entre o fim de uma corrida executada e o início da próxima.
+  /// Ofertas vistas e aceites sem execução não contam como trabalho, então não impedem a pausa.
   List<DayPause> get pauses {
-    final busy = <List<int>>[];
-    for (final o in records) {
-      final a = o.accepted && !o.manual ? (o.acceptedAt ?? o.time) : o.time;
-      final z = o.accepted ? (o.tripEndedAt ?? o.canceledAt ?? o.tripStartedAt ?? a) : o.time;
-      busy.add([a < o.time ? a : o.time, z > a ? z : a]);
-    }
+    final busy = [
+      for (final o in _executedRecords) [_execStart(o), _execEnd(o)]
+    ]..sort((x, y) => x[0].compareTo(y[0]));
     if (busy.isEmpty) return const [];
-    busy.sort((x, y) => x[0].compareTo(y[0]));
     final out = <DayPause>[];
     var end = busy.first[1];
     for (final b in busy.skip(1)) {
@@ -227,6 +234,34 @@ class DayReport {
   }
 
   double get pauseHours => pauses.fold(0.0, (a, p) => a + p.hours);
+
+  /// Sessões do dia: trechos de trabalho separados pelas pausas. Cada sessão tem as próprias horas e o próprio
+  /// faturamento, então duas jornadas iguais separadas por uma pausa aparecem como duas sessões de mesmo R\$/h.
+  List<DaySession> get sessions {
+    final s = journeyStart, e = journeyEnd;
+    if (s == null || e == null) return const [];
+    final bounds = <DateTime>[s];
+    final out = <DaySession>[];
+    for (final p in pauses) {
+      out.add(DaySession(bounds.last, p.start, const []));
+      bounds.add(p.end);
+    }
+    out.add(DaySession(bounds.last, e, const []));
+    // Cada corrida concluída cai na sessão em que terminou
+    return [
+      for (var i = 0; i < out.length; i++)
+        DaySession(
+          out[i].start,
+          out[i].end,
+          completed.where((o) {
+            final t = DateTime.fromMillisecondsSinceEpoch(o.tripEndedAt!);
+            // Corrida que termina exatamente no início da pausa conta na sessão anterior
+            return !t.isBefore(out[i].start) && !t.isAfter(out[i].end);
+          }).toList(),
+        ),
+    ];
+  }
+
 
   /// Horas trabalhadas: jornada menos as pausas.
   double get workHours => (journeyHours - pauseHours).clamp(0.0, double.infinity);
@@ -482,6 +517,17 @@ class DayReport {
       ],
     );
   }
+}
+
+/// Trecho de trabalho entre duas pausas (ou entre o início/fim da jornada e uma pausa).
+class DaySession {
+  const DaySession(this.start, this.end, this.rides);
+  final DateTime start;
+  final DateTime end;
+  final List<OfferRecord> rides;
+  double get hours => end.difference(start).inSeconds / 3600.0;
+  double get revenue => rides.fold(0.0, (a, o) => a + o.netPrice);
+  double? get perHour => hours > 0.05 ? revenue / hours : null;
 }
 
 /// Intervalo em que o motorista parou (sem oferta lida nem corrida).

@@ -463,6 +463,12 @@ class AppSettings {
 }
 
 class OfferRecord {
+  /// Hora da leitura da oferta (o relógio do card), "HH:MM".
+  String get readHhmm {
+    final t = DateTime.fromMillisecondsSinceEpoch(time);
+    return '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+  }
+
   const OfferRecord({
     required this.time,
     required this.source,
@@ -1200,6 +1206,28 @@ class Native {
     } catch (_) {}
   }
 
+  /// Carteira do inDrive (saldo pré-pago): null se o canal nativo não respondeu.
+  static Future<InDriveWalletStatus?> inDriveWallet() async {
+    try {
+      final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('inDriveWallet');
+      return r == null ? null : InDriveWalletStatus.fromMap(r);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Saldo que a carteira do inDrive mostra agora (primeira vez ou correção).
+  static Future<InDriveWalletStatus?> setInDriveBalance(double amount) async {
+    final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('setInDriveBalance', {'amount': amount});
+    return r == null ? null : InDriveWalletStatus.fromMap(r);
+  }
+
+  /// Recarga feita na carteira do inDrive.
+  static Future<InDriveWalletStatus?> addInDriveRecharge(double amount) async {
+    final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('addInDriveRecharge', {'amount': amount});
+    return r == null ? null : InDriveWalletStatus.fromMap(r);
+  }
+
   static Future<Map<String, dynamic>> historyPushStatus() async {
     try {
       final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('historyPushStatus');
@@ -1225,3 +1253,37 @@ class Native {
   }
 }
 /// github
+
+
+/// Carteira do inDrive: saldo estimado (saldo informado + recargas − taxas das corridas concluídas).
+class InDriveWalletStatus {
+  const InDriveWalletStatus({
+    required this.configured,
+    required this.balance,
+    required this.projected,
+    this.lastRechargeAmount,
+    this.lastRechargeAt,
+  });
+
+  /// O motorista já informou o saldo uma vez (sem isso, nada aparece).
+  final bool configured;
+
+  /// Saldo agora.
+  final double balance;
+
+  /// Saldo depois das corridas do inDrive em andamento.
+  final double projected;
+  final double? lastRechargeAmount;
+  final DateTime? lastRechargeAt;
+
+  factory InDriveWalletStatus.fromMap(Map<dynamic, dynamic> m) {
+    final at = (m['lastRechargeAt'] as num?)?.toInt();
+    return InDriveWalletStatus(
+      configured: m['configured'] == true,
+      balance: (m['balance'] as num?)?.toDouble() ?? 0,
+      projected: (m['projected'] as num?)?.toDouble() ?? 0,
+      lastRechargeAmount: (m['lastRechargeAmount'] as num?)?.toDouble(),
+      lastRechargeAt: at == null || at <= 0 ? null : DateTime.fromMillisecondsSinceEpoch(at),
+    );
+  }
+}

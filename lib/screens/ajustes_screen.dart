@@ -1,3 +1,4 @@
+import 'indrive_wallet_sheet.dart';
 import 'package:flutter/material.dart';
 
 import '../bridge.dart';
@@ -12,7 +13,8 @@ import 'settings_screen.dart';
 /// ou função do app. Cada linha abre uma subpágina (nível 2) dentro da própria aba: a barra de abas continua
 /// visível e o "voltar" do Android volta para a lista.
 class AjustesScreen extends StatefulWidget {
-  const AjustesScreen({super.key, required this.active, this.onNavigate, this.reselect});
+  const AjustesScreen(
+      {super.key, required this.active, this.onNavigate, this.reselect});
 
   final bool active;
 
@@ -106,9 +108,13 @@ class AjustesEntry {
 
   /// Cada palavra buscada precisa ser o começo de alguma palavra da linha ("drive" não acha "inDrive").
   bool matches(String q) {
-    final words = normalizeSearch(q).split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    final words = normalizeSearch(q)
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .toList();
     if (words.isEmpty) return true;
-    final hay = normalizeSearch('$title $group ${subtitle ?? ''} $keywords').split(RegExp(r'[^a-z0-9]+'));
+    final hay = normalizeSearch('$title $group ${subtitle ?? ''} $keywords')
+        .split(RegExp(r'[^a-z0-9]+'));
     return words.every((w) => hay.any((h) => h.startsWith(w)));
   }
 }
@@ -136,11 +142,13 @@ const _modeNames = {
 List<AjustesEntry> ajustesEntries(AppSettings s, {required bool tablet}) {
   String onOff(bool v) => v ? 'Ligado' : 'Desligado';
   final notifHere = tablet ? s.mapNotifTablet : s.mapNotifPhone;
-  Widget settingsPage(SettingsSection section, ValueNotifier<bool> a) => ValueListenableBuilder<bool>(
+  Widget settingsPage(SettingsSection section, ValueNotifier<bool> a) =>
+      ValueListenableBuilder<bool>(
         valueListenable: a,
         builder: (_, on, __) => SettingsScreen(section: section, active: on),
       );
-  Widget homePage(HomeView view, ValueNotifier<bool> a) => ValueListenableBuilder<bool>(
+  Widget homePage(HomeView view, ValueNotifier<bool> a) =>
+      ValueListenableBuilder<bool>(
         valueListenable: a,
         builder: (_, on, __) => HomeScreen(view: view, active: on),
       );
@@ -152,7 +160,8 @@ List<AjustesEntry> ajustesEntries(AppSettings s, {required bool tablet}) {
       color: Neon.cyan,
       title: 'Modo de trabalho e GPS',
       subtitle: _modeNames[s.workMode] ?? s.workMode,
-      keywords: 'celular tablet pareado multimidia android auto waze google maps street view rota conexao '
+      keywords:
+          'celular tablet pareado multimidia android auto waze google maps street view rota conexao '
           'wi-fi wifi bluetooth janela do gps tela dividida sincronizar sincronizacao',
       page: (a) => settingsPage(SettingsSection.aparelhos, a),
     ),
@@ -172,8 +181,18 @@ List<AjustesEntry> ajustesEntries(AppSettings s, {required bool tablet}) {
       color: Neon.lime,
       title: 'Custos do veículo',
       subtitle: 'Custo por km na tarja, no histórico e no Assistente',
-      keywords: 'combustivel gasolina etanol consumo manutencao aluguel seguro custo lucro',
+      keywords:
+          'combustivel gasolina etanol consumo manutencao aluguel seguro custo lucro',
       page: (a) => settingsPage(SettingsSection.veiculo, a),
+    ),
+    AjustesEntry(
+      group: 'Corridas',
+      icon: Icons.account_balance_wallet_rounded,
+      color: Neon.lime,
+      title: 'Carteira do inDrive',
+      subtitle: 'Saldo, recargas e aviso de saldo negativo na tarja',
+      keywords: 'indrive saldo carteira recarga credito taxa servico negativo',
+      action: (ctx) => showInDriveWalletSheet(ctx),
     ),
     AjustesEntry(
       group: 'Corridas',
@@ -194,7 +213,8 @@ List<AjustesEntry> ajustesEntries(AppSettings s, {required bool tablet}) {
         'Prints: ${s.saveScreenshots ? 'ligado' : 'desligado'}',
         if (s.securityCamera) 'câmera gravando',
       ].join(' • '),
-      keywords: 'print captura foto pasta armazenamento galeria camera frontal video gravar seguranca cabine',
+      keywords:
+          'print captura foto pasta armazenamento galeria camera frontal video gravar seguranca cabine',
       page: (a) => homePage(HomeView.captura, a),
     ),
     // ── Dados
@@ -204,7 +224,8 @@ List<AjustesEntry> ajustesEntries(AppSettings s, {required bool tablet}) {
       color: Neon.purple,
       title: 'Backup e restauração',
       subtitle: 'Google Drive, arquivo e mapas para compartilhar',
-      keywords: 'backup restaurar drive google conta salvar arquivo compartilhar mapas outro motorista',
+      keywords:
+          'backup restaurar drive google conta salvar arquivo compartilhar mapas outro motorista',
       page: (a) => homePage(HomeView.backup, a),
     ),
     // ── Aparência
@@ -214,7 +235,8 @@ List<AjustesEntry> ajustesEntries(AppSettings s, {required bool tablet}) {
       color: Neon.magenta,
       title: 'Tema',
       subtitle: Neon.theme.label,
-      keywords: 'tema escuro claro neon cappuccino areia nobre bege sistema cores modo noturno',
+      keywords:
+          'tema escuro claro neon cappuccino areia nobre bege sistema cores modo noturno',
       page: (a) => settingsPage(SettingsSection.aparencia, a),
     ),
     // ── Atalhos (só aparecem na busca): levam a outra aba
@@ -223,7 +245,8 @@ List<AjustesEntry> ajustesEntries(AppSettings s, {required bool tablet}) {
       icon: Icons.traffic_rounded,
       color: Color(0xFF30D158),
       title: 'Parâmetros do semáforo',
-      keywords: 'km hora nota preco limite verde amarelo vermelho bom ruim atencao uber 99 indrive taxa embarque longo',
+      keywords:
+          'km hora nota preco limite verde amarelo vermelho bom ruim atencao uber 99 indrive taxa embarque longo',
       tab: 2,
       segment: 0,
     ),
@@ -232,7 +255,8 @@ List<AjustesEntry> ajustesEntries(AppSettings s, {required bool tablet}) {
       icon: Icons.format_color_fill_rounded,
       color: Color(0xFF30D158),
       title: 'Cores, fonte e formato da tarja',
-      keywords: 'tarja cor fonte tamanho formato aparencia popup sem corridas marcadores',
+      keywords:
+          'tarja cor fonte tamanho formato aparencia popup sem corridas marcadores',
       tab: 2,
       segment: 0,
     ),
@@ -241,7 +265,8 @@ List<AjustesEntry> ajustesEntries(AppSettings s, {required bool tablet}) {
       icon: Icons.map_rounded,
       color: Color(0xFFBF5AF2),
       title: 'Áreas de risco e mapas',
-      keywords: 'mapa contorno area de risco bairro rua logradouro bloquear ia tarja roxa',
+      keywords:
+          'mapa contorno area de risco bairro rua logradouro bloquear ia tarja roxa',
       tab: 2,
       segment: 1,
     ),
@@ -250,7 +275,8 @@ List<AjustesEntry> ajustesEntries(AppSettings s, {required bool tablet}) {
       icon: Icons.receipt_long_rounded,
       color: Color(0xFF0A84FF),
       title: 'Histórico de corridas',
-      keywords: 'historico corridas filtros aceitas concluidas canceladas lancar manual bonus importar',
+      keywords:
+          'historico corridas filtros aceitas concluidas canceladas lancar manual bonus importar',
       tab: 1,
     ),
     const AjustesEntry(
@@ -258,7 +284,8 @@ List<AjustesEntry> ajustesEntries(AppSettings s, {required bool tablet}) {
       icon: Icons.auto_awesome_rounded,
       color: Color(0xFFBF5AF2),
       title: 'Assistente e relatório do turno',
-      keywords: 'ia gemini chave api relatorio ganhos turno faturamento perguntar',
+      keywords:
+          'ia gemini chave api relatorio ganhos turno faturamento perguntar',
       tab: 3,
     ),
     // ── Sobre
@@ -333,7 +360,8 @@ class _AjustesRootState extends State<_AjustesRoot> {
     if (e.page == null) return;
     await Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => AmbientBackground(
-        child: AjustesSubpage(group: e.group, title: e.title, child: e.page!(widget.active)),
+        child: AjustesSubpage(
+            group: e.group, title: e.title, child: e.page!(widget.active)),
       ),
     ));
     _load(); // o subtítulo da linha mostra o valor novo
@@ -353,14 +381,18 @@ class _AjustesRootState extends State<_AjustesRoot> {
         },
         isEmpty: false,
         empty: const SizedBox.shrink(),
-        child: _s == null ? const SizedBox.shrink() : _list(ajustesEntries(_s!, tablet: tablet)),
+        child: _s == null
+            ? const SizedBox.shrink()
+            : _list(ajustesEntries(_s!, tablet: tablet)),
       ),
     );
   }
 
   Widget _list(List<AjustesEntry> all) {
     final searching = _q.trim().isNotEmpty;
-    final shown = searching ? all.where((e) => e.matches(_q)).toList() : all.where((e) => e.tab == null).toList();
+    final shown = searching
+        ? all.where((e) => e.matches(_q)).toList()
+        : all.where((e) => e.tab == null).toList();
     final groups = <String, List<AjustesEntry>>{};
     for (final e in shown) {
       groups.putIfAbsent(e.group, () => []).add(e);
@@ -369,7 +401,8 @@ class _AjustesRootState extends State<_AjustesRoot> {
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       children: [
-        LargeTitle('Ajustes', subtitle: _version.isEmpty ? null : 'Amigão $_version'),
+        LargeTitle('Ajustes',
+            subtitle: _version.isEmpty ? null : 'Amigão $_version'),
         const SizedBox(height: 14),
         TextField(
           controller: _search,
@@ -402,7 +435,10 @@ class _AjustesRootState extends State<_AjustesRoot> {
           for (final g in groups.entries) ...[
             GroupedCard(
               label: g.key,
-              children: [for (final e in g.value) AjustesRow(entry: e, onTap: () => _open(e))],
+              children: [
+                for (final e in g.value)
+                  AjustesRow(entry: e, onTap: () => _open(e))
+              ],
             ),
             const SizedBox(height: 22),
           ],
@@ -423,13 +459,19 @@ class AjustesRow extends StatelessWidget {
         title: entry.title,
         subtitle: entry.subtitle,
         onTap: onTap,
-        trailingIcon: entry.tab != null ? Icons.north_east_rounded : Icons.chevron_right_rounded,
+        trailingIcon: entry.tab != null
+            ? Icons.north_east_rounded
+            : Icons.chevron_right_rounded,
       );
 }
 
 /// Subpágina de Ajustes (nível 2): voltar com alvo de 44 px, título grande e o conteúdo rolável.
 class AjustesSubpage extends StatelessWidget {
-  const AjustesSubpage({super.key, required this.group, required this.title, required this.child});
+  const AjustesSubpage(
+      {super.key,
+      required this.group,
+      required this.title,
+      required this.child});
   final String group;
   final String title;
   final Widget child;

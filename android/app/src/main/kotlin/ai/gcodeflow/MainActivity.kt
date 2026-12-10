@@ -34,6 +34,9 @@ class MainActivity : FlutterActivity() {
         store = Store(this)
         // Ajuste dos marcadores de 09/12 (uma vez): antes de a tela do Semáforo ler as configurações
         try { store.migrateRideMarkers1570() } catch (_: Exception) {}
+        try { store.fixHistory1012() } catch (_: Exception) {}
+        try { store.fixHistory1012b() } catch (_: Exception) {}
+        try { store.fixHistory1012c() } catch (_: Exception) {}
         ScreenshotHelper.ensureFoldersExist(this)
     }
 
@@ -289,6 +292,19 @@ class MainActivity : FlutterActivity() {
 
                 // Histórico em tempo real com o outro aparelho: último envio confirmado e se há algo pendente
                 "historyPushStatus" -> result.success(store.historyPushStatus())
+
+                // Carteira do inDrive: saldo estimado, saldo informado pelo motorista e recargas
+                "inDriveWallet" -> result.success(store.inDriveWalletStatus())
+                "setInDriveBalance" -> {
+                    val v = call.argument<Double>("amount")
+                    if (v == null) result.error("ARG", "amount", null)
+                    else { store.setInDriveBalance(v); result.success(store.inDriveWalletStatus()) }
+                }
+                "addInDriveRecharge" -> {
+                    val v = call.argument<Double>("amount")
+                    if (v == null || v <= 0.0) result.error("ARG", "amount", null)
+                    else { store.addInDriveRecharge(v); result.success(store.inDriveWalletStatus()) }
+                }
 
                 "rideMarkerDefaults" -> result.success(RideMarkers.DEFAULT_JSON)
 

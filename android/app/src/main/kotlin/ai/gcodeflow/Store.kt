@@ -921,6 +921,64 @@ class Store(context: Context) {
         }
 
         /**
+         * Corrida iniciada em [startAt] por botão que sumiu, mas o botão de início voltou à tela: o início era falso
+         * (10/12 06:40 Uber: toque no nome da passageira abriu o chat e o "Iniciar Priority" sumiu). Só se ainda não
+         * terminou e nenhuma corrida da plataforma foi aceita depois dela. Pura, para teste.
+         */
+        fun falseStartIn(arr: JSONArray, source: String, startAt: Long): JSONObject? {
+            fun done(o: JSONObject, k: String) = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
+            var newerAccepted = false
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                if (!o.optString("source", "").equals(source, ignoreCase = true) || !o.optBoolean("accepted", false)) continue
+                if (done(o, "tripStartedAt") && o.optLong("tripStartedAt") == startAt) {
+                    if (newerAccepted || done(o, "tripEndedAt") || done(o, "canceledAt")) return null
+                    return o
+                }
+                newerAccepted = true // histórico do mais novo ao mais antigo: esta foi aceita depois da procurada
+            }
+            return null
+        }
+
+        /**
+         * A oferta lida em [offerAt] é a da corrida ACEITA (card da mesma hora, aceito depois da leitura e não encerrado)?
+         * Então um aviso de cancelamento logo depois é dela, não de outro pedido da lista. Pura, para teste.
+         */
+        fun acceptedFromOfferIn(arr: JSONArray, source: String, offerAt: Long): Boolean {
+            fun done(o: JSONObject, k: String) = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                if (!o.optString("source", "").equals(source, ignoreCase = true) || !o.optBoolean("accepted", false)) continue
+                if (kotlin.math.abs(o.optLong("time", 0L) - offerAt) > 15_000L) continue
+                if (done(o, "tripEndedAt") || done(o, "canceledAt")) continue
+                if (o.optLong("acceptedAt", 0L) >= offerAt - 1_000L) return true
+            }
+            return false
+        }
+
+        /** Corrida desta plataforma encerrada há até [windowMs] antes de [atMs] (fim falso a desfazer). Pura, para teste. */
+        fun falseEndIn(arr: JSONArray, source: String, atMs: Long, windowMs: Long = 20_000L): JSONObject? {
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                if (!o.optString("source", "").equals(source, ignoreCase = true) || !o.optBoolean("accepted", false)) continue
+                if (!o.isNull("canceledAt") && o.optLong("canceledAt", 0L) > 0L) continue
+                val end = if (o.isNull("tripEndedAt")) 0L else o.optLong("tripEndedAt", 0L)
+                if (end > 0L && atMs - end in 0L..windowMs) return o
+            }
+            return null
+        }
+
+        /** Card encadeado tocado vale por até 90 min (a corrida em andamento termina e a encadeada é aceita antes disso). */
+        const val CHAINED_TAP_TTL_MS = 90 * 60_000L
+
+        /** O toque guardado em [tapAt] ainda vale em [now]? Pura, para teste. */
+        fun chainedTapFresh(tapAt: Long, now: Long): Boolean = tapAt > 0L && now - tapAt in 0L..CHAINED_TAP_TTL_MS
+
+        /** Hora do aceite marcado à mão: a da leitura da oferta (o relógio do card). Pura, para teste. */
+        fun manualAcceptAt(card: JSONObject, now: Long = System.currentTimeMillis()): Long =
+            card.optLong("time", 0L).takeIf { it > 0L } ?: now
+
+        /**
          * Aceite visto SEM oferta lida com corrida aceita em andamento: é de OUTRA corrida (encadeada)? Só se a aceita
          * mais recente já está INICIADA (passageiro a bordo) há [minStartedMs] ou mais — no embarque, a tela de aceite
          * é da própria corrida (e logo no início ela ainda pode estar na tela). Pura, para teste.
@@ -1066,6 +1124,9 @@ class Store(context: Context) {
                 if (passenger != null && samePassenger(open.optString("passengerName", ""), passenger)) return null to null
                 // Início visto há menos de 2 min: é a mesma corrida (toque repetido / confirmação), não a seguinte
                 if (atMs - open.optLong("tripStartedAt") < 2 * 60_000L) return null to null
+                // Sem corrida aceita à espera e sem PIN de outro passageiro, não há "seguinte": o toque é da corrida
+                // aberta (10/12 inDrive R$ 23: "Estou aqui" de verdade às 13:48 encerrava a corrida iniciada por engano)
+                if (target == null && passenger == null) return null to null
                 return target to open
             }
             return target to null
@@ -1825,8 +1886,9 @@ class Store(context: Context) {
     }
 
     /**
-     * 99 com corrida em andamento: card da oferta encadeada tocado (aceite). Fica guardado, sem prazo, até a próxima
-     * corrida aceita sem oferta usá-lo ("Chegue antes de", PIN, "Finalizar corrida"); outro toque em card o substitui.
+     * 99 com corrida em andamento: card da oferta encadeada tocado (aceite). Fica guardado, por até
+     * [CHAINED_TAP_TTL_MS], até a próxima corrida aceita sem oferta usá-lo ("Chegue antes de", PIN, "Finalizar
+     * corrida"); outro toque em card o substitui.
      */
     @Synchronized
     fun setChainedTap99(offer: Offer, offerAt: Long, tapAt: Long) {
@@ -1837,8 +1899,19 @@ class Store(context: Context) {
         prefs.edit().putString(KEY_CHAINED_TAP_99, o.toString()).apply()
     }
 
+    /**
+     * Card encadeado guardado, se ainda vale. Velho demais (ver [chainedTapFresh]) é descartado: em 10/12 um toque
+     * de 09/12 14:33 (R$ 11,50) ficou guardado, travou o aceite da oferta lida R$ 12,00 e virou card falso de ontem.
+     */
     @Synchronized
-    fun chainedTap99(): JSONObject? = prefs.getString(KEY_CHAINED_TAP_99, null)?.let { try { JSONObject(it) } catch (_: Exception) { null } }
+    fun chainedTap99(now: Long = System.currentTimeMillis()): JSONObject? {
+        val b = prefs.getString(KEY_CHAINED_TAP_99, null)?.let { try { JSONObject(it) } catch (_: Exception) { null } } ?: return null
+        if (chainedTapFresh(b.optLong("tapAt", 0L), now)) return b
+        clearChainedTap99()
+        DiagLog.log("99-TOQUE", "card tocado às ${formatDateTime(b.optLong("tapAt", 0L))} (R$ ${b.optDouble("price", 0.0)}) " +
+            "guardado há mais de ${CHAINED_TAP_TTL_MS / 60_000L} min: descartado")
+        return null
+    }
 
     private fun clearChainedTap99() { prefs.edit().remove(KEY_CHAINED_TAP_99).apply() }
 
@@ -2000,6 +2073,96 @@ class Store(context: Context) {
         prefs.edit().putBoolean("markers_mig_1570", true).apply()
         DiagLog.log("MARCADOR", if (next != null) "marcadores ajustados (09/12): 99 início pelo PIN, 99 fim quando o botão some, " +
             "inDrive avaliação sem título, Uber Comfort" else "ajuste dos marcadores de 09/12: nada a mudar")
+    }
+
+    /**
+     * Correção do histórico autorizada pelo motorista em 10/12, uma vez por aparelho (só age se os cards ainda estão como
+     * os erros deixaram; o que veio corrigido do outro aparelho fica como está):
+     * - inDrive Gabrielly R$ 25: apaga o card duplicado das 13:29 e acerta o das 13:15 (início 13:21:47, fim 13:32:34);
+     * - 99: apaga o card falso de 09/12 14:33:50 (R$ 11,50, toque guardado que travou o aceite de 10/12).
+     * Grava pelos caminhos normais (excluir/editar), que sincronizam com o outro aparelho.
+     */
+    @Synchronized
+    fun fixHistory1012() {
+        if (prefs.getBoolean("history_fix_1012", false)) return
+        prefs.edit().putBoolean("history_fix_1012", true).apply()
+        val dup = 1796920165825L; val real = 1796919306327L; val fake99 = 1796837630178L
+        val startAt = 1796919707471L; val endAt = 1796920354275L
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        fun card(t: Long): JSONObject? = (0 until arr.length()).map { arr.getJSONObject(it) }.firstOrNull { it.optLong("time") == t }
+        val del = ArrayList<Long>()
+        card(dup)?.takeIf { it.optString("source") == "inDrive" && it.optDouble("price") == 25.0 }?.let { del.add(dup) }
+        card(fake99)?.takeIf { it.optString("source") == "99" && it.optDouble("price") == 11.5 && it.isNull("tripEndedAt") }?.let { del.add(fake99) }
+        val fixReal = card(real)?.let { it.optString("source") == "inDrive" && it.optLong("tripEndedAt") == startAt } == true
+        val gone = if (del.isNotEmpty()) deleteHistoryItems(del) else 0
+        if (fixReal) updateHistoryItem(real, mapOf("tripStartedAt" to startAt, "tripEndedAt" to endAt))
+        DiagLog.log("HISTORICO", "correção autorizada de 10/12: $gone card(s) apagado(s)" +
+            (if (fixReal) "; inDrive R$ 25 das 13:15 com início 13:21:47 e fim 13:32:34" else "; card das 13:15 já estava certo"))
+    }
+
+    /**
+     * 3ª correção autorizada em 10/12: Uber R$ 17,08 (Bruna, 06:38) com início real às 06:45:11 e fim às 06:58:24 (o
+     * início 06:40:11 era o toque que abriu o chat). Uma vez por aparelho, só se o card ainda está com o fim 06:52.
+     */
+    @Synchronized
+    fun fixHistory1012c() {
+        if (prefs.getBoolean("history_fix_1012c", false)) return
+        prefs.edit().putBoolean("history_fix_1012c", true).apply()
+        val t = 1796895506274L
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        val o = (0 until arr.length()).map { arr.getJSONObject(it) }.firstOrNull { it.optLong("time") == t }
+        if (o == null || o.optString("source") != "Uber" || o.optLong("tripEndedAt") != 1796896320000L) {
+            DiagLog.log("HISTORICO", "correção autorizada de 10/12 (Uber R$ 17,08): card já estava certo")
+            return
+        }
+        updateHistoryItem(t, mapOf("tripStartedAt" to 1796895911000L, "tripEndedAt" to 1796896704000L))
+        val arr2 = JSONArray(prefs.getString("history", "[]"))
+        (0 until arr2.length()).map { arr2.getJSONObject(it) }.firstOrNull { it.optLong("time") == t }?.let { c ->
+            c.put("tripStartedVia", "editado").put("tripEndedVia", "editado")
+            val elapsed = ((1796896704000L - c.optLong("acceptedAt", t)) / 60_000L).toInt().coerceAtLeast(1)
+            val total = c.optInt("totalMin", 0)
+            c.put("actualDurationMin", elapsed).put("durationDiffMin", elapsed - total)
+                .put("durationArrow", when { elapsed < total -> "UP"; elapsed > total -> "DOWN"; else -> "EQUAL" })
+            saveHistory(arr2)
+        }
+        DiagLog.log("HISTORICO", "correção autorizada de 10/12: Uber R$ 17,08 das 06:38 com início 06:45:11 e fim 06:58:24")
+    }
+
+    /** Desfaz o início falso (ver [falseStartIn]); a chegada fica. Retorna o "time" do card ou null. */
+    @Synchronized
+    fun undoFalseStart(source: String, startAt: Long): Long? {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        val o = falseStartIn(arr, source, startAt) ?: return null
+        o.put("tripStartedAt", JSONObject.NULL).put("tripStartedAtText", JSONObject.NULL).put("tripStartedVia", JSONObject.NULL)
+        saveHistory(arr)
+        return o.optLong("time")
+    }
+
+    fun isAcceptedFromOffer(source: String, offerAt: Long): Boolean =
+        acceptedFromOfferIn(JSONArray(prefs.getString("history", "[]")), source, offerAt)
+
+    /**
+     * 2ª correção autorizada em 10/12: inDrive R$ 16,50 (Gisele, 15:27) foi CANCELADA pelo motorista às 15:27:53 (o
+     * aviso foi ignorado; chegada/início 15:27:32 e fim 15:35:12 eram falsos). Uma vez por aparelho, só se o card
+     * ainda está como o erro deixou.
+     */
+    @Synchronized
+    fun fixHistory1012b() {
+        if (prefs.getBoolean("history_fix_1012b", false)) return
+        prefs.edit().putBoolean("history_fix_1012b", true).apply()
+        val t = 1796927237752L; val falseEnd = 1796927713522L; val canceledAt = 1796927273214L
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        val o = (0 until arr.length()).map { arr.getJSONObject(it) }.firstOrNull { it.optLong("time") == t }
+        if (o == null || o.optString("source") != "inDrive" || o.optLong("tripEndedAt") != falseEnd) {
+            DiagLog.log("HISTORICO", "correção autorizada de 10/12 (R$ 16,50): card já estava certo")
+            return
+        }
+        for (k in listOf("arrivedAt", "tripStartedAt", "tripEndedAt")) o.put(k, JSONObject.NULL).put(k + "Text", JSONObject.NULL)
+        for (k in listOf("arrivedVia", "tripStartedVia", "actualDurationMin", "durationDiffMin", "durationArrow")) o.put(k, JSONObject.NULL)
+        o.put("canceledAt", canceledAt).put("canceledAtText", formatDateTime(canceledAt)).put("canceledBy", "motorista")
+        o.put("edited", true)
+        saveHistory(arr)
+        DiagLog.log("HISTORICO", "correção autorizada de 10/12: inDrive R$ 16,50 das 15:27 cancelada pelo motorista às 15:27:53")
     }
 
     /** Nome do passageiro da aceita mais recente da plataforma (null se não houver). */
@@ -2512,6 +2675,23 @@ class Store(context: Context) {
         return true
     }
 
+    /**
+     * inDrive: o clique em "Iniciar viagem" chega com o texto do botão SEGUINTE ("Viagem concluída") e encerrava a
+     * corrida (10/12 13:21 R$ 25: concluída no embarque; a tela de aceite depois virou um 2º card de R$ 25). Se a tela
+     * "Aperte o cinto" aparece até 20 s depois do fim, o toque foi o INÍCIO: reabre a corrida, iniciada na hora do toque.
+     * Retorna o "time" do card reaberto.
+     */
+    @Synchronized
+    fun reopenFalseEndAsStart(source: String, atMs: Long): Long? {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        val o = falseEndIn(arr, source, atMs) ?: return null
+        val endAt = o.optLong("tripEndedAt")
+        o.put("tripStartedAt", endAt).put("tripStartedAtText", formatDateTime(endAt)).put("tripStartedVia", "toque (era o início)")
+        for (k in listOf("tripEndedAt", "tripEndedAtText", "actualDurationMin", "durationDiffMin", "durationArrow")) o.put(k, JSONObject.NULL)
+        saveHistory(arr)
+        return o.optLong("time")
+    }
+
     @Synchronized
     fun toggleAccepted(time: Long): Boolean {
         val arr = JSONArray(prefs.getString("history", "[]"))
@@ -2524,9 +2704,10 @@ class Store(context: Context) {
                 o.put("accepted", newStatus)
                 if (newStatus) {
                     if (o.isNull("acceptedAt") || o.optLong("acceptedAt", 0L) == 0L) {
-                        val now = System.currentTimeMillis()
-                        o.put("acceptedAt", now)
-                        o.put("acceptedAtText", formatDateTime(now))
+                        // Aceite à mão: vale a hora da leitura da oferta (relógio do card), não a hora do toque longo
+                        val at = manualAcceptAt(o)
+                        o.put("acceptedAt", at)
+                        o.put("acceptedAtText", formatDateTime(at))
                         o.put("acceptedVia", "manual")
                     }
                 } else {
@@ -3207,12 +3388,73 @@ class Store(context: Context) {
         }
     }
 
+    // ------------------------------------------------- carteira do inDrive (saldo pré-pago)
+
+    fun inDriveWallet(): JSONObject = InDriveWallet.parse(prefs.getString("indrive_wallet", null))
+
+    private fun historyArray(): JSONArray = try { JSONArray(prefs.getString("history", "[]")) } catch (_: Exception) { JSONArray() }
+
+    /** O motorista informa o saldo que a carteira do inDrive mostra agora (primeira vez ou correção). */
+    @Synchronized
+    fun setInDriveBalance(amount: Double): JSONObject {
+        val w = InDriveWallet.withBase(inDriveWallet(), amount, System.currentTimeMillis())
+        prefs.edit().putString("indrive_wallet", w.toString()).apply()
+        try { LinkManager.pushInDriveWallet(appContext, w) } catch (_: Exception) {}
+        return w
+    }
+
+    /** Recarga feita na carteira do inDrive: soma ao saldo na hora. */
+    @Synchronized
+    fun addInDriveRecharge(amount: Double): JSONObject {
+        val w = InDriveWallet.withRecharge(inDriveWallet(), amount, System.currentTimeMillis())
+        prefs.edit().putString("indrive_wallet", w.toString()).apply()
+        try { LinkManager.pushInDriveWallet(appContext, w) } catch (_: Exception) {}
+        return w
+    }
+
+    /** Carteira vinda do outro aparelho (junção sem conflito: ver [InDriveWallet.merge]). Retorna true se mudou. */
+    @Synchronized
+    fun mergeInDriveWallet(incoming: JSONObject): Boolean {
+        val before = inDriveWallet()
+        val merged = InDriveWallet.merge(before, incoming)
+        if (merged.toString() == before.toString()) return false
+        prefs.edit().putString("indrive_wallet", merged.toString()).apply()
+        return true
+    }
+
+    /** Saldo depois das corridas em andamento e de mais uma de taxa [extraFee]; null se a carteira não foi configurada. */
+    fun inDriveProjected(extraFee: Double = 0.0): Double? {
+        val w = inDriveWallet()
+        if (!InDriveWallet.configured(w)) return null
+        return InDriveWallet.projected(w, historyArray(), settings().inDriveFeePct, System.currentTimeMillis(), extraFee)
+    }
+
+    /** Para o app: saldo agora, saldo após as corridas em andamento e a última recarga. */
+    fun inDriveWalletStatus(): Map<String, Any?> {
+        val w = inDriveWallet()
+        val hist = historyArray()
+        val pct = settings().inDriveFeePct
+        val now = System.currentTimeMillis()
+        val rs = w.optJSONArray("recharges") ?: JSONArray()
+        val last = (0 until rs.length()).mapNotNull { rs.optJSONObject(it) }.maxByOrNull { it.optLong("id") }
+        return mapOf(
+            "configured" to InDriveWallet.configured(w),
+            "balance" to InDriveWallet.balance(w, hist, pct),
+            "projected" to InDriveWallet.projected(w, hist, pct, now),
+            "baseAt" to w.optLong("baseAt", 0L),
+            "lastRechargeAmount" to last?.optDouble("amount"),
+            "lastRechargeAt" to last?.optLong("id"),
+        )
+    }
+
     // ------------------------------------------------- configurações compartilhadas (sincronização e backup)
 
     /** Configurações iguais nos dois aparelhos (sem os ajustes próprios de cada um). */
     fun sharedSettingsJson(): JSONObject {
         val o = JSONObject(prefs.getString("settings_v2", null) ?: settings().toJson())
         DEVICE_SETTING_KEYS.forEach { o.remove(it) }
+        // Carteira do inDrive: viaja junto, mas é juntada à parte (não depende do horário das configurações)
+        o.put("inDriveWallet", inDriveWallet())
         return o
     }
 
@@ -3224,18 +3466,22 @@ class Store(context: Context) {
      * Só aplica se [at] for mais recente que as daqui. Retorna true se mudou algo.
      */
     @Synchronized
-    fun applySharedSettings(incoming: JSONObject, at: Long): Boolean {
+    fun applySharedSettings(incomingRaw: JSONObject, at: Long): Boolean {
+        val incoming = JSONObject(incomingRaw.toString())
+        val walletChanged = incoming.optJSONObject("inDriveWallet")?.let { mergeInDriveWallet(it) } ?: false
+        incoming.remove("inDriveWallet")
+        if (incoming.length() == 0) return walletChanged
         val newer = at > sharedSettingsAt()
         val local = JSONObject(prefs.getString("settings_v2", null) ?: settings().toJson())
         val changed = mergeSharedSettings(local, incoming, newer)
-        if (!changed && !newer) return false
+        if (!changed && !newer) return walletChanged
         val s = Settings.fromJson(local.toString())
         sharedCachedSettings = s
         prefs.edit().putString("settings_v2", s.toJson())
             .apply { if (newer) putLong("shared_settings_at", at) }
             .apply()
         OfferAccessibilityService.instance?.notifySettingsChanged(s)
-        return changed
+        return changed || walletChanged
     }
 
     /** Junta prompts salvos (sem repetir). Retorna quantos entraram. */
