@@ -532,14 +532,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       context,
       title: 'Última corrida lida',
       actions: [
-        if (!item.accepted)
-          SheetAction(
-            value: 'toggle',
-            label: 'Marcar como corrida aceita',
-            subtitle: 'Aceite às ${item.readHhmm}, hora da leitura',
-            icon: Icons.check_circle_outline,
-            color: Neon.okGreen,
-          ),
+        SheetAction(
+          value: 'toggle',
+          label: item.accepted ? 'Desmarcar corrida aceita' : 'Marcar como corrida aceita',
+          subtitle: item.accepted
+              ? 'Tira o aceite, a chegada, o início e o fim'
+              : 'Aceite às ${item.readHhmm}, hora da leitura',
+          icon: item.accepted ? Icons.check_circle : Icons.check_circle_outline,
+          color: Neon.okGreen,
+        ),
         const SheetAction(
           value: 'delete',
           label: 'Excluir corrida',
@@ -620,6 +621,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.check_circle_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'Toque Longo Desmarca a Corrida Aceita (v1.5.94)',
+                  description:
+                      'Numa corrida aceita, o toque longo volta a oferecer "Desmarcar corrida aceita": tira o aceite, a '
+                      'chegada, o início e o fim, e a corrida sai das concluídas e dos ganhos.',
+                ),
+                _whatsNewItem(
                   icon: Icons.fact_check_rounded,
                   iconColor: Neon.okGreen,
                   title: 'Corrida da Uber das 06:38 Corrigida (v1.5.93)',
@@ -632,8 +641,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   iconColor: Neon.okGreen,
                   title: 'Toque Longo Mais Enxuto e Início Falso Desfeito (v1.5.92)',
                   description:
-                      'No toque longo do card saíram "Desmarcar corrida aceita" (use "Editar corrida" e apague a hora do '
-                      'aceite), o GPS do embarque e do destino e o Street View, que já estão no próprio card. Na Uber e '
+                      'No toque longo do card saíram o GPS do embarque e do destino e o Street View, que já estão no '
+                      'próprio card. Na Uber e '
                       'no inDrive, um toque que abre outra tela (como o chat com o passageiro) escondia o botão '
                       '"Iniciar" e virava embarque falso; agora, se o botão de início volta à tela, esse início é desfeito.',
                 ),

@@ -856,13 +856,17 @@ class _HistoryScreenState extends State<HistoryScreen> {
           'R\$ ${item.price.toStringAsFixed(2).replaceAll('.', ',')}',
       ].where((t) => t.isNotEmpty).join(' · '),
       actions: [
-        // Desmarcar o aceite fica no "Editar corrida" (apagar a hora do aceite): no menu, só marcar
-        if (!item.isBonus && !item.accepted)
+        if (!item.isBonus)
           SheetAction(
             value: 'toggle',
-            label: 'Marcar como corrida aceita',
-            subtitle: 'Aceite às ${item.readHhmm}, hora da leitura',
-            icon: Icons.check_circle_outline,
+            label: item.accepted
+                ? 'Desmarcar corrida aceita'
+                : 'Marcar como corrida aceita',
+            subtitle: item.accepted
+                ? 'Tira o aceite, a chegada, o início e o fim'
+                : 'Aceite às ${item.readHhmm}, hora da leitura',
+            icon:
+                item.accepted ? Icons.check_circle : Icons.check_circle_outline,
             color: Neon.okGreen,
           ),
         SheetAction(
