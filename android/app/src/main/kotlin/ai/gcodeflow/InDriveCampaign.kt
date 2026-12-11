@@ -1,0 +1,65 @@
+package ai.gcodeflow
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+
+/**
+ * Campanha do inDrive por período: N corridas concluídas entre o dia [Config.start] e o dia [Config.end] rendem um
+ * bônus fixo, creditado na carteira no dia seguinte ao fim (ex.: 9 corridas em 10 e 11/12 → R$ 36 em 12/12). Fora do
+ * período nada aparece (como se não existisse); no dia seguinte, se a meta foi batida, o bônus entra na carteira.
+ * Funções puras, para teste.
+ */
+object InDriveCampaign {
+    data class Config(val start: String, val end: String, val rides: Int, val bonus: Double, val updatedAt: Long)
+
+    private fun fmt() = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    fun dayOf(ms: Long): String = fmt().format(java.util.Date(ms))
+
+    fun parse(raw: String?): Config? {
+        if (raw.isNullOrBlank()) return null
+        return try {
+            val o = JSONObject(raw)
+            val c = Config(o.optString("start", ""), o.optString("end", ""), o.optInt("rides", 0),
+                o.optDouble("bonus", 0.0), o.optLong("updatedAt", 0L))
+            if (c.start.isBlank() || c.end.isBlank() || c.rides <= 0) null else c
+        } catch (_: Exception) { null }
+    }
+
+    fun toJson(c: Config): JSONObject = JSONObject().put("start", c.start).put("end", c.end)
+        .put("rides", c.rides).put("bonus", c.bonus).put("updatedAt", c.updatedAt)
+
+    /** Dentro do período (inclusive). */
+    fun active(c: Config?, now: Long): Boolean = c != null && dayOf(now) in c.start..c.end
+
+    /** Início do dia seguinte ao fim: quando o bônus entra na carteira (e id da "recarga" do bônus). */
+    fun creditAt(c: Config): Long {
+        val d = fmt().parse(c.end) ?: return Long.MAX_VALUE
+        return Calendar.getInstance().apply { time = d; add(Calendar.DAY_OF_MONTH, 1) }.timeInMillis
+    }
+
+    private fun t(o: JSONObject, k: String) = if (o.has(k) && !o.isNull(k)) o.optLong(k, 0L) else 0L
+
+    /** Corridas do inDrive concluídas no período, na ordem em que terminaram ("time" de cada card). */
+    fun concludedTimes(c: Config, arr: JSONArray): List<Long> {
+        val out = ArrayList<Pair<Long, Long>>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (!o.optString("source", "").equals("inDrive", ignoreCase = true) || !o.optBoolean("accepted", false)) continue
+            if (o.optString("entryType", "offer") == "bonus") continue
+            val end = t(o, "tripEndedAt")
+            if (end <= 0L || t(o, "tripStartedAt") <= 0L || t(o, "canceledAt") > 0L) continue
+            if (dayOf(end) !in c.start..c.end) continue
+            out.add(end to o.optLong("time"))
+        }
+        return out.sortedBy { it.first }.map { it.second }
+    }
+
+    fun done(c: Config, arr: JSONArray): Int = concludedTimes(c, arr).size
+
+    /** Meta batida e o dia seguinte já chegou: o bônus deve estar na carteira. */
+    fun dueCredit(c: Config?, arr: JSONArray, now: Long): Boolean =
+        c != null && c.bonus > 0.0 && now >= creditAt(c) && done(c, arr) >= c.rides
+}
