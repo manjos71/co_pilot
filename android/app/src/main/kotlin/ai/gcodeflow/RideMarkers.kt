@@ -91,25 +91,35 @@ object RideMarkers {
     /** Uber: "Encerrar" já cobre "Encerrar <categoria>"; o resto deixa explícito. */
     private val UBER_END_ALTS = listOf("Encerrar", "Finalizar viagem", "Encerrar priority", "Coletar pagamento", "Encerrar Comfort")
     private val START_99_ALTS = listOf("Iniciar com PIN", "Digite o PIN") + CATEGORIES_99.map { "Iniciar $it" }
+    /**
+     * 99 (11/12): na espera do embarque o botão "Iniciar corrida" (ou "Iniciar com PIN", e depois a tela "Digite o PIN")
+     * fica na tela e some quando a viagem começa — 1 a 2 s antes do "Carregando…" da navegação. Aparecer na tela marcava
+     * o início na CHEGADA (09/12: 20 s a 1 min antes; 11/12 12:18: 6 min antes de a passageira cancelar).
+     */
+    private val START_99_BUTTONS = listOf("Iniciar corrida", "Iniciar com PIN", "Digite o PIN") + CATEGORIES_99.map { "Iniciar $it" }
+    /** 99: tela do PIN — o motorista já tocou em "Iniciar com PIN" (segundos antes do início). */
+    private const val PIN_99 = "Digite o PIN"
+    /** 99: tela de avaliação logo depois do fim ("Como foi sua corrida com Isac?", "Avaliar como anônimo"). */
+    private const val RATE_99 = "Avaliar como anônimo ou Como foi sua corrida"
     private val END_99_ALTS = listOf("Finalizar corrida", "Cobrar pagamento") + CATEGORIES_99.map { "Finalizar $it" }
 
     /**
-     * Padrão = marcadores ajustados pelo motorista na prática (09/12), com: 99 início só pelo PIN ("Cheguei no embarque"
-     * aparece ainda na aproximação e marcava o início cedo), 99 fim quando o botão SOME (aparece antes do fim real e
-     * volta a aparecer — fechava a corrida errada), inDrive fim também pela avaliação sem título ("Comentários" +
-     * "Enviar", 12:56), Uber Comfort ("Iniciar Comfort"/"Encerrar Comfort") e dinheiro ("Coletar pagamento"), e os botões
-     * das categorias conhecidas da Uber e da 99 (Black, Plus, Electric…).
+     * Padrão = marcadores ajustados pelo motorista na prática (09/12), com: 99 início quando o botão da espera SOME
+     * (11/12; "Cheguei no embarque" e "Iniciar com PIN" aparecem na chegada e marcavam o início cedo), 99 fim quando o
+     * botão SOME (aparece antes do fim real e volta a aparecer — fechava a corrida errada) ou pela tela de avaliação,
+     * inDrive fim também pela avaliação sem título ("Comentários" + "Enviar", 12:56), Uber Comfort ("Iniciar Comfort"/
+     * "Encerrar Comfort") e dinheiro ("Coletar pagamento"), e os botões das categorias conhecidas da Uber e da 99.
      */
     val DEFAULTS = Config(mapOf(
         "99" to mapOf(
             Stage.ACEITE to listOf(t("Corrida aceita ou Chegue antes de"), t("Escolher", kind = Kind.TOQUE)),
             Stage.INICIO to listOf(
-                t(START_99_ALTS.joinToString(" ou "), Zone.INFERIOR),
-                t("Se precisar, contate o passageiro + nota do passageiro", Zone.INFERIOR),
+                t(START_99_BUTTONS.joinToString(" ou "), Zone.INFERIOR, Kind.SOME),
+                t(PIN_99),
             ),
             Stage.FIM to listOf(
                 t(END_99_ALTS.joinToString(" ou "), Zone.INFERIOR, Kind.SOME),
-                t("Avaliar como anônimo", Zone.INFERIOR, Kind.TOQUE),
+                t(RATE_99),
             ),
         ),
         "Uber" to mapOf(
@@ -173,6 +183,45 @@ object RideMarkers {
         }
         test("Uber", Stage.FIM, 0)?.let { t ->
             if (has(t.optString("expr", ""), "Encerrar")) addAlts(t, *UBER_END_ALTS.toTypedArray())
+        }
+        return if (changed) o.toString() else null
+    }
+
+    /**
+     * Ajuste da 99 combinado em 11/12 ("se algum marcador não estiver funcionando, pode alterá-lo"), aplicado UMA vez aos
+     * marcadores salvos, só nos testes que estão como o motorista deixou:
+     * - início 1º: "Cheguei no embarque" e "Iniciar com PIN" aparecem na CHEGADA (12:18 marcou o início 6 min antes de a
+     *   passageira cancelar; 09/12, 20 s a 1 min antes) → o botão da espera que SOME da tela quando a viagem começa;
+     * - início 2º: "Se precisar, contate o passageiro" é da espera no embarque e nunca casou (o OCR quebra a frase) →
+     *   a tela do PIN;
+     * - fim 2º: "Avaliar como anônimo" por toque nunca dispara (a 99 é lida por imagem) → aparece na tela (12:04 de
+     *   11/12: o fim que o 1º perdeu).
+     * Retorna o JSON novo, ou null se nada mudou. Pura, para teste.
+     */
+    fun migrate1112(json: String?): String? {
+        if (json.isNullOrBlank()) return null // sem marcadores salvos: valem os padrões (já atualizados)
+        val o = try { JSONObject(json) } catch (_: Exception) { return null }
+        var changed = false
+        fun test(p: String, s: Stage, i: Int): JSONObject? = o.optJSONObject(p)?.optJSONArray(s.key)?.optJSONObject(i)
+        fun alts(e: String) = e.trim().split(orRe).map { it.trim() }.filter { it.isNotEmpty() }
+        fun has(e: String, a: String) = alts(e).any { normalize(it) == normalize(a) }
+        fun set(t: JSONObject, expr: String, zone: Zone, kind: Kind) {
+            if (t.optString("expr", "") == expr && Zone.of(t.optString("zone")) == zone && Kind.of(t.optString("kind")) == kind) return
+            t.put("expr", expr).put("zone", zone.key).put("kind", kind.key)
+            changed = true
+        }
+        test("99", Stage.INICIO, 0)?.let { t ->
+            val e = t.optString("expr", "")
+            if (has(e, "Cheguei no embarque") || has(e, "Iniciar com PIN") || has(e, "Digite o PIN")) {
+                set(t, START_99_BUTTONS.joinToString(" ou "), Zone.INFERIOR, Kind.SOME)
+            }
+        }
+        test("99", Stage.INICIO, 1)?.let { t ->
+            val e = t.optString("expr", "")
+            if (e.isBlank() || normalize(e).contains("contate o passageiro")) set(t, PIN_99, Zone.QUALQUER, Kind.TELA)
+        }
+        test("99", Stage.FIM, 1)?.let { t ->
+            if (has(t.optString("expr", ""), "Avaliar como anônimo")) set(t, RATE_99, Zone.QUALQUER, Kind.TELA)
         }
         return if (changed) o.toString() else null
     }
@@ -293,6 +342,27 @@ object RideMarkers {
 
     // ---------- Estado ----------
 
+    /**
+     * 99, depois do botão "Iniciar corrida" sumir: a viagem começou? Exige a navegação ("km/h", "A Ir"), que também aparece
+     * na ida e na espera do embarque — por isso sem nada da espera na tela. "Carregando…" com a navegação vale mesmo com o
+     * aviso da espera ainda lá (11/12: 08:37:23, 08:49:09, 11:34:12, 11:57:57 e 12:34:05, sempre 1 a 2 s depois do último
+     * quadro com o botão). Chat, ligação, aviso do passageiro e o "Carregando…" do chat (12:22, sem navegação; a
+     * passageira cancelou às 12:24) só cobrem o botão. Pura, para teste.
+     */
+    fun after99Start(texts: List<String>): Boolean {
+        val j = texts.joinToString(" | ").lowercase()
+        val navigating = j.contains("km/h") || texts.any { it.trim().lowercase().let { t -> t == "a ir" || t.startsWith("a ir ") } }
+        if (!navigating) return false
+        if (j.contains("carregando")) return true
+        return WAITING_99.none { j.contains(it) }
+    }
+
+    /** Textos da espera no embarque da 99 (e do que cobre o botão nela: chat, ligação, cancelamento, busca). */
+    private val WAITING_99 = listOf(
+        "aguarde", "contate o", "passaremos a cobrar", "taxa de espera", "sua mensagem", "frase r", "desligar",
+        "aguardando passageiro", "cheguei no", "chegue antes", "cancel", "buscando", "conectar", "solicita",
+    )
+
     /** "Aparece na tela": marca só quando o texto surge (não visto nos últimos [holdMs]); a mesma tela parada não repete. */
     class Edge(private val holdMs: Long = 30_000L) {
         private val last = HashMap<String, Long>()
@@ -308,17 +378,20 @@ object RideMarkers {
      * "Some da tela": o texto estava na tela e sumiu. Retorna o último instante em que foi visto, quando o sumiço se
      * confirma: [known] = a tela atual é um estado conhecido (true confirma, false espera); null = sem regra de estado,
      * confirma com 2 leituras seguidas sem o texto, a 1 s ou mais uma da outra. Visto há mais de [maxAgeMs]: esquece.
+     * [minSeen]: leituras mínimas com o texto — um quadro solto não é o botão (11/12 08:44: o aviso "Corrida em
+     * dinheiro · Cobrar pagamento" piscou no aceite e encerrou a corrida que mal tinha começado).
      */
-    class GoneTracker(private val maxAgeMs: Long = 3 * 60_000L) {
+    class GoneTracker(private val maxAgeMs: Long = 3 * 60_000L, private val minSeen: Int = 2) {
         private var seenAt = -1L
         private var firstAbsentAt = -1L
+        private var seenCount = 0
 
         @Synchronized
         fun observe(present: Boolean, now: Long, known: Boolean? = null): Long? {
-            if (present) { seenAt = now; firstAbsentAt = -1L; return null }
+            if (present) { seenAt = now; seenCount++; firstAbsentAt = -1L; return null }
             val s = seenAt
             if (s < 0L) return null
-            if (now - s > maxAgeMs) { seenAt = -1L; firstAbsentAt = -1L; return null }
+            if (now - s > maxAgeMs) { reset(); return null }
             if (firstAbsentAt < 0L) firstAbsentAt = now
             val confirmed = when (known) {
                 true -> true
@@ -326,9 +399,16 @@ object RideMarkers {
                 null -> now - firstAbsentAt >= 1_000L
             }
             if (!confirmed) return null
+            val enough = seenCount >= minSeen
+            reset()
+            return if (enough) s else null
+        }
+
+        @Synchronized
+        fun reset() {
             seenAt = -1L
             firstAbsentAt = -1L
-            return s
+            seenCount = 0
         }
     }
 }

@@ -68,7 +68,7 @@
             android:excludeFromRecents="true"
             android:launchMode="singleTask"
             android:taskAffinity="ai.gcodeflow.fill"
-            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar"
+            android:theme="@style/FillCardTheme"
             android:windowSoftInputMode="stateHidden|adjustResize" />
 
         <!-- Pop-up "Recarga do inDrive": aberto pelo aviso de saldo negativo da tarja ou pela notificação da corrida -->

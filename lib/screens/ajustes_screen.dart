@@ -1,11 +1,13 @@
-import 'indrive_wallet_sheet.dart';
 import 'package:flutter/material.dart';
 
 import '../bridge.dart';
 import '../theme.dart';
 import '../widgets/grouped_list.dart';
 import '../widgets/ui_states.dart';
+import 'campaign99_page.dart';
 import 'home_screen.dart';
+import 'indrive_campaign_page.dart';
+import 'indrive_wallet_sheet.dart';
 import 'semaforo_hub.dart';
 import 'settings_screen.dart';
 
@@ -193,6 +195,24 @@ List<AjustesEntry> ajustesEntries(AppSettings s, {required bool tablet}) {
       subtitle: 'Saldo, recargas e aviso de saldo negativo na tarja',
       keywords: 'indrive saldo carteira recarga credito taxa servico negativo',
       action: (ctx) => showInDriveWalletSheet(ctx),
+    ),
+    AjustesEntry(
+      group: 'Corridas',
+      icon: Icons.stairs_rounded,
+      color: Neon.amber,
+      title: 'Campanha da 99',
+      subtitle: 'Multiplica 99: fases, bônus e taxa de finalização (liga só no dia)',
+      keywords: 'multiplica campanha fase bonus incentivo finalizacao tf 99',
+      page: (a) => const Campaign99Page(),
+    ),
+    AjustesEntry(
+      group: 'Corridas',
+      icon: Icons.emoji_events_rounded,
+      color: Neon.amber,
+      title: 'Campanha do inDrive',
+      subtitle: 'Bônus por número de corridas num período, na carteira no dia seguinte',
+      keywords: 'indrive campanha bonus periodo meta corridas carteira',
+      page: (a) => const InDriveCampaignPage(),
     ),
     AjustesEntry(
       group: 'Corridas',
@@ -471,9 +491,11 @@ class AjustesSubpage extends StatelessWidget {
       {super.key,
       required this.group,
       required this.title,
+      this.backLabel = 'Ajustes',
       required this.child});
   final String group;
   final String title;
+  final String backLabel;
   final Widget child;
 
   @override
@@ -490,7 +512,7 @@ class AjustesSubpage extends StatelessWidget {
               onPressed: () => Navigator.of(context).maybePop(),
               style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
               icon: const Icon(Icons.chevron_left_rounded, size: 26),
-              label: const Text('Ajustes'),
+              label: Text(backLabel),
             ),
           ),
           Padding(

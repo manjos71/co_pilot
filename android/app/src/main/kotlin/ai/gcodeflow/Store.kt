@@ -525,13 +525,23 @@ class Store(context: Context) {
 
         fun stampUpdated(prev: JSONArray, arr: JSONArray, now: Long) {
             val before = HashMap<Long, String>()
-            for (i in 0 until prev.length()) prev.optJSONObject(i)?.let { before[it.optLong("time")] = contentOf(it) }
+            val canceledBefore = HashMap<Long, Long>()
+            for (i in 0 until prev.length()) prev.optJSONObject(i)?.let {
+                before[it.optLong("time")] = contentOf(it)
+                canceledBefore[it.optLong("time")] = canceledAtOf(it)
+            }
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val old = before[o.optLong("time")]
                 if (old == null || old != contentOf(o)) o.put("updatedAt", now)
+                // Cancelamento marcado ou desfeito AQUI (à mão, pela leitura ou pela avaliação): a sincronização respeita
+                // a mudança mais recente. Sem isso, o cancelamento desfeito voltava do outro aparelho (11/12, 99 R$ 11,90)
+                val wasCanceled = canceledBefore[o.optLong("time")]
+                if (wasCanceled != null && wasCanceled != canceledAtOf(o)) o.put("cancelEditedAt", now)
             }
         }
+
+        private fun canceledAtOf(o: JSONObject): Long = if (o.isNull("canceledAt")) 0L else o.optLong("canceledAt", 0L)
 
         /**
          * Sincronização (decisão do motorista, 08/12): vale a versão do card ALTERADA POR ÚLTIMO ("updatedAt"), em
@@ -560,12 +570,24 @@ class Store(context: Context) {
                 local.optLong("acceptEditedAt", 0L) == 0L) {
                 local.put("accepted", true)
             }
+            // Cancelamento marcado ou desfeito em qualquer aparelho ("cancelEditedAt"): vale a mudança mais recente,
+            // inclusive desfazer. Antes o cancelamento desfeito aqui voltava do outro aparelho, que ainda o tinha
+            // (11/12, 99 R$ 11,90: o motorista tirou o cancelamento e ele "persistia em retornar")
+            val remoteCancelAt = o.optLong("cancelEditedAt", 0L)
+            if (remoteCancelAt > local.optLong("cancelEditedAt", 0L)) {
+                for (k in listOf("canceledAt", "canceledAtText", "canceledBy")) {
+                    if (o.has(k) && !o.isNull(k)) local.put(k, o.get(k)) else local.put(k, JSONObject.NULL)
+                }
+                local.put("cancelEditedAt", remoteCancelAt)
+            }
             // Etapas da corrida (aceite, chegada, início, FIM, cancelamento) registradas só no outro
             // aparelho: completa o que falta aqui. Antes só o "aceita" era copiado, e a corrida
             // concluída no tablet ficava sem fim no celular (R$ 6,03, 16/11). Nunca sobrescreve
             // o que já existe, e respeita o aceite desmarcado de propósito.
             if (local.optLong("acceptEditedAt", 0L) == 0L && o.optBoolean("accepted", false)) {
                 for (k in listOf("acceptedAt", "arrivedAt", "tripStartedAt", "tripEndedAt", "canceledAt")) {
+                    // Cancelamento já decidido aqui (mais recente ou igual ao do outro): não "completa" de volta
+                    if (k == "canceledAt" && local.optLong("cancelEditedAt", 0L) > 0L) continue
                     val localSet = local.has(k) && !local.isNull(k) && local.optLong(k, 0L) > 0L
                     val remoteSet = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
                     if (!localSet && remoteSet) {
@@ -966,6 +988,47 @@ class Store(context: Context) {
                 if (end > 0L && atMs - end in 0L..windowMs) return o
             }
             return null
+        }
+
+        /**
+         * Aviso de cancelamento SEM AUTOR ("ok, corrida cancelada" da 99, "pedido cancelado" da inDrive) só vale para a
+         * corrida aceita há até 3 min: é o passageiro desistindo logo após o aceite. Depois disso, é aviso de PEDIDO novo
+         * (11/12 08:43 e 08:54: a 99 cancelou as corridas aceitas às 08:30 e 08:44, ambas concluídas). Cancelamento de
+         * verdade vem com autor: "você cancelou a corrida", "passageiro cancelou".
+         */
+        const val GENERIC_CANCEL_MAX_MS = 3 * 60_000L
+
+        /**
+         * Há quanto tempo foi aceita a corrida que um aviso de cancelamento SEM AUTOR em [atMs] cancelaria (a aceita
+         * mais recente da plataforma, até 3h, sem início, fim nem cancelamento)? null = nenhuma. Pura, para teste.
+         */
+        fun genericCancelTargetAge(arr: JSONArray, source: String, atMs: Long): Long? {
+            fun done(o: JSONObject, k: String) = o.has(k) && !o.isNull(k) && o.optLong(k, 0L) > 0L
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                if (!o.optString("source", "").equals(source, ignoreCase = true) || !liveAccepted(o)) continue
+                val limit = if (o.optBoolean("reservation", false)) 14 * 24 * 3600_000L else 3 * 3600_000L
+                if (atMs - o.optLong("time", 0L) > limit) continue
+                if (done(o, "tripEndedAt") || done(o, "canceledAt") || done(o, "tripStartedAt")) return null
+                val acceptedAt = o.optLong("acceptedAt", 0L).takeIf { it > 0L } ?: o.optLong("time", 0L)
+                return atMs - acceptedAt
+            }
+            return null
+        }
+
+        /**
+         * Alguma corrida da plataforma foi aceita DEPOIS de [atMs] (aceites das últimas 3 h)? O botão "Iniciar corrida"
+         * da 99 visto pela última vez em [atMs] era então da corrida anterior (cancelada na espera do embarque), não da
+         * nova. Pura, para teste.
+         */
+        fun acceptedAfterIn(arr: JSONArray, source: String, atMs: Long): Boolean {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                if (!o.optString("source", "").equals(source, ignoreCase = true) || !liveAccepted(o)) continue
+                val acceptedAt = o.optLong("acceptedAt", 0L).takeIf { it > 0L } ?: o.optLong("time", 0L)
+                if (acceptedAt > atMs && acceptedAt - atMs <= 3 * 3600_000L) return true
+            }
+            return false
         }
 
         /** Card encadeado tocado vale por até 90 min (a corrida em andamento termina e a encadeada é aceita antes disso). */
@@ -1469,6 +1532,7 @@ class Store(context: Context) {
             .put("totalKm", e.totalKm)
             .put("totalMin", e.totalMin)
             .put("rating", offer.rating ?: JSONObject.NULL)
+            .apply { if (offer.source.equals("99", ignoreCase = true)) put("dyn", Campaign99.dyn(offer.rawTexts)) }
             .put("passengerTrips", offer.passengerTrips ?: JSONObject.NULL)
             .put("passengerTripsPlus", offer.passengerTripsPlus)
             .put("perKm", e.perKm)
@@ -2076,6 +2140,21 @@ class Store(context: Context) {
     }
 
     /**
+     * Ajuste dos marcadores da 99 autorizado em 11/12 ([RideMarkers.migrate1112]), uma vez por aparelho, como o de 09/12:
+     * salvo como mudança compartilhada, o outro aparelho recebe na sincronização.
+     */
+    @Synchronized
+    fun migrateRideMarkers1112() {
+        if (prefs.getBoolean("markers_mig_1112", false)) return
+        val s = settings()
+        val next = RideMarkers.migrate1112(s.rideMarkersJson)
+        if (next != null) save(s.copy(rideMarkersJson = next))
+        prefs.edit().putBoolean("markers_mig_1112", true).apply()
+        DiagLog.log("MARCADOR", if (next != null) "marcadores da 99 ajustados (11/12): início quando o \"Iniciar corrida\" some, " +
+            "2º início pelo PIN, 2º fim pela tela de avaliação" else "ajuste dos marcadores de 11/12: nada a mudar")
+    }
+
+    /**
      * Correção do histórico autorizada pelo motorista em 10/12, uma vez por aparelho (só age se os cards ainda estão como
      * os erros deixaram; o que veio corrigido do outro aparelho fica como está):
      * - inDrive Gabrielly R$ 25: apaga o card duplicado das 13:29 e acerta o das 13:15 (início 13:21:47, fim 13:32:34);
@@ -2164,6 +2243,35 @@ class Store(context: Context) {
         saveHistory(arr)
         DiagLog.log("HISTORICO", "correção autorizada de 10/12: inDrive R$ 16,50 das 15:27 cancelada pelo motorista às 15:27:53")
     }
+
+    /**
+     * Pedido do motorista em 11/12: a 99 R$ 11,90 das 08:30 NÃO foi cancelada (o aviso "ok, corrida cancelada" das
+     * 08:43 era de um pedido novo) e o cancelamento desfeito à mão voltava pela sincronização. Tira o cancelamento uma
+     * vez por aparelho, só se o card ainda está como o erro deixou; o carimbo "cancelEditedAt" segura a mudança.
+     */
+    @Synchronized
+    fun fixHistory1112() {
+        if (prefs.getBoolean("history_fix_1112", false)) return
+        prefs.edit().putBoolean("history_fix_1112", true).apply()
+        val t = 1796988645799L; val falseCancel = 1796989400784L
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        val o = (0 until arr.length()).map { arr.getJSONObject(it) }.firstOrNull { it.optLong("time") == t }
+        if (o == null || o.optString("source") != "99" || o.optLong("canceledAt") != falseCancel || o.optString("canceledBy") != "desconhecido") {
+            DiagLog.log("HISTORICO", "correção autorizada de 11/12 (99 R$ 11,90): card já estava certo")
+            return
+        }
+        o.put("canceledAt", JSONObject.NULL).put("canceledAtText", JSONObject.NULL).put("canceledBy", JSONObject.NULL)
+        saveHistory(arr)
+        DiagLog.log("HISTORICO", "correção autorizada de 11/12: 99 R$ 11,90 das 08:30 sem o cancelamento falso das 08:43")
+    }
+
+    /** Corrida da plataforma aceita depois de [atMs]? ([acceptedAfterIn]) */
+    fun acceptedAfter(source: String, atMs: Long): Boolean =
+        acceptedAfterIn(JSONArray(prefs.getString("history", "[]")), source, atMs)
+
+    /** Há quanto tempo foi aceita a corrida que um aviso de cancelamento sem autor cancelaria ([genericCancelTargetAge]). */
+    fun genericCancelAge(source: String, atMs: Long): Long? =
+        genericCancelTargetAge(JSONArray(prefs.getString("history", "[]")), source, atMs)
 
     /** Nome do passageiro da aceita mais recente da plataforma (null se não houver). */
     fun activePassenger(source: String): String? {
@@ -2329,6 +2437,11 @@ class Store(context: Context) {
             // Aviso genérico ("ok, corrida cancelada", sem dizer quem) não cancela corrida JÁ INICIADA: 22/11 15:40
             // a 99 mostrou o aviso a 45 m do destino da corrida da Branca, que foi concluída
             if ((by == "desconhecido" || beforePickup) && done("tripStartedAt")) return null
+            // Aviso sem autor só vale logo após o aceite (ver GENERIC_CANCEL_MAX_MS)
+            if (by == "desconhecido") {
+                val acceptedAt = o.optLong("acceptedAt", 0L).takeIf { it > 0L } ?: o.optLong("time", 0L)
+                if (atMs - acceptedAt > GENERIC_CANCEL_MAX_MS) return null
+            }
             if (cancelAfterEnd) o.put("tripEndedAt", JSONObject.NULL).put("tripEndedAtText", JSONObject.NULL)
             o.put("canceledAt", atMs).put("canceledAtText", formatDateTime(atMs)).put("canceledBy", by)
             saveHistory(arr)
@@ -3424,6 +3537,7 @@ class Store(context: Context) {
 
     /** Saldo depois das corridas em andamento e de mais uma de taxa [extraFee]; null se a carteira não foi configurada. */
     fun inDriveProjected(extraFee: Double = 0.0): Double? {
+        try { creditInDriveCampaignIfDue() } catch (_: Exception) {}
         val w = inDriveWallet()
         if (!InDriveWallet.configured(w)) return null
         return InDriveWallet.projected(w, historyArray(), settings().inDriveFeePct, System.currentTimeMillis(), extraFee)
@@ -3431,6 +3545,7 @@ class Store(context: Context) {
 
     /** Para o app: saldo agora, saldo após as corridas em andamento e a última recarga. */
     fun inDriveWalletStatus(): Map<String, Any?> {
+        try { creditInDriveCampaignIfDue() } catch (_: Exception) {}
         val w = inDriveWallet()
         val hist = historyArray()
         val pct = settings().inDriveFeePct
@@ -3447,6 +3562,117 @@ class Store(context: Context) {
         )
     }
 
+    // ------------------------------------------------- campanha da 99 por fases (Multiplica 99)
+
+    fun campaign99(): Campaign99.Config? = Campaign99.parse(prefs.getString("campaign_99", null))
+
+    /** Configuração da campanha vinda do app (null = desligar). Vai ao outro aparelho na hora. */
+    @Synchronized
+    fun setCampaign99(json: JSONObject?) {
+        val now = System.currentTimeMillis()
+        val c = json?.let { Campaign99.parse(JSONObject(it.toString()).put("updatedAt", now).toString()) }
+        val out = c?.let { Campaign99.toJson(it) }
+            ?: JSONObject().put("day", "").put("phases", JSONArray()).put("updatedAt", now) // desligada (data vazia)
+        prefs.edit().putString("campaign_99", out.toString()).apply()
+        try { LinkManager.pushCampaign(appContext, "campaign_99", out) } catch (_: Exception) {}
+    }
+
+    /** Campanha vinda do outro aparelho: vale a alteração mais recente. Retorna true se mudou. */
+    @Synchronized
+    fun mergeCampaign99(incoming: JSONObject): Boolean {
+        val localAt = try { JSONObject(prefs.getString("campaign_99", null) ?: "{}").optLong("updatedAt", 0L) } catch (_: Exception) { 0L }
+        if (incoming.optLong("updatedAt", 0L) <= localAt) return false
+        prefs.edit().putString("campaign_99", incoming.toString()).apply()
+        return true
+    }
+
+    private fun campaign99Raw(): JSONObject = try { JSONObject(prefs.getString("campaign_99", null) ?: "{}") } catch (_: Exception) { JSONObject() }
+
+    /** Para o app: configuração e, se a campanha é hoje, o andamento. */
+    fun campaign99Status(): Map<String, Any?> {
+        val c = campaign99()
+        val now = System.currentTimeMillis()
+        val active = Campaign99.active(c, now)
+        val p = if (active) Campaign99.progress(c!!, historyArray(), now) else null
+        return mapOf(
+            "config" to (c?.let { Campaign99.toJson(it).toString() }),
+            "active" to active,
+            "running" to Campaign99.running(c, now),
+            "today" to Campaign99.dayOf(now),
+            "done" to p?.done, "phaseIdx" to p?.phaseIdx, "inPhase" to p?.inPhase, "phaseRides" to p?.phaseRides,
+            "bonus" to p?.bonus, "phaseBonus" to p?.phaseBonus, "concluded" to p?.concluded,
+            "notFinished" to p?.notFinished, "open" to p?.open, "tf" to p?.tf, "eligible" to p?.eligible,
+            "cancelsLeft" to p?.cancelsLeft?.takeIf { it != Int.MAX_VALUE }, "nextPct" to p?.nextPct,
+        )
+    }
+
+    /** Oferta da 99 com a campanha de hoje: (% da fase, bônus em R$) que ela rende se concluída; null fora da campanha. */
+    fun campaign99OfferBonus(offer: Offer): Pair<Double, Double>? {
+        if (!offer.source.equals("99", ignoreCase = true)) return null
+        val c = campaign99() ?: return null
+        val now = System.currentTimeMillis()
+        if (!Campaign99.running(c, now)) return null
+        val p = Campaign99.progress(c, historyArray(), now)
+        return Campaign99.nextBonus(c, p, offer.price, Campaign99.dyn(offer.rawTexts))
+    }
+
+    // ------------------------------------------------- campanha do inDrive por período (bônus na carteira)
+
+    fun inDriveCampaign(): InDriveCampaign.Config? = InDriveCampaign.parse(prefs.getString("indrive_campaign", null))
+
+    private fun inDriveCampaignRaw(): JSONObject = try { JSONObject(prefs.getString("indrive_campaign", null) ?: "{}") } catch (_: Exception) { JSONObject() }
+
+    /** Configuração da campanha do inDrive (null = desligar). Vai ao outro aparelho na hora. */
+    @Synchronized
+    fun setInDriveCampaign(json: JSONObject?) {
+        val now = System.currentTimeMillis()
+        val out = json?.let { JSONObject(it.toString()).put("updatedAt", now) }?.takeIf { InDriveCampaign.parse(it.toString()) != null }
+            ?: JSONObject().put("start", "").put("end", "").put("rides", 0).put("updatedAt", now)
+        prefs.edit().putString("indrive_campaign", out.toString()).apply()
+        try { LinkManager.pushCampaign(appContext, "indrive_campaign", out) } catch (_: Exception) {}
+    }
+
+    @Synchronized
+    fun mergeInDriveCampaign(incoming: JSONObject): Boolean {
+        if (incoming.optLong("updatedAt", 0L) <= inDriveCampaignRaw().optLong("updatedAt", 0L)) return false
+        prefs.edit().putString("indrive_campaign", incoming.toString()).apply()
+        return true
+    }
+
+    /**
+     * Meta da campanha batida e o dia seguinte ao fim chegou: lança o bônus na carteira como recarga, com id fixo (o
+     * início desse dia) — os dois aparelhos lançam o mesmo id e a junção não duplica. Só com a carteira configurada.
+     */
+    @Synchronized
+    fun creditInDriveCampaignIfDue() {
+        val c = inDriveCampaign() ?: return
+        val w = inDriveWallet()
+        if (!InDriveWallet.configured(w) || !InDriveCampaign.dueCredit(c, historyArray(), System.currentTimeMillis())) return
+        val id = InDriveCampaign.creditAt(c)
+        val rs = w.optJSONArray("recharges") ?: JSONArray()
+        if ((0 until rs.length()).any { rs.optJSONObject(it)?.optLong("id") == id }) return
+        if (w.optLong("baseAt", 0L) >= id) return // saldo informado depois do crédito já o inclui
+        val nw = InDriveWallet.withRecharge(w, c.bonus, id)
+        prefs.edit().putString("indrive_wallet", nw.toString()).apply()
+        DiagLog.log("CARTEIRA", "bônus da campanha do inDrive (${c.rides} corridas de ${c.start} a ${c.end}): +R$ ${c.bonus} na carteira")
+        try { LinkManager.pushInDriveWallet(appContext, nw) } catch (_: Exception) {}
+    }
+
+    /** Para o app: configuração, se está no período e quantas corridas já contam. */
+    fun inDriveCampaignStatus(): Map<String, Any?> {
+        val c = inDriveCampaign()
+        val now = System.currentTimeMillis()
+        val arr = historyArray()
+        val times = c?.let { InDriveCampaign.concludedTimes(it, arr) } ?: emptyList()
+        return mapOf(
+            "config" to c?.let { InDriveCampaign.toJson(it).toString() },
+            "active" to InDriveCampaign.active(c, now),
+            "today" to InDriveCampaign.dayOf(now),
+            "done" to times.size,
+            "rideTimes" to times,
+        )
+    }
+
     // ------------------------------------------------- configurações compartilhadas (sincronização e backup)
 
     /** Configurações iguais nos dois aparelhos (sem os ajustes próprios de cada um). */
@@ -3455,6 +3681,8 @@ class Store(context: Context) {
         DEVICE_SETTING_KEYS.forEach { o.remove(it) }
         // Carteira do inDrive: viaja junto, mas é juntada à parte (não depende do horário das configurações)
         o.put("inDriveWallet", inDriveWallet())
+        o.put("campaign99", campaign99Raw())
+        o.put("inDriveCampaign", inDriveCampaignRaw())
         return o
     }
 
@@ -3470,18 +3698,22 @@ class Store(context: Context) {
         val incoming = JSONObject(incomingRaw.toString())
         val walletChanged = incoming.optJSONObject("inDriveWallet")?.let { mergeInDriveWallet(it) } ?: false
         incoming.remove("inDriveWallet")
-        if (incoming.length() == 0) return walletChanged
+        val campaignChanged = incoming.optJSONObject("campaign99")?.let { mergeCampaign99(it) } ?: false
+        incoming.remove("campaign99")
+        val idcChanged = incoming.optJSONObject("inDriveCampaign")?.let { mergeInDriveCampaign(it) } ?: false
+        incoming.remove("inDriveCampaign")
+        if (incoming.length() == 0) return walletChanged || campaignChanged || idcChanged
         val newer = at > sharedSettingsAt()
         val local = JSONObject(prefs.getString("settings_v2", null) ?: settings().toJson())
         val changed = mergeSharedSettings(local, incoming, newer)
-        if (!changed && !newer) return walletChanged
+        if (!changed && !newer) return walletChanged || campaignChanged || idcChanged
         val s = Settings.fromJson(local.toString())
         sharedCachedSettings = s
         prefs.edit().putString("settings_v2", s.toJson())
             .apply { if (newer) putLong("shared_settings_at", at) }
             .apply()
         OfferAccessibilityService.instance?.notifySettingsChanged(s)
-        return changed || walletChanged
+        return changed || walletChanged || campaignChanged || idcChanged
     }
 
     /** Junta prompts salvos (sem repetir). Retorna quantos entraram. */

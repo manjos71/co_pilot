@@ -452,6 +452,10 @@ class OverlayController(private val context: Context) {
             if (walletAfter != null && walletAfter < 0) {
                 walletLine = walletWarning(walletAfter, isCompact).also { card.addView(it) }
             }
+            // Campanha da 99 de hoje: quanto esta corrida rende a mais (só no dia da campanha)
+            if (platformKey == "99") try {
+                Store(context).campaign99OfferBonus(offer)?.let { (pct, bonus) -> card.addView(campaignTag(pct, bonus, isCompact)) }
+            } catch (_: Exception) {}
 
             val added = tryAddView(card, params, preferredType)
             if (added && cachedCep == null) {
@@ -844,6 +848,23 @@ class OverlayController(private val context: Context) {
         }
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = sdp(8f) }
+    }
+
+    private fun campaignTag(pct: Double, bonus: Double, compact: Boolean): TextView = TextView(context).apply {
+        val p = if (pct % 1.0 == 0.0) pct.toInt().toString() else pct.toString().replace('.', ',')
+        text = "Campanha 99 · +$p% · +${InDriveWallet.brl(bonus)}"
+        setTextColor(Color.parseColor("#FDE68A"))
+        textSize = ssp(if (compact) 11f else 12.5f)
+        typeface = Typeface.DEFAULT_BOLD
+        setPadding(sdp(10f), sdp(5f), sdp(10f), sdp(5f))
+        background = GradientDrawable().apply {
+            setColor(Color.parseColor("#CC1C1606"))
+            cornerRadius = sdp(10f).toFloat()
+            setStroke(dp(1), Color.parseColor("#F59E0B"))
+        }
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = sdp(8f) }
     }
 

@@ -218,6 +218,14 @@ object LinkManager {
                     resp.put("ok", true)
                     DiagLog.log("SYNC", "carteira inDrive recebida de $who${if (changed) "" else " (já igual)"}")
                 }
+                "campaign_99", "indrive_campaign" -> {
+                    val st = Store(context)
+                    val changed = req.optJSONObject("campaign")?.let {
+                        if (req.optString("cmd") == "campaign_99") st.mergeCampaign99(it) else st.mergeInDriveCampaign(it)
+                    } ?: false
+                    resp.put("ok", true)
+                    DiagLog.log("SYNC", "campanha (${req.optString("cmd")}) recebida de $who${if (changed) "" else " (já igual)"}")
+                }
                 "shared_settings" -> {
                     // Modo de trabalho trocado no outro aparelho: vale aqui na hora
                     val changed = req.optJSONObject("shared")?.let { Store(context).applySharedSettings(it, req.optLong("sharedAt", 0L)) } ?: false
@@ -464,6 +472,16 @@ object LinkManager {
             val r = try { request(app, JSONObject().put("cmd", "shared_settings").put("shared", shared).put("sharedAt", at)) }
             catch (e: Exception) { Result(false, e.message ?: "erro") }
             DiagLog.log("SYNC", "modo de trabalho enviado ($shared): ${r.message}")
+        }.start()
+    }
+
+    /** Envia ao outro aparelho uma campanha ([cmd]: "campaign_99" ou "indrive_campaign"), fora da main thread. */
+    fun pushCampaign(context: Context, cmd: String, campaign: JSONObject) {
+        val app = context.applicationContext
+        Thread {
+            val r = try { request(app, JSONObject().put("cmd", cmd).put("campaign", campaign)) }
+            catch (e: Exception) { Result(false, e.message ?: "erro") }
+            DiagLog.log("SYNC", "campanha ($cmd) enviada: ${r.message}")
         }.start()
     }
 

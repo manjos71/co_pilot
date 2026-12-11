@@ -34,9 +34,11 @@ class MainActivity : FlutterActivity() {
         store = Store(this)
         // Ajuste dos marcadores de 09/12 (uma vez): antes de a tela do Semáforo ler as configurações
         try { store.migrateRideMarkers1570() } catch (_: Exception) {}
+        try { store.migrateRideMarkers1112() } catch (_: Exception) {}
         try { store.fixHistory1012() } catch (_: Exception) {}
         try { store.fixHistory1012b() } catch (_: Exception) {}
         try { store.fixHistory1012c() } catch (_: Exception) {}
+        try { store.fixHistory1112() } catch (_: Exception) {}
         ScreenshotHelper.ensureFoldersExist(this)
     }
 
@@ -295,6 +297,18 @@ class MainActivity : FlutterActivity() {
 
                 // Carteira do inDrive: saldo estimado, saldo informado pelo motorista e recargas
                 "inDriveWallet" -> result.success(store.inDriveWalletStatus())
+                "campaign99" -> result.success(store.campaign99Status())
+                "inDriveCampaign" -> result.success(store.inDriveCampaignStatus())
+                "setInDriveCampaign" -> {
+                    val raw = call.argument<String>("config")
+                    store.setInDriveCampaign(raw?.let { org.json.JSONObject(it) })
+                    result.success(store.inDriveCampaignStatus())
+                }
+                "setCampaign99" -> {
+                    val raw = call.argument<String>("config")
+                    store.setCampaign99(raw?.let { org.json.JSONObject(it) })
+                    result.success(store.campaign99Status())
+                }
                 "setInDriveBalance" -> {
                     val v = call.argument<Double>("amount")
                     if (v == null) result.error("ARG", "amount", null)

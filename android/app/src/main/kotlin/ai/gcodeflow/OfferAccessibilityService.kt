@@ -63,6 +63,7 @@ class OfferAccessibilityService : AccessibilityService() {
     /** Última vez que a tela de motivo do cancelamento ("Aconteceu alguma coisa?") apareceu. */
     private val lastCancelFlowAt = ConcurrentHashMap<String, Long>()
     private val lastCanceledHandledAt = ConcurrentHashMap<String, Long>()
+    private val lastGenericCancelLogAt = ConcurrentHashMap<String, Long>()
     private val lastScanLogSig = ConcurrentHashMap<String, Int>()
     // Reservas (Uber Descubra): oferta aberta por toque do motorista logo após a lista do Descubra
     @Volatile
@@ -415,9 +416,11 @@ class OfferAccessibilityService : AccessibilityService() {
         store = Store(this)
         DiagLog.init(this)
         try { store.migrateRideMarkers1570() } catch (_: Exception) {}
+        try { store.migrateRideMarkers1112() } catch (_: Exception) {}
         try { store.fixHistory1012() } catch (_: Exception) {}
         try { store.fixHistory1012b() } catch (_: Exception) {}
         try { store.fixHistory1012c() } catch (_: Exception) {}
+        try { store.fixHistory1112() } catch (_: Exception) {}
         // Ligação permanente com o outro aparelho (mapas/GPS enviados do tablet ao celular e vice-versa)
         LinkManager.start(this)
         // Conferência ao ligar: sincronização completa (o que mudou enquanto um dos aparelhos estava desligado ou
@@ -1202,6 +1205,7 @@ class OfferAccessibilityService : AccessibilityService() {
 
     private fun scanInDriveViaOcr(bounds: Rect?) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (fillCardCovers()) return
         if (bounds == null || bounds.isEmpty) return
         if (isScanningInDriveOcr) return
         isScanningInDriveOcr = true
@@ -1561,7 +1565,9 @@ class OfferAccessibilityService : AccessibilityService() {
         lastScanAt = now
         if (platformKey == "uber") discardUberTapOnNewOffer(offer.price)
 
-        val evaluation = DecisionEngine.evaluate(offer, settings)
+        // Campanha da 99 de hoje (Multiplica 99): o bônus desta corrida entra no R$/km e no R$/h do semáforo
+        val campaignBonus = if (platformKey == "99") try { store.campaign99OfferBonus(offer) } catch (_: Exception) { null } else null
+        val evaluation = DecisionEngine.evaluate(offer, settings, extra = campaignBonus?.second ?: 0.0)
         lastEvaluations[platformKey] = evaluation
         val tEval = android.os.SystemClock.elapsedRealtime()
 
@@ -1656,6 +1662,8 @@ class OfferAccessibilityService : AccessibilityService() {
      */
     private fun scan99ViaOcr(bounds: Rect?) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        // Pop-up "Preencher card" na tela: ele cobre a 99 e mostra prints de ofertas e etapas (não é leitura)
+        if (fillCardCovers()) return
         // 99 fora da tela/coberta: NÃO lê a tela inteira (antes lia até o histórico do próprio Amigão como oferta)
         if (bounds == null || bounds.isEmpty) {
             return
@@ -1778,6 +1786,18 @@ class OfferAccessibilityService : AccessibilityService() {
                                                         }
                                                     }
                                                 }
+                                                // Prints recentes do pop-up "Preencher card": a oferta lida e as telas com valor
+                                                // (ex.: a tela final com o valor da corrida que escapou)
+                                                try {
+                                                    if (parsedOffer != null) {
+                                                        RecentPrints.save(this@OfferAccessibilityService, softwareBitmap, "99", "oferta",
+                                                            sig = RecentPrints.offerSig(parsedOffer), minGapMs = 3_000L)
+                                                    } else if (!offline99 && !OfferParser.isAmigaoScreen(ocrTexts)) {
+                                                        RecentPrints.moneySig(ocrTexts)?.let { sig ->
+                                                            RecentPrints.save(this@OfferAccessibilityService, softwareBitmap, "99", "tela", sig = sig, minGapMs = 5_000L)
+                                                        }
+                                                    }
+                                                } catch (_: Exception) {}
                                                 if (!offline99) DiagLog.log("99-OCR", if (parsedOffer != null) {
                                                     "OFERTA R$ ${parsedOffer.price} ${parsedOffer.pickupKm}km/${parsedOffer.pickupMin}min + ${parsedOffer.tripKm}km/${parsedOffer.tripMin}min | ${ocrTexts.take(40)}"
                                                 } else {
@@ -2232,8 +2252,15 @@ class OfferAccessibilityService : AccessibilityService() {
                     RideMarkers.Kind.SOME -> {
                         if (partial) return@forEachIndexed
                         val present = RideMarkers.match(test, lines, fuzzy) != null
-                        // 99: o "Finalizar corrida" só sumiu de verdade se a tela seguinte é um estado conhecido
-                        val known = if (pk == "99" && stage == RideMarkers.Stage.FIM) is99AfterFinalizar(texts) else null
+                        // 99: o botão só sumiu de verdade se a tela seguinte é um estado conhecido — depois do
+                        // "Finalizar corrida", a tela pós-fim; depois do "Iniciar corrida", a viagem começada (não o
+                        // chat, a ligação ou a espera no embarque, que só cobrem o botão)
+                        val known = when {
+                            pk != "99" -> null
+                            stage == RideMarkers.Stage.FIM -> is99AfterFinalizar(texts)
+                            stage == RideMarkers.Stage.INICIO -> RideMarkers.after99Start(texts)
+                            else -> null
+                        }
                         val seenAt = markerGone.getOrPut(key) { RideMarkers.GoneTracker() }.observe(present, at, known)
                             ?: return@forEachIndexed
                         if (fired) return@forEachIndexed
@@ -2379,7 +2406,7 @@ class OfferAccessibilityService : AccessibilityService() {
                     chained -> "encadeada sem oferta lida (corrida atual com passageiro a bordo) → card vazio criado"
                     else -> "sem oferta lida → card criado (valor pela tela final)"
                 })
-                if (empty) FillCardActivity.show(this, t)
+                if (empty) showFillCard(t)
             } catch (e: Exception) {
                 android.util.Log.w("amigão", "Erro ao registrar aceite (marcador) de $source: ${e.message}")
             }
@@ -2420,7 +2447,7 @@ class OfferAccessibilityService : AccessibilityService() {
                         c.put("offerUnread", true).put("needsFill", true).put("passengerName", meet)
                     }
                     DiagLog.log("UBER-ACEITE", "$label com passageiro a bordo → próxima corrida sem oferta lida: card vazio criado")
-                    FillCardActivity.show(this, t)
+                    showFillCard(t)
                     return@execute
                 }
                 val t = price?.let { store.markAccepted("Uber", it, now, "tela ($label)", windowMs = 5 * 60_000L) }
@@ -2445,12 +2472,20 @@ class OfferAccessibilityService : AccessibilityService() {
     private fun startByMarker(source: String, at: Long, test: RideMarkers.Test, texts: List<String>, via: String, what: String) {
         val pk = source.lowercase().trim()
         val pinText = texts.firstOrNull { OfferParser.isPinRequest(it) }
-        val strong = test.kind == RideMarkers.Kind.TOQUE || pinText != null
+        // 99 "Iniciar corrida" que sumiu com a viagem começada na tela = o toque no botão (forte)
+        val gone99 = pk == "99" && test.kind == RideMarkers.Kind.SOME
+        val strong = test.kind == RideMarkers.Kind.TOQUE || pinText != null || gone99
         val passenger = OfferParser.pinPassengerName(pinText)
         val acceptedJustNow = lastAcceptMarkerAt[pk]?.let { kotlin.math.abs(at - it) <= 15_000L } == true
         noteTripScreen(source)
         ioExecutor.execute {
             try {
+                // Botão visto pela última vez ANTES do aceite mais recente: era da corrida anterior (cancelada na espera
+                // do embarque) — não é o início da nova
+                if (gone99 && store.acceptedAfter(source, at)) {
+                    DiagLog.log("MARCADOR", "$source Início: botão visto até ${Store.formatDateTime(at)}, antes do último aceite — ignorado")
+                    return@execute
+                }
                 if (pk == "uber") confirmUberTap(if (strong) UberTapTracker.Signal.START_STRONG else UberTapTracker.Signal.START_WEAK,
                     what, passenger)
                 // inDrive: "Aperte o cinto" logo depois de um "Viagem concluída" → aquele toque foi o início
@@ -2613,10 +2648,72 @@ class OfferAccessibilityService : AccessibilityService() {
     private val askFillAfterEnd = Runnable {
         ioExecutor.execute {
             try {
-                store.cardToAskAfterEnd(System.currentTimeMillis())?.let { FillCardActivity.show(this@OfferAccessibilityService, it, atEnd = true) }
+                store.cardToAskAfterEnd(System.currentTimeMillis())?.let { showFillCard(it, atEnd = true) }
             } catch (e: Exception) {
                 android.util.Log.w("amigão", "Pop-up de preencher no fim falhou: ${e.message}")
             }
+        }
+    }
+
+    /**
+     * Abre o pop-up "Preencher card" depois de guardar a tela de agora: ela vira o print mais novo do pop-up (o valor
+     * da corrida costuma estar na tela do aceite ou do fim) e o fundo desfocado dele. Não espera mais de 1,5 s.
+     */
+    private fun showFillCard(time: Long, atEnd: Boolean = false) {
+        val source = try { store.historyItemJson(time)?.optString("source", "") } catch (_: Exception) { null } ?: ""
+        val opened = java.util.concurrent.atomic.AtomicBoolean(false)
+        val open = Runnable { if (opened.compareAndSet(false, true)) FillCardActivity.show(this, time, atEnd) }
+        mainHandler.postDelayed(open, 1_500L)
+        captureForFillCard(source, if (atEnd) "fim" else "aceite", retry = true) { mainHandler.post(open) }
+    }
+
+    /**
+     * Pop-up "Preencher card" cobrindo a tela do celular: a leitura por imagem pausa (ele mostra prints de ofertas e é
+     * janela segura). Na tela dividida do tablet a leitura é recortada na janela de cada plataforma e segue normal — o
+     * pop-up pode estar na outra metade.
+     */
+    private fun fillCardCovers(): Boolean = FillCardActivity.visible && !tabletModeActive
+
+    private fun captureForFillCard(source: String, kind: String, retry: Boolean, done: () -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || FillCardActivity.visible) { done(); return }
+        try {
+            takeScreenshot(Display.DEFAULT_DISPLAY, ioExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(res: ScreenshotResult) {
+                    try {
+                        val hw = Bitmap.wrapHardwareBuffer(res.hardwareBuffer, res.colorSpace)
+                        val full = hw?.copy(Bitmap.Config.ARGB_8888, false)
+                        hw?.recycle()
+                        if (full != null) {
+                            // Fundo desfocado do pop-up: a tela inteira, bem reduzida (o desfoque esconde a perda)
+                            FillCardActivity.backdrop = Bitmap.createScaledBitmap(full, (full.width / 4).coerceAtLeast(1),
+                                (full.height / 4).coerceAtLeast(1), true)
+                            FillCardActivity.backdropAt = System.currentTimeMillis()
+                            // Print: só o painel da plataforma na tela dividida do tablet; no celular, a tela inteira
+                            val b = if (tabletModeActive) ocrBoundsFor(source) else Rect()
+                            val shot = if (!b.isEmpty && b.width() > 50 && b.height() > 50 && b.right <= full.width && b.bottom <= full.height &&
+                                (b.width() < full.width || b.height() < full.height)) Bitmap.createBitmap(full, b.left.coerceAtLeast(0),
+                                b.top.coerceAtLeast(0), b.width(), b.height()) else full
+                            RecentPrints.save(this@OfferAccessibilityService, shot, source, kind)
+                            if (shot !== full) shot.recycle()
+                            full.recycle()
+                        }
+                    } catch (e: Exception) {
+                        android.util.Log.w("amigão", "Print do pop-up falhou: ${e.message}")
+                    } finally {
+                        res.hardwareBuffer.close()
+                        done()
+                    }
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    // Intervalo curto entre prints (a leitura da 99 acabou de tirar um): tenta mais uma vez
+                    if (retry && errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+                        mainHandler.postDelayed({ captureForFillCard(source, kind, false, done) }, 400L)
+                    } else done()
+                }
+            })
+        } catch (_: Exception) {
+            done()
         }
     }
 
@@ -2829,17 +2926,31 @@ class OfferAccessibilityService : AccessibilityService() {
             DiagLog.log("CANCELAMENTO", "$source: ignorado — oferta lida há ${(now - offerAt) / 1000}s (o aviso é do pedido): \"${lowerText.trim().take(100)}\"")
             return
         }
-        lastCanceledHandledAt[platformKey] = now
         val by = when {
             lowerText.contains("você cancelou") || lowerText.contains("voce cancelou") -> "motorista"
             Regex("""passageir|usuári|usuari|cliente""").containsMatchIn(lowerText) -> "passageiro"
             now - (lastCancelClickAt[platformKey] ?: 0L) < 120_000L -> "motorista"
             else -> "desconhecido"
         }
+        // Aviso SEM AUTOR ("ok, corrida cancelada") só vale para a corrida aceita há até 3 min; depois, é de pedido
+        // novo e a corrida em andamento segue intacta (11/12 08:43 e 08:54, 99: canceladas por engano)
+        if (by == "desconhecido") {
+            val age = try { store.genericCancelAge(source, now) } catch (_: Exception) { null }
+            if (age == null || age > Store.GENERIC_CANCEL_MAX_MS) {
+                if (now - (lastGenericCancelLogAt[platformKey] ?: 0L) > 30_000L) {
+                    lastGenericCancelLogAt[platformKey] = now
+                    val why = if (age == null) "nenhuma corrida aceita sem início" else "a corrida aberta foi aceita há ${age / 60_000} min"
+                    DiagLog.log("CANCELAMENTO", "$source: ignorado — aviso sem autor e $why (o aviso é de pedido): \"${lowerText.trim().take(100)}\"")
+                }
+                return
+            }
+        }
+        lastCanceledHandledAt[platformKey] = now
         lastTripScreenAt.remove(platformKey)
         offerDuringTrip.remove(platformKey)
         if (source.equals("inDrive", ignoreCase = true)) pendingInDriveRide = null
         pendingStart.remove(platformKey)
+        resetGoneTrackers(platformKey, RideMarkers.Stage.INICIO) // o "Iniciar corrida" visto era da corrida cancelada
         if (::notificationController.isInitialized) notificationController.cancel(source)
         ioExecutor.execute {
             try {
@@ -3278,7 +3389,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 OfferParser.inDriveRidePassenger(texts)?.let { store.setPassengerIfBlank(item, it) }
                 lastOffers.remove("indrive") // notificação usa os dados do histórico (valor combinado)
                 notifyAcceptedRide("indrive", "inDrive", item)
-                if (emptyCard) FillCardActivity.show(this, item)
+                if (emptyCard) showFillCard(item)
             } catch (e: Exception) {
                 android.util.Log.w("amigão", "Erro ao registrar aceite inDrive: ${e.message}")
             }
@@ -3377,7 +3488,7 @@ class OfferAccessibilityService : AccessibilityService() {
 
     /** OCR de uma região da tela; linhas de cima para baixo (callback na main thread). */
     private fun ocrWindowLines(bounds: Rect, cb: (List<String>) -> Unit) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || bounds.isEmpty) { cb(emptyList()); return }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || bounds.isEmpty || fillCardCovers()) { cb(emptyList()); return }
         try {
             takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
                 override fun onSuccess(res: ScreenshotResult) {
@@ -3520,6 +3631,12 @@ class OfferAccessibilityService : AccessibilityService() {
         val navigating = j.contains("km/h") || texts.any { it.trim().lowercase().let { t -> t == "a ir" || t.startsWith("a ir ") } }
         if (navigating) return false
         return listOf("corrida aceita", "buscando", "conectar", "solicitações", "solicitacoes").any { j.contains(it) }
+    }
+
+    /** Esquece o que os marcadores "some da tela" da etapa viram (corrida cancelada: o botão visto era dela). */
+    private fun resetGoneTrackers(pk: String, stage: RideMarkers.Stage) {
+        val prefix = "$pk|${stage.key}|"
+        markerGone.forEach { (k, t) -> if (k.startsWith(prefix)) t.reset() }
     }
 
     /** 99: o botão "Finalizar corrida"/"Cobrar pagamento" sumiu (marcador "some da tela") — fim no último instante visto. */
@@ -3797,6 +3914,7 @@ class OfferAccessibilityService : AccessibilityService() {
 
     private fun captureScreenshot(source: String, offer: Offer, cropBounds: Rect? = null) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (fillCardCovers()) return
 
         val sig = offer.signature()
         val now = System.currentTimeMillis()
@@ -3864,6 +3982,8 @@ class OfferAccessibilityService : AccessibilityService() {
                                     source,
                                     offer
                                 )
+                                // Também nos prints recentes do pop-up "Preencher card"
+                                RecentPrints.save(this@OfferAccessibilityService, softwareBitmap, source, "oferta", sig = RecentPrints.offerSig(offer))
                                 android.util.Log.i("amigão", "Screenshot da oferta $source salvo com sucesso (recorte=${cropBounds != null}): $savedUri")
                             } else {
                                 android.util.Log.w("amigão", "Bitmap nulo ao capturar screenshot")

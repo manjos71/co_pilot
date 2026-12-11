@@ -23,7 +23,9 @@ import kotlin.math.abs
  * Arrasta para o canto inferior direito para fechar até o app ser aberto de novo.
  */
 object AmigaoBubble {
-    private const val SIZE_OF_LAUNCHER_ICON = 0.95f
+    /** Proporção do ícone de aplicativo do aparelho: no celular 10% maior (pedido de 11/12), no tablet 5% menor. */
+    private const val SIZE_OF_LAUNCHER_ICON_PHONE = 1.10f
+    private const val SIZE_OF_LAUNCHER_ICON_TABLET = 0.95f
     private val main = Handler(Looper.getMainLooper())
     private var view: View? = null
     private var closed = false
@@ -48,9 +50,10 @@ object AmigaoBubble {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(app)) return
         val wm = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val d = app.resources.displayMetrics.density
-        // 5% menor que o ícone de aplicativo do aparelho (o tablet usa ícones maiores que o celular)
+        // Pelo ícone de aplicativo do aparelho (o tablet usa ícones maiores que o celular)
         val am = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val size = (am.launcherLargeIconSize * SIZE_OF_LAUNCHER_ICON).toInt()
+        val scale = if (LinkManager.isTablet(app)) SIZE_OF_LAUNCHER_ICON_TABLET else SIZE_OF_LAUNCHER_ICON_PHONE
+        val size = (am.launcherLargeIconSize * scale).toInt()
         android.util.Log.i("amigão", "AmigaoBubble: ícone do aparelho=${am.launcherLargeIconSize}px, botão=${size}px")
         // A arte já traz o próprio aro (a estrada): sem fundo nem contorno extra.
         val tv = FrameLayout(app).apply {

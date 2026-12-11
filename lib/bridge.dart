@@ -1228,6 +1228,39 @@ class Native {
     return r == null ? null : InDriveWalletStatus.fromMap(r);
   }
 
+  /// Campanha da 99 por fases: configuração e, se é hoje, o andamento.
+  static Future<Campaign99Status?> campaign99() async {
+    try {
+      final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('campaign99');
+      return r == null ? null : Campaign99Status.fromMap(r);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Salva a campanha (null desliga).
+  static Future<Campaign99Status?> setCampaign99(Campaign99Config? c) async {
+    final r = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'setCampaign99', {'config': c == null ? null : jsonEncode(c.toJson())});
+    return r == null ? null : Campaign99Status.fromMap(r);
+  }
+
+  /// Campanha do inDrive por período (bônus na carteira no dia seguinte).
+  static Future<InDriveCampaignStatus?> inDriveCampaign() async {
+    try {
+      final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('inDriveCampaign');
+      return r == null ? null : InDriveCampaignStatus.fromMap(r);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<InDriveCampaignStatus?> setInDriveCampaign(InDriveCampaignConfig? c) async {
+    final r = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'setInDriveCampaign', {'config': c == null ? null : jsonEncode(c.toJson())});
+    return r == null ? null : InDriveCampaignStatus.fromMap(r);
+  }
+
   static Future<Map<String, dynamic>> historyPushStatus() async {
     try {
       final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('historyPushStatus');
@@ -1286,4 +1319,209 @@ class InDriveWalletStatus {
       lastRechargeAt: at == null || at <= 0 ? null : DateTime.fromMillisecondsSinceEpoch(at),
     );
   }
+}
+
+/// Fase da campanha: corridas concluídas pedidas e % sobre o valor original de cada uma.
+class Campaign99Phase {
+  const Campaign99Phase(this.rides, this.pct);
+  final int rides;
+  final double pct;
+}
+
+/// Campanha da 99 por fases (ex.: Multiplica 99). Vale só no [day] ("yyyy-MM-dd").
+class Campaign99Config {
+  const Campaign99Config({
+    required this.day,
+    required this.phases,
+    this.cap = 300,
+    this.tfMin = 80,
+    this.adjust = 0,
+    this.start = '00:00',
+    this.end = '23:59',
+  });
+
+  final String day;
+
+  /// Horário da campanha no dia ("HH:MM"): só contam as corridas dentro dele.
+  final String start;
+  final String end;
+  bool get allDay => start == '00:00' && end == '23:59';
+  final List<Campaign99Phase> phases;
+  final double cap;
+  final double tfMin;
+  final int adjust;
+
+  static const template = [
+    Campaign99Phase(8, 7),
+    Campaign99Phase(3, 20),
+    Campaign99Phase(2, 52),
+  ];
+
+  int get totalRides => phases.fold(0, (a, p) => a + p.rides);
+
+  Map<String, dynamic> toJson() => {
+        'day': day,
+        'start': start,
+        'end': end,
+        'phases': [
+          for (final p in phases) {'rides': p.rides, 'pct': p.pct}
+        ],
+        'cap': cap,
+        'tfMin': tfMin,
+        'adjust': adjust,
+      };
+
+  static Campaign99Config? fromJsonString(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      final day = (m['day'] as String?) ?? '';
+      if (day.isEmpty) return null;
+      return Campaign99Config(
+        day: day,
+        phases: [
+          for (final p in (m['phases'] as List? ?? const []))
+            Campaign99Phase((p['rides'] as num).toInt(), (p['pct'] as num).toDouble()),
+        ],
+        cap: (m['cap'] as num?)?.toDouble() ?? 0,
+        tfMin: (m['tfMin'] as num?)?.toDouble() ?? 0,
+        adjust: (m['adjust'] as num?)?.toInt() ?? 0,
+        start: (m['start'] as String?) ?? '00:00',
+        end: (m['end'] as String?) ?? '23:59',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// Andamento da campanha da 99 (só quando [active], isto é, a campanha é hoje).
+class Campaign99Status {
+  const Campaign99Status({
+    required this.config,
+    required this.active,
+    required this.today,
+    this.running = false,
+    this.done = 0,
+    this.phaseIdx = 0,
+    this.inPhase = 0,
+    this.phaseRides = 0,
+    this.bonus = 0,
+    this.phaseBonus = const [],
+    this.concluded = 0,
+    this.notFinished = 0,
+    this.open = 0,
+    this.tf,
+    this.eligible = true,
+    this.cancelsLeft,
+    this.nextPct,
+  });
+
+  final Campaign99Config? config;
+  final bool active;
+  final String today;
+
+  /// Dentro do horário da campanha agora.
+  final bool running;
+  final int done;
+  final int phaseIdx;
+  final int inPhase;
+  final int phaseRides;
+  final double bonus;
+  final List<double> phaseBonus;
+  final int concluded;
+  final int notFinished;
+  final int open;
+  final double? tf;
+  final bool eligible;
+  final int? cancelsLeft;
+  final double? nextPct;
+
+  bool get finished => config != null && phaseIdx >= config!.phases.length;
+
+  /// Fora do horário hoje: "começa às 16:00" / "encerrada às 20:00"; null dentro dele ou o dia todo.
+  String? get windowNote {
+    final c = config;
+    if (c == null || running || c.allDay) return null;
+    final now = DateTime.now();
+    final hm = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    return hm.compareTo(c.start) < 0 ? 'começa às ${c.start}' : 'encerrada às ${c.end}';
+  }
+
+  factory Campaign99Status.fromMap(Map<dynamic, dynamic> m) => Campaign99Status(
+        config: Campaign99Config.fromJsonString(m['config'] as String?),
+        active: m['active'] == true,
+        today: (m['today'] as String?) ?? '',
+        running: m['running'] == true,
+        done: (m['done'] as num?)?.toInt() ?? 0,
+        phaseIdx: (m['phaseIdx'] as num?)?.toInt() ?? 0,
+        inPhase: (m['inPhase'] as num?)?.toInt() ?? 0,
+        phaseRides: (m['phaseRides'] as num?)?.toInt() ?? 0,
+        bonus: (m['bonus'] as num?)?.toDouble() ?? 0,
+        phaseBonus: [for (final v in (m['phaseBonus'] as List? ?? const [])) (v as num).toDouble()],
+        concluded: (m['concluded'] as num?)?.toInt() ?? 0,
+        notFinished: (m['notFinished'] as num?)?.toInt() ?? 0,
+        open: (m['open'] as num?)?.toInt() ?? 0,
+        tf: (m['tf'] as num?)?.toDouble(),
+        eligible: m['eligible'] != false,
+        cancelsLeft: (m['cancelsLeft'] as num?)?.toInt(),
+        nextPct: (m['nextPct'] as num?)?.toDouble(),
+      );
+}
+
+/// Campanha do inDrive: [rides] corridas concluídas de [start] a [end] ("yyyy-MM-dd") rendem [bonus] na carteira.
+class InDriveCampaignConfig {
+  const InDriveCampaignConfig({required this.start, required this.end, required this.rides, required this.bonus});
+  final String start;
+  final String end;
+  final int rides;
+  final double bonus;
+
+  Map<String, dynamic> toJson() => {'start': start, 'end': end, 'rides': rides, 'bonus': bonus};
+
+  static InDriveCampaignConfig? fromJsonString(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      final c = InDriveCampaignConfig(
+        start: (m['start'] as String?) ?? '',
+        end: (m['end'] as String?) ?? '',
+        rides: (m['rides'] as num?)?.toInt() ?? 0,
+        bonus: (m['bonus'] as num?)?.toDouble() ?? 0,
+      );
+      return c.start.isEmpty || c.end.isEmpty || c.rides <= 0 ? null : c;
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+class InDriveCampaignStatus {
+  const InDriveCampaignStatus(
+      {this.config, required this.active, required this.today, this.done = 0, this.rideTimes = const []});
+  final InDriveCampaignConfig? config;
+  final bool active;
+  final String today;
+  final int done;
+
+  /// "time" dos cards que contam, na ordem em que terminaram.
+  final List<int> rideTimes;
+
+  /// "corrida 7/9 para bônus R$ 36" do card [time], ou null se ele não conta.
+  String? tagFor(int time) {
+    final c = config;
+    if (c == null) return null;
+    final i = rideTimes.indexOf(time);
+    if (i < 0) return null;
+    final b = c.bonus % 1 == 0 ? c.bonus.toInt().toString() : c.bonus.toStringAsFixed(2).replaceAll('.', ',');
+    return 'Campanha inDrive: corrida ${i + 1}/${c.rides} para bônus R\$ $b';
+  }
+
+  factory InDriveCampaignStatus.fromMap(Map<dynamic, dynamic> m) => InDriveCampaignStatus(
+        config: InDriveCampaignConfig.fromJsonString(m['config'] as String?),
+        active: m['active'] == true,
+        today: (m['today'] as String?) ?? '',
+        done: (m['done'] as num?)?.toInt() ?? 0,
+        rideTimes: [for (final v in (m['rideTimes'] as List? ?? const [])) (v as num).toInt()],
+      );
 }

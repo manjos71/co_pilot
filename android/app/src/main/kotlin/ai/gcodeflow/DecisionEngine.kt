@@ -114,7 +114,8 @@ object DecisionEngine {
         return (feePctOverride ?: Store.offerFeePct(offer.source, offer.rawTexts) ?: settings.inDriveFeePct).coerceIn(0.0, 50.0)
     }
 
-    fun evaluate(offer: Offer, settings: Settings, feePctOverride: Double? = null): Evaluation {
+    /** [extra]: ganho a mais da corrida fora da tarifa (bônus da campanha da 99), somado ao R$/km e ao R$/h. */
+    fun evaluate(offer: Offer, settings: Settings, feePctOverride: Double? = null, extra: Double = 0.0): Evaluation {
         val cfg = settings.getThresholdsFor(offer.source)
 
         val totalKm = (offer.pickupKm + offer.tripKm).coerceAtLeast(0.1)
@@ -122,7 +123,7 @@ object DecisionEngine {
 
         // inDrive: o semáforo avalia o que fica com o motorista (tarifa − taxa de serviço)
         val keep = 1.0 - serviceFeePct(offer, settings, feePctOverride) / 100.0
-        val netPrice = offer.price * keep
+        val netPrice = offer.price * keep + extra.coerceAtLeast(0.0)
         val perKm = netPrice / totalKm
         // Minutos da viagem desconhecidos (card compacto da 99): R$/hora não é calculado (0 = desconhecido)
         val perHour = if (offer.tripMinUnknown) 0.0 else netPrice / (totalMin / 60.0)

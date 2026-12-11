@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 
 import '../bridge.dart';
 import '../theme.dart';
+import 'campaign99_page.dart';
+import 'indrive_campaign_page.dart';
 import 'indrive_wallet_sheet.dart';
 import '../widgets/app_sheet.dart';
 import '../widgets/semaforo_tarja.dart';
@@ -50,6 +52,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String? _driveBusy; // ação do Drive em andamento
   Map<String, dynamic> _camera = const {}; // câmera de segurança: {running, since, file, error, folder}
   InDriveWalletStatus? _wallet; // carteira do inDrive (saldo pré-pago)
+  Campaign99Status? _campaign; // campanha da 99 (só no dia dela)
+  InDriveCampaignStatus? _idCampaign; // campanha do inDrive (só no período)
   bool _cameraBusy = false;
 
   @override
@@ -86,6 +90,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         Native.getAppVersion(),
         Native.securityCameraStatus(),
         widget.view == HomeView.inicio ? Native.inDriveWallet() : Future.value(null),
+        widget.view == HomeView.inicio ? Native.campaign99() : Future.value(null),
+        widget.view == HomeView.inicio ? Native.inDriveCampaign() : Future.value(null),
       ]);
       if (!mounted) return;
       final verInfo = results[3] as Map<String, dynamic>;
@@ -93,6 +99,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _loaded = true;
         _camera = results[4] as Map<String, dynamic>;
         _wallet = results[5] as InDriveWalletStatus?;
+        _campaign = results[6] as Campaign99Status?;
+        _idCampaign = results[7] as InDriveCampaignStatus?;
         _accessibilityOn = results[0] as bool;
         _settings = results[1] as AppSettings;
         _allHistory = results[2] as List<OfferRecord>;
@@ -527,6 +535,115 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// Campanha da 99 de hoje: fase, corridas, bônus e finalização numa linha, com a barra das fases embaixo.
+  Widget _campaignLine(Campaign99Status s) {
+    final c = s.config!;
+    final tfBad = !s.eligible;
+    return Pressable(
+      onTap: () async {
+        await openCampaign99Page(context, back: 'Início');
+        _refresh();
+      },
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 52),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+        decoration: Glass.card(radius: Radii.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              ClipRSuperellipse(
+                borderRadius: BorderRadius.circular(6),
+                child: Image.asset('assets/images/logo_99.png', width: 22, height: 22),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  s.finished
+                      ? 'Campanha 99 cumprida'
+                      : s.windowNote != null && s.done == 0
+                          ? 'Campanha 99 · ${s.windowNote}'
+                          : 'Campanha 99 · Fase ${s.phaseIdx + 1} · ${s.done}/${c.totalRides}'
+                              '${s.windowNote != null ? ' · ${s.windowNote}' : ''}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.body.copyWith(color: Neon.textDim),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text('+${walletBrl(s.bonus)}',
+                  style: AppText.headline.copyWith(
+                      color: Neon.amber, fontFeatures: const [FontFeature.tabularFigures()])),
+              if (s.tf != null) ...[
+                const SizedBox(width: 8),
+                Text('TF ${s.tf!.round()}%',
+                    style: AppText.caption.copyWith(
+                        color: tfBad ? Neon.red : Neon.textDim, fontWeight: FontWeight.w700)),
+              ],
+              const SizedBox(width: 2),
+              Icon(Icons.chevron_right_rounded, size: 20, color: Neon.textDim),
+            ]),
+            const SizedBox(height: 8),
+            Campaign99Bar(status: s),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Campanha do inDrive no período: "Campanha inDrive · 7/9 · bônus R$ 36".
+  Widget _idCampaignLine(InDriveCampaignStatus s) {
+    final c = s.config!;
+    final hit = s.done >= c.rides;
+    return Pressable(
+      onTap: () async {
+        await openInDriveCampaignPage(context, back: 'Início');
+        _refresh();
+      },
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 52),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+        decoration: Glass.card(radius: Radii.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              ClipRSuperellipse(
+                borderRadius: BorderRadius.circular(6),
+                child: Image.asset('assets/images/logo_indrive.png', width: 22, height: 22),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  hit ? 'Campanha inDrive cumprida' : 'Campanha inDrive · ${s.done}/${c.rides}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.body.copyWith(color: Neon.textDim),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(walletBrl(c.bonus),
+                  style: AppText.headline.copyWith(
+                      color: hit ? Neon.okGreen : Neon.amber, fontFeatures: const [FontFeature.tabularFigures()])),
+              const SizedBox(width: 2),
+              Icon(Icons.chevron_right_rounded, size: 20, color: Neon.textDim),
+            ]),
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(Radii.xs),
+              child: LinearProgressIndicator(
+                value: (s.done / c.rides).clamp(0, 1).toDouble(),
+                minHeight: 5,
+                backgroundColor: Neon.textDim.withValues(alpha: 0.18),
+                color: hit ? Neon.okGreen : Neon.amber,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _showItemOptionsHome(OfferRecord item) async {
     final action = await showActionSheet<String>(
       context,
@@ -620,6 +737,58 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
+                _whatsNewItem(
+                  icon: Icons.tablet_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Tablet Segue Lendo com o Pop-up Aberto (v1.5.98)',
+                  description:
+                      'Na tela dividida do tablet, o pop-up de preencher a corrida não pausa mais a leitura das ofertas '
+                      'na outra metade. No celular, enquanto ele cobre a 99, a leitura continua pausada, e com o teclado '
+                      'aberto o print segue à vista acima dele.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.photo_library_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Pop-up de Corrida em Vidro, com os Prints (v1.5.97)',
+                  description:
+                      'O pop-up de preencher a corrida ganhou o visual do app, em vidro. Abaixo dele (no tablet, ao lado) '
+                      'aparece o último print que o Amigão capturou: oferta lida ou tela com valor, no aceite e no fim. '
+                      'Deslize ou use "Anterior" e "Mais novo" para trocar, e toque no print para ampliar. O botão '
+                      'flutuante ficou 10% maior que o ícone dos apps no celular.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.verified_rounded,
+                  iconColor: Neon.okGreen,
+                  title: '99: Cancelamento, Início e Fim Mais Certos (v1.5.97)',
+                  description:
+                      'O aviso "corrida cancelada" sem autor só cancela a corrida aceita há até 3 min (era de outro '
+                      'pedido e cancelava a corrida em andamento). O cancelamento desfeito à mão não volta mais do '
+                      'outro aparelho; a corrida de R\$ 11,90 das 08:30 de 11/12 ficou sem ele. O início passa a ser '
+                      'marcado quando o botão "Iniciar corrida" (ou "Iniciar com PIN") some e a viagem começa, e não '
+                      'mais na chegada. O fim ignora o "Cobrar pagamento" que pisca no aceite e também vem da tela de '
+                      'avaliação.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.schedule_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Horário da Campanha da 99 (v1.5.96)',
+                  description:
+                      'A campanha da 99 ganhou horário de início e fim (padrão: o dia todo). Só contam as corridas dentro '
+                      'dele, e a etiqueta e o bônus na tarja aparecem só nesse horário. Fora dele, o Início avisa '
+                      '"começa às…" ou "encerrada às…".',
+                ),
+                _whatsNewItem(
+                  icon: Icons.emoji_events_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Campanhas da 99 e do inDrive (v1.5.95)',
+                  description:
+                      'Ajustes → Corridas. Campanha da 99 (Multiplica 99): ligue só no dia, informe as fases (corridas e '
+                      '%), o teto e a finalização mínima. O Início mostra fase, corridas, bônus e a taxa de finalização '
+                      '(em vermelho abaixo da mínima); a tarja da 99 mostra quanto a oferta rende a mais, e esse bônus '
+                      'entra no R\$/km e no R\$/h. Campanha do inDrive: período, número de corridas e bônus; os cards '
+                      'mostram "corrida 7/9 para bônus R\$ 36" e, batida a meta, o bônus entra na carteira no dia '
+                      'seguinte. Fora do dia ou do período, nada aparece.',
+                ),
                 _whatsNewItem(
                   icon: Icons.check_circle_rounded,
                   iconColor: Neon.okGreen,
@@ -2711,6 +2880,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             const SizedBox(height: 8),
             _walletLine(_wallet!),
           ],
+          if (_campaign?.active == true) ...[
+            const SizedBox(height: 8),
+            _campaignLine(_campaign!),
+          ],
+          if (_idCampaign?.active == true && _idCampaign?.config != null) ...[
+            const SizedBox(height: 8),
+            _idCampaignLine(_idCampaign!),
+          ],
           const SizedBox(height: 12),
           BentoRow(children: [
             BentoTile(
@@ -2859,11 +3036,15 @@ class OfferTile extends StatelessWidget {
     required this.offer,
     this.big = false,
     this.onLongPress,
+    this.campaignTag,
   });
 
   final OfferRecord offer;
   final bool big;
   final VoidCallback? onLongPress;
+
+  /// Campanha do inDrive: "corrida 7/9 para bônus R$ 36" (só nas corridas que contam).
+  final String? campaignTag;
 
   static String _formatTime(int epochMs) {
     if (epochMs <= 0) return '';
@@ -3336,6 +3517,20 @@ class OfferTile extends StatelessWidget {
                 _lifecycleRow(Icons.hail_rounded, 'Embarque', offer.tripStartedAt!, offer.tripStartedVia, Neon.cyan),
               if (offer.tripEndedAt != null)
                 _lifecycleRow(Icons.flag_rounded, 'Fim', offer.tripEndedAt!, null, Neon.white70),
+              if (campaignTag != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Row(children: [
+                    Icon(Icons.emoji_events_rounded, size: 14, color: Neon.amber),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(campaignTag!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: Neon.amber, fontSize: 11, fontWeight: FontWeight.w700)),
+                    ),
+                  ]),
+                ),
               if (offer.canceledAt != null)
                 _lifecycleRow(
                   Icons.cancel_rounded,
