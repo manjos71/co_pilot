@@ -44,4 +44,48 @@ void main() {
     expect(base('alugado').perKm, closeTo(1.20, 1e-9)); // combustível 0,50 + aluguel 0,60 + excedente 0,10
     expect(VehicleCostConfig.fromJson(base('alugado').toJson()).perKm, closeTo(1.20, 1e-9));
   });
+
+  group('motor e energia em uso', () {
+    test('configuração antiga (um preço e um consumo) vira a da gasolina, carro flex', () {
+      final c = VehicleCostConfig.fromJson('{"fuelPrice": 6.19, "kmPerLiter": 11}');
+      expect(c.powertrain, 'flex');
+      expect(c.fuelInUse.id, 'gasolina');
+      expect(c.fuelPrice, 6.19);
+      expect(c.kmPerLiter, 11);
+      expect([for (final f in c.availableFuels) f.id], ['gasolina', 'etanol']);
+    });
+
+    test('flex com kit GNV: troca a energia em uso e o custo acompanha', () {
+      final c = VehicleCostConfig(powertrain: 'flex', hasGnv: true, fuelPrices: {
+        'gasolina': 6.0, 'etanol': 4.0, 'gnv': 5.0,
+      }, fuelEfficiency: {'gasolina': 12, 'etanol': 8, 'gnv': 14});
+      expect([for (final f in c.availableFuels) f.id], ['gasolina', 'etanol', 'gnv']);
+      expect(c.fuel, closeTo(0.5, 1e-9));
+      c.fuelInUse = FuelKind.gnv;
+      expect(c.fuel, closeTo(5 / 14, 1e-9));
+      final back = VehicleCostConfig.fromJson(c.toJson());
+      expect(back.fuelInUse.id, 'gnv');
+      expect(back.hasGnv, isTrue);
+      expect(back.fuelPrice, 5.0); // fuelPrice/kmPerLiter gravados = os da energia em uso (o nativo usa)
+    });
+
+    test('tirou o kit GNV: volta para uma energia que o carro tem', () {
+      final c = VehicleCostConfig(powertrain: 'gasolina', hasGnv: true, fuelInUse: 'gnv');
+      expect(c.fuelInUse.id, 'gnv');
+      c.hasGnv = false;
+      expect(c.fuelInUse.id, 'gasolina');
+    });
+
+    test('elétrico: só kWh, sem GNV e sem troca de óleo', () {
+      final c = VehicleCostConfig(
+        powertrain: 'eletrico', hasGnv: true,
+        fuelPrices: {'eletrico': 0.9}, fuelEfficiency: {'eletrico': 6},
+        oilChangePrice: 250, oilIntervalKm: 10000,
+      );
+      expect([for (final f in c.availableFuels) f.id], ['eletrico']);
+      expect(c.fuelInUse.perUnit, 'km/kWh');
+      expect(c.fuel, closeTo(0.15, 1e-9));
+      expect(c.oil, 0);
+    });
+  });
 }

@@ -39,6 +39,7 @@ class MainActivity : FlutterActivity() {
         try { store.fixHistory1012b() } catch (_: Exception) {}
         try { store.fixHistory1012c() } catch (_: Exception) {}
         try { store.fixHistory1112() } catch (_: Exception) {}
+        try { store.fixHistory1112b() } catch (_: Exception) {}
         ScreenshotHelper.ensureFoldersExist(this)
     }
 
@@ -297,6 +298,27 @@ class MainActivity : FlutterActivity() {
 
                 // Carteira do inDrive: saldo estimado, saldo informado pelo motorista e recargas
                 "inDriveWallet" -> result.success(store.inDriveWalletStatus())
+
+                // Abastecimentos: odômetro parcial + valor pago → litros e km/l
+                "fuelLog" -> result.success(store.fuelLogStatus())
+                "addFuelEntry", "editFuelEntry" -> {
+                    val km = call.argument<Double>("km")
+                    val amount = call.argument<Double>("amount")
+                    val price = call.argument<Double>("price")
+                    val fuel = call.argument<String>("fuel")?.takeIf { it.isNotBlank() } ?: "gasolina"
+                    val id = call.argument<Number>("id")?.toLong()
+                    if (km == null || amount == null || price == null || km <= 0.0 || amount <= 0.0 || price <= 0.0)
+                        result.error("ARG", "km/amount/price", null)
+                    else if (call.method == "editFuelEntry") {
+                        if (id == null) result.error("ARG", "id", null)
+                        else { store.editFuelEntry(id, km, amount, price, fuel); result.success(store.fuelLogStatus()) }
+                    } else { store.addFuelEntry(km, amount, price, fuel); result.success(store.fuelLogStatus()) }
+                }
+                "deleteFuelEntry" -> {
+                    val id = call.argument<Number>("id")?.toLong()
+                    if (id == null) result.error("ARG", "id", null)
+                    else { store.deleteFuelEntry(id, call.argument<Boolean>("deleted") ?: true); result.success(store.fuelLogStatus()) }
+                }
                 "campaign99" -> result.success(store.campaign99Status())
                 "inDriveCampaign" -> result.success(store.inDriveCampaignStatus())
                 "setInDriveCampaign" -> {

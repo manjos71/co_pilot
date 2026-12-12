@@ -90,11 +90,10 @@ class _WalletBody extends StatelessWidget {
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
-          if (s.projected != s.balance)
+          if (s.reserved > 0)
             Text(
-              'Depois da corrida em andamento: ${walletBrl(s.projected)}',
-              style: dim.copyWith(
-                  color: s.projected < 0 ? Neon.red : Neon.textDim),
+              'Já sem a taxa de ${walletBrl(s.reserved)} da corrida aceita (volta se cancelar)',
+              style: dim,
             ),
           if (s.lastRechargeAmount != null && s.lastRechargeAt != null)
             Padding(

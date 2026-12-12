@@ -7,6 +7,7 @@ import org.json.JSONObject
  * Situação do carro ("ownership"):
  *  - quitado: combustível + pneus + óleo + documentação + manutenção (R$/mês ÷ km/mês) + depreciação;
  *  - financiado: tudo do quitado + parcela (R$/mês ÷ km/mês);
+ *  - elétrico: sem troca de óleo; "fuelPrice"/"kmPerLiter" já vêm da energia em uso (R$/kWh e km/kWh, R$/m³ e km/m³…);
  *  - alugado: combustível + aluguel (R$/semana ÷ km/semana) + km excedente sobre a franquia semanal.
  */
 object VehicleCost {
@@ -29,7 +30,8 @@ object VehicleCost {
                 val maintMonthly = if (o.has("maintenanceMonthly")) d("maintenanceMonthly") else d("maintenancePerKm") * monthlyKm
                 fuel +
                     (if (d("tireLifeKm") > 0) d("tireSetPrice") / d("tireLifeKm") else 0.0) +
-                    (if (d("oilIntervalKm") > 0) d("oilChangePrice") / d("oilIntervalKm") else 0.0) +
+                    // Elétrico não troca óleo
+                    (if (o.optString("powertrain") != "eletrico" && d("oilIntervalKm") > 0) d("oilChangePrice") / d("oilIntervalKm") else 0.0) +
                     (if (annualKm > 0) d("annualDocs") / annualKm else 0.0) +
                     (if (monthlyKm > 0) maintMonthly / monthlyKm else 0.0) +
                     d("vehicleValue") * d("depreciationPct10k") / 100.0 / 10_000.0 +

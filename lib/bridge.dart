@@ -511,6 +511,7 @@ class OfferRecord {
     this.canceledAt,
     this.canceledBy,
     this.offerPrice,
+    this.listedPrice,
     this.tripStartedAt,
     this.tripStartedVia,
     this.tripEndedAt,
@@ -623,6 +624,13 @@ class OfferRecord {
   bool get isInProgress => !isBonus && accepted && tripStartedAt != null && tripEndedAt == null && !isCanceled;
   final String? arrivedVia;
   final double? offerPrice; // valor original da oferta quando o valor combinado é outro (contra-oferta inDrive)
+  final double? listedPrice; // 99: valor do card antes do valor final da plataforma (tela final ou "Ganhos aumentados")
+
+  /// Valor estimado quando a plataforma pagou outro depois do fim; null sem ajuste. Fica riscado ao lado do pago.
+  double? get adjustedFrom {
+    final l = listedPrice;
+    return l != null && l > 0 && (l - price).abs() >= 0.01 ? l : null;
+  }
   final int? tripStartedAt; // instante do início da viagem (passageiro a bordo)
   final String? tripStartedVia; // 'clique' | 'tela'
   final int? tripEndedAt;
@@ -719,6 +727,7 @@ class OfferRecord {
       canceledAt: canceledAt,
       canceledBy: canceledBy,
       offerPrice: offerPrice,
+      listedPrice: listedPrice,
       tripStartedAt: tripStartedAt ?? this.tripStartedAt,
       tripStartedVia: tripStartedVia ?? this.tripStartedVia,
       tripEndedAt: tripEndedAt ?? this.tripEndedAt,
@@ -787,6 +796,7 @@ class OfferRecord {
         canceledBy: m['canceledBy'] as String?,
         arrivedVia: m['arrivedVia'] as String?,
         offerPrice: (m['offerPrice'] as num?)?.toDouble(),
+        listedPrice: (m['listedPrice'] as num?)?.toDouble(),
         tripStartedAt: (m['tripStartedAt'] as num?)?.toInt(),
         tripStartedVia: m['tripStartedVia'] as String?,
         tripEndedAt: (m['tripEndedAt'] as num?)?.toInt(),
@@ -1228,6 +1238,38 @@ class Native {
     return r == null ? null : InDriveWalletStatus.fromMap(r);
   }
 
+  /// Abastecimentos: litros, km/l de cada um e média geral.
+  static Future<FuelLogStatus?> fuelLog() async {
+    try {
+      final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('fuelLog');
+      return r == null ? null : FuelLogStatus.fromMap(r);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Novo abastecimento: km do odômetro parcial, valor pago, preço por unidade e a energia (gasolina, gnv, eletrico…).
+  static Future<FuelLogStatus?> addFuelEntry(
+      {required double km, required double amount, required double price, required String fuel}) async {
+    final r = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'addFuelEntry', {'km': km, 'amount': amount, 'price': price, 'fuel': fuel});
+    return r == null ? null : FuelLogStatus.fromMap(r);
+  }
+
+  /// Corrige um abastecimento lançado errado.
+  static Future<FuelLogStatus?> editFuelEntry(int id,
+      {required double km, required double amount, required double price, required String fuel}) async {
+    final r = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'editFuelEntry', {'id': id, 'km': km, 'amount': amount, 'price': price, 'fuel': fuel});
+    return r == null ? null : FuelLogStatus.fromMap(r);
+  }
+
+  /// Apaga um abastecimento (ou desfaz a exclusão com [deleted] = false).
+  static Future<FuelLogStatus?> deleteFuelEntry(int id, {bool deleted = true}) async {
+    final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('deleteFuelEntry', {'id': id, 'deleted': deleted});
+    return r == null ? null : FuelLogStatus.fromMap(r);
+  }
+
   /// Campanha da 99 por fases: configuração e, se é hoje, o andamento.
   static Future<Campaign99Status?> campaign99() async {
     try {
@@ -1288,12 +1330,13 @@ class Native {
 /// github
 
 
-/// Carteira do inDrive: saldo estimado (saldo informado + recargas − taxas das corridas concluídas).
+/// Carteira do inDrive: saldo estimado (saldo informado + recargas − taxas das corridas aceitas e concluídas).
 class InDriveWalletStatus {
   const InDriveWalletStatus({
     required this.configured,
     required this.balance,
     required this.projected,
+    this.reserved = 0,
     this.lastRechargeAmount,
     this.lastRechargeAt,
   });
@@ -1301,11 +1344,14 @@ class InDriveWalletStatus {
   /// O motorista já informou o saldo uma vez (sem isso, nada aparece).
   final bool configured;
 
-  /// Saldo agora.
+  /// Saldo agora (já sem as taxas das corridas aceitas e ainda abertas).
   final double balance;
 
-  /// Saldo depois das corridas do inDrive em andamento.
+  /// Saldo com mais uma oferta (igual a [balance] quando não há oferta).
   final double projected;
+
+  /// Taxas já descontadas no aceite de corridas ainda abertas (voltam se a corrida for cancelada).
+  final double reserved;
   final double? lastRechargeAmount;
   final DateTime? lastRechargeAt;
 
@@ -1315,8 +1361,76 @@ class InDriveWalletStatus {
       configured: m['configured'] == true,
       balance: (m['balance'] as num?)?.toDouble() ?? 0,
       projected: (m['projected'] as num?)?.toDouble() ?? 0,
+      reserved: (m['reserved'] as num?)?.toDouble() ?? 0,
       lastRechargeAmount: (m['lastRechargeAmount'] as num?)?.toDouble(),
       lastRechargeAt: at == null || at <= 0 ? null : DateTime.fromMillisecondsSinceEpoch(at),
+    );
+  }
+}
+
+/// Um abastecimento: odômetro parcial, valor pago, preço por unidade, unidades (litros, m³, kWh), rendimento e a
+/// média acumulada da energia dele até ali.
+class FuelEntry {
+  const FuelEntry({
+    required this.id,
+    required this.fuel,
+    required this.km,
+    required this.amount,
+    required this.price,
+    required this.liters,
+    required this.kmPerLiter,
+    required this.average,
+  });
+  final int id;
+  final String fuel; // gasolina | etanol | diesel | gnv | eletrico
+  final double km, amount, price, liters, kmPerLiter, average;
+  DateTime get at => DateTime.fromMillisecondsSinceEpoch(id);
+
+  factory FuelEntry.fromMap(Map<dynamic, dynamic> m) {
+    double d(String k) => (m[k] as num?)?.toDouble() ?? 0;
+    return FuelEntry(
+      id: (m['id'] as num).toInt(),
+      fuel: (m['fuel'] as String?) ?? 'gasolina',
+      km: d('km'),
+      amount: d('amount'),
+      price: d('price'),
+      liters: d('liters'),
+      kmPerLiter: d('kmPerLiter'),
+      average: d('average'),
+    );
+  }
+}
+
+/// Resumo de uma energia: média (soma dos km ÷ soma das unidades), totais e quantidade.
+class FuelSummary {
+  const FuelSummary({this.average = 0, this.totalKm = 0, this.totalLiters = 0, this.count = 0});
+  final double average, totalKm, totalLiters;
+  final int count;
+}
+
+/// Registro de abastecimentos (do mais antigo ao mais novo) e o resumo de cada energia.
+class FuelLogStatus {
+  const FuelLogStatus({this.entries = const [], this.byFuel = const {}});
+  final List<FuelEntry> entries;
+  final Map<String, FuelSummary> byFuel;
+
+  List<FuelEntry> entriesOf(String fuel) => [for (final e in entries) if (e.fuel == fuel) e];
+  double? averageOf(String fuel) => byFuel[fuel]?.average;
+
+  factory FuelLogStatus.fromMap(Map<dynamic, dynamic> m) {
+    final bf = <String, FuelSummary>{};
+    final raw = m['byFuel'];
+    if (raw is Map) {
+      raw.forEach((k, v) {
+        if (v is! Map) return;
+        double d(String key) => (v[key] as num?)?.toDouble() ?? 0;
+        bf[k.toString()] = FuelSummary(
+            average: d('average'), totalKm: d('totalKm'), totalLiters: d('totalLiters'), count: (v['count'] as num?)?.toInt() ?? 0);
+      });
+    }
+    return FuelLogStatus(
+      entries: [for (final e in (m['entries'] as List? ?? const [])) FuelEntry.fromMap(e as Map)],
+      byFuel: bf,
     );
   }
 }

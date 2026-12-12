@@ -12,7 +12,8 @@ import kotlin.math.round
  * - `base`/`baseAt`: o saldo que o motorista informou e quando (a correção mais recente vale);
  * - `recharges`: recargas lançadas depois. Antes de `baseAt` já estão dentro do saldo informado e não contam de novo.
  *
- * Saldo = base + recargas depois de baseAt − taxas das corridas do inDrive concluídas depois de baseAt.
+ * Saldo = base + recargas depois de baseAt − taxas das corridas do inDrive concluídas depois de baseAt − taxas das
+ * corridas aceitas e ainda abertas (a taxa sai no aceite, para o motorista já ver como fica; cancelou, ela volta).
  * A junção entre os aparelhos não depende de relógio: recargas somam por id e o saldo-base mais recente vence.
  */
 object InDriveWallet {
@@ -71,13 +72,42 @@ object InDriveWallet {
         o.optBoolean("accepted", false) && t(o, "tripEndedAt") > 0L && t(o, "canceledAt") == 0L &&
             (t(o, "tripStartedAt") > 0L || o.optBoolean("manual", false) || o.optString("acceptedVia") == "print")
 
-    /** Em andamento = começou, não terminou nem foi cancelada (até 3 h: card esquecido sem fim não pesa para sempre). */
-    private fun inProgress(o: JSONObject, now: Long) =
-        t(o, "tripStartedAt").let { it > 0L && now - it < IN_PROGRESS_MAX_MS } &&
-            t(o, "tripEndedAt") == 0L && t(o, "canceledAt") == 0L
+    private fun acceptedAt(o: JSONObject) = t(o, "acceptedAt").takeIf { it > 0L } ?: o.optLong("time", 0L)
 
-    /** Saldo agora: base + recargas − taxas das corridas do inDrive concluídas depois do saldo informado. */
-    fun balance(w: JSONObject, history: JSONArray, defaultPct: Double): Double {
+    /**
+     * Aberta = aceita (e não descartada como contraproposta que não veio), sem fim e sem cancelamento, aceita há até 3 h
+     * (card esquecido sem fim não pesa para sempre).
+     */
+    private fun open(o: JSONObject, now: Long) =
+        o.optBoolean("accepted", false) && t(o, "bidNotTakenAt") == 0L &&
+            t(o, "tripEndedAt") == 0L && t(o, "canceledAt") == 0L &&
+            acceptedAt(o).let { it > 0L && now - it in 0 until IN_PROGRESS_MAX_MS }
+
+    private fun confirmed(o: JSONObject) = t(o, "arrivedAt") > 0L || t(o, "tripStartedAt") > 0L
+
+    /**
+     * Taxas reservadas no aceite: corridas do inDrive abertas. Das que ainda não tiveram chegada nem embarque, só a
+     * aceita por último conta (contrapropostas enviadas uma atrás da outra não descontam todas juntas).
+     */
+    fun reservedFees(history: JSONArray, defaultPct: Double, now: Long): Double {
+        var f = 0.0
+        var pending: JSONObject? = null
+        for (i in 0 until history.length()) {
+            val o = history.optJSONObject(i) ?: continue
+            if (!isInDrive(o) || !open(o, now)) continue
+            if (confirmed(o)) f += fee(o, defaultPct)
+            else if (pending == null || acceptedAt(o) > acceptedAt(pending)) pending = o
+        }
+        pending?.let { f += fee(it, defaultPct) }
+        return round2(f)
+    }
+
+    /**
+     * Saldo agora: base + recargas − taxas das corridas do inDrive concluídas depois do saldo informado − taxas das
+     * corridas aceitas e abertas ([reservedFees], valem mesmo se aceitas antes do saldo informado: o inDrive só desconta
+     * no fim).
+     */
+    fun balance(w: JSONObject, history: JSONArray, defaultPct: Double, now: Long = System.currentTimeMillis()): Double {
         val baseAt = w.optLong("baseAt", 0L)
         var b = w.optDouble("base", 0.0)
         val rs = w.optJSONArray("recharges") ?: JSONArray()
@@ -89,22 +119,12 @@ object InDriveWallet {
             val o = history.optJSONObject(i) ?: continue
             if (isInDrive(o) && completed(o) && t(o, "tripEndedAt") > baseAt) b -= fee(o, defaultPct)
         }
-        return round2(b)
+        return round2(b - reservedFees(history, defaultPct, now))
     }
 
-    /** Taxas das corridas do inDrive em andamento: saem da carteira quando terminarem. */
-    fun inProgressFees(history: JSONArray, defaultPct: Double, now: Long): Double {
-        var f = 0.0
-        for (i in 0 until history.length()) {
-            val o = history.optJSONObject(i) ?: continue
-            if (isInDrive(o) && inProgress(o, now)) f += fee(o, defaultPct)
-        }
-        return round2(f)
-    }
-
-    /** Saldo depois de terminar as corridas em andamento e mais uma de taxa [extraFee] (a oferta na tela). */
+    /** Saldo agora e mais uma corrida de taxa [extraFee] (a oferta na tela). */
     fun projected(w: JSONObject, history: JSONArray, defaultPct: Double, now: Long, extraFee: Double = 0.0): Double =
-        round2(balance(w, history, defaultPct) - inProgressFees(history, defaultPct, now) - extraFee)
+        round2(balance(w, history, defaultPct, now) - extraFee)
 
     private fun round2(v: Double) = round(v * 100.0) / 100.0
 

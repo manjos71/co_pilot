@@ -1031,6 +1031,47 @@ class Store(context: Context) {
             return false
         }
 
+        /**
+         * Card do ajuste "Ganhos aumentados | Estimado" ([OfferParser.adjustedEarnings99]): a ÚLTIMA corrida encerrada
+         * da plataforma (o painel fica na tela inicial da 99 até a próxima), se o valor original dela é o estimado — ou,
+         * sem valor lido, se encerrou há até 10 min. Ajuste já gravado (finalValue igual) não volta: não desfaz edição
+         * do motorista. Pura, para teste.
+         */
+        fun adjustedPriceTargetIn(arr: JSONArray, source: String, estimate: Double, final: Double, atMs: Long): JSONObject? {
+            var last: JSONObject? = null
+            var lastEnd = 0L
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                if (!o.optString("source", "").equals(source, ignoreCase = true) || !liveAccepted(o)) continue
+                if (o.optString("entryType", "offer") == "bonus") continue
+                if (!o.isNull("canceledAt") && o.optLong("canceledAt", 0L) > 0L) continue
+                val end = if (o.isNull("tripEndedAt")) 0L else o.optLong("tripEndedAt", 0L)
+                if (end <= 0L || end > atMs + 60_000L || atMs - end > 12 * 3600_000L) continue
+                if (end > lastEnd) { last = o; lastEnd = end }
+            }
+            val o = last ?: return null
+            if (kotlin.math.abs(o.optDouble("finalValue", Double.NaN) - final) < 0.01) return null
+            val original = o.optDouble("listedPrice", 0.0).takeIf { it > 0.0 } ?: o.optDouble("price", 0.0)
+            val matches = kotlin.math.abs(original - estimate) < 0.01 || (original <= 0.0 && atMs - lastEnd <= 10 * 60_000L)
+            return o.takeIf { matches }
+        }
+
+        /**
+         * Valor ajustado lançado à mão ("Editar corrida", quando a leitura do fim escapou): diferente do valor da
+         * corrida [price], vira o valor do card e o da corrida fica em "listedPrice", riscado ao lado. Vazio ou igual
+         * desfaz o ajuste. [price] null = o valor da corrida que o card já tem. Pura, para teste.
+         */
+        fun setAdjustedPrice(o: JSONObject, price: Double?, adjusted: Double?) {
+            val base = price ?: o.optDouble("listedPrice", 0.0).takeIf { it > 0.0 } ?: o.optDouble("price", 0.0)
+            val adj = adjusted?.takeIf { it > 0.0 && kotlin.math.abs(it - base) >= 0.01 }
+            if (adj == null) {
+                o.put("price", base)
+                o.remove("listedPrice")
+            } else {
+                o.put("listedPrice", base).put("price", adj)
+            }
+        }
+
         /** Card encadeado tocado vale por até 90 min (a corrida em andamento termina e a encadeada é aceita antes disso). */
         const val CHAINED_TAP_TTL_MS = 90 * 60_000L
 
@@ -1754,9 +1795,9 @@ class Store(context: Context) {
      * aceito e cancelado. Uma vez por corrida. Retorna "aplicada", "criada" ou null (já tinha / excluído).
      */
     @Synchronized
-    fun applyCancelFee(source: String, atMs: Long, value: Double, cancelOpen: Boolean = false): String? {
-        // Tela "Você cancelou a corrida": a aceita ainda aberta é a cancelada (o aviso pode ter sido ignorado antes)
-        if (cancelOpen) markCanceled(source, atMs, "motorista")
+    fun applyCancelFee(source: String, atMs: Long, value: Double, cancelOpen: Boolean = false, by: String = "motorista"): String? {
+        // Tela do cancelamento: a aceita ainda aberta é a cancelada (o aviso pode ter sido ignorado antes)
+        if (cancelOpen) markCanceled(source, atMs, by)
         val arr = JSONArray(prefs.getString("history", "[]"))
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
@@ -1771,7 +1812,7 @@ class Store(context: Context) {
         }
         if (JSONObject(deletedJson()).has(atMs.toString())) return null
         addAcceptedWithoutOffer(source, atMs, "cancelamento com taxa", "Corrida cancelada com taxa de deslocamento (aceite não lido)") { card ->
-            card.put("canceledAt", atMs).put("canceledAtText", formatDateTime(atMs)).put("canceledBy", "motorista").put("cancelFee", value)
+            card.put("canceledAt", atMs).put("canceledAtText", formatDateTime(atMs)).put("canceledBy", by).put("cancelFee", value)
         }
         return "criada"
     }
@@ -2265,6 +2306,28 @@ class Store(context: Context) {
         DiagLog.log("HISTORICO", "correção autorizada de 11/12: 99 R$ 11,90 das 08:30 sem o cancelamento falso das 08:43")
     }
 
+    /**
+     * Pedido do motorista em 11/12 (print do "Ganhos aumentados"): a 99 R$ 19,80 das 12:26 pagou R$ 23,80 (tela das
+     * 13:01:44, antes de o Amigão ler esse ajuste). Grava como o ajuste automático ([applyAdjustedPrice]), uma vez
+     * por aparelho, só se o card ainda está com o estimado.
+     */
+    @Synchronized
+    fun fixHistory1112b() {
+        if (prefs.getBoolean("history_fix_1112b", false)) return
+        prefs.edit().putBoolean("history_fix_1112b", true).apply()
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        val o = (0 until arr.length()).map { arr.getJSONObject(it) }.firstOrNull { it.optLong("time") == 1797002779870L }
+        if (o == null || o.optString("source") != "99" || kotlin.math.abs(o.optDouble("price", 0.0) - 19.8) >= 0.01 ||
+            o.optDouble("listedPrice", 0.0) > 0.0) {
+            DiagLog.log("HISTORICO", "ajuste de 11/12 (99 R$ 19,80 → R$ 23,80): card já estava certo")
+            return
+        }
+        o.put("listedPrice", 19.8).put("finalValue", 23.8).put("price", 23.8)
+        reevaluate(o)
+        saveHistory(arr)
+        DiagLog.log("HISTORICO", "ajuste de 11/12: 99 das 12:26 com o valor pago pela 99 (estimado R$ 19,80 → R$ 23,80)")
+    }
+
     /** Corrida da plataforma aceita depois de [atMs]? ([acceptedAfterIn]) */
     fun acceptedAfter(source: String, atMs: Long): Boolean =
         acceptedAfterIn(JSONArray(prefs.getString("history", "[]")), source, atMs)
@@ -2594,6 +2657,21 @@ class Store(context: Context) {
         return null
     }
 
+    /**
+     * Ganhos ajustados pela plataforma depois do fim ([adjustedPriceTargetIn]): o valor final vira o valor do card (é
+     * o que conta nos ganhos) e o estimado fica em "listedPrice", riscado no histórico. Retorna o card alterado.
+     */
+    @Synchronized
+    fun applyAdjustedPrice(source: String, estimate: Double, final: Double, atMs: Long = System.currentTimeMillis()): JSONObject? {
+        val arr = JSONArray(prefs.getString("history", "[]"))
+        val o = adjustedPriceTargetIn(arr, source, estimate, final, atMs) ?: return null
+        if (o.optDouble("listedPrice", 0.0) <= 0.0) o.put("listedPrice", estimate)
+        o.put("finalValue", final).put("price", final)
+        reevaluate(o)
+        saveHistory(arr)
+        return o
+    }
+
     /** Reescreve as paradas de um card (lista vazia = sem paradas). */
     @Synchronized
     fun setStops(time: Long, stops: List<String>): Boolean {
@@ -2640,7 +2718,8 @@ class Store(context: Context) {
             val o = arr.getJSONObject(i)
             if (o.optLong("time", 0L) != time) continue
             fun num(k: String): Double? = (m[k] as? Number)?.toDouble()
-            num("price")?.let { o.put("price", it) }
+            if (m.containsKey("adjustedPrice")) setAdjustedPrice(o, num("price"), num("adjustedPrice"))
+            else num("price")?.let { o.put("price", it) }
             num("pickupKm")?.let { o.put("pickupKm", it) }
             num("pickupMin")?.let { o.put("pickupMin", it.toInt()) }
             num("tripKm")?.let { o.put("tripKm", it) }
@@ -3084,7 +3163,10 @@ class Store(context: Context) {
 
         val type = str("type") ?: "ride"
         val source = str("source") ?: "Uber"
-        val price = num("price") ?: 0.0
+        val listed = num("price") ?: 0.0
+        // Valor ajustado pela plataforma depois do fim: é o que conta; o da corrida fica riscado ([setAdjustedPrice])
+        val adjusted = num("adjustedPrice")?.takeIf { type != "bonus" && it > 0.0 && kotlin.math.abs(it - listed) >= 0.01 }
+        val price = adjusted ?: listed
         val time = uniqueTime(long("time") ?: System.currentTimeMillis())
         val note = str("note")
 
@@ -3121,6 +3203,7 @@ class Store(context: Context) {
             val offerOnly = m["offerOnly"] as? Boolean ?: false // só registro da oferta (sem aceite)
             o.put("entryType", if (auto) "offer" else "ride").put("manual", !auto).put("note", note ?: JSONObject.NULL)
             o.put("reservation", m["reservation"] as? Boolean ?: false)
+            if (adjusted != null) o.put("listedPrice", listed)
             if (m.containsKey("tip")) setTip(o, num("tip"))
             if (m.containsKey("toll")) setToll(o, num("toll"))
             // Taxa de deslocamento (99): a corrida nasce CANCELADA com a taxa
@@ -3316,6 +3399,7 @@ class Store(context: Context) {
                 "canceledBy" to if (!o.has("canceledBy") || o.isNull("canceledBy")) null else o.optString("canceledBy"),
                 "arrivedVia" to if (o.isNull("arrivedVia")) null else o.optString("arrivedVia"),
                 "offerPrice" to if (o.isNull("offerPrice")) null else o.optDouble("offerPrice"),
+                "listedPrice" to if (o.isNull("listedPrice")) null else o.optDouble("listedPrice"),
                 "tripStartedAt" to if (o.isNull("tripStartedAt")) null else o.optLong("tripStartedAt"),
                 "tripStartedAtText" to if (o.isNull("tripStartedAtText")) null else o.optString("tripStartedAtText"),
                 "tripStartedVia" to if (o.isNull("tripStartedVia")) null else o.optString("tripStartedVia"),
@@ -3501,6 +3585,49 @@ class Store(context: Context) {
         }
     }
 
+    // ------------------------------------------------- abastecimentos (km/l real)
+
+    fun fuelLog(): JSONArray = FuelLog.parse(prefs.getString("fuel_log", null))
+
+    /** Abastecimento: km do odômetro parcial, valor pago e preço do litro. Vai ao outro aparelho na hora. */
+    @Synchronized
+    fun addFuelEntry(km: Double, amount: Double, price: Double, fuel: String): JSONArray {
+        val log = FuelLog.withEntry(fuelLog(), System.currentTimeMillis(), km, amount, price, fuel)
+        prefs.edit().putString("fuel_log", log.toString()).apply()
+        try { LinkManager.pushFuelLog(appContext, log) } catch (_: Exception) {}
+        return log
+    }
+
+    /** Corrige um abastecimento lançado errado. */
+    @Synchronized
+    fun editFuelEntry(id: Long, km: Double, amount: Double, price: Double, fuel: String): JSONArray {
+        val log = FuelLog.withEdited(fuelLog(), id, km, amount, price, fuel, System.currentTimeMillis())
+        prefs.edit().putString("fuel_log", log.toString()).apply()
+        try { LinkManager.pushFuelLog(appContext, log) } catch (_: Exception) {}
+        return log
+    }
+
+    /** Apaga (ou, com [deleted] = false, desfaz a exclusão de) um abastecimento. */
+    @Synchronized
+    fun deleteFuelEntry(id: Long, deleted: Boolean = true): JSONArray {
+        val log = FuelLog.withDeleted(fuelLog(), id, deleted)
+        prefs.edit().putString("fuel_log", log.toString()).apply()
+        try { LinkManager.pushFuelLog(appContext, log) } catch (_: Exception) {}
+        return log
+    }
+
+    /** Abastecimentos do outro aparelho ([FuelLog.merge]). Retorna true se mudou. */
+    @Synchronized
+    fun mergeFuelLog(incoming: JSONArray): Boolean {
+        val before = fuelLog()
+        val merged = FuelLog.merge(before, incoming)
+        if (merged.toString() == before.toString()) return false
+        prefs.edit().putString("fuel_log", merged.toString()).apply()
+        return true
+    }
+
+    fun fuelLogStatus(): Map<String, Any?> = FuelLog.status(fuelLog())
+
     // ------------------------------------------------- carteira do inDrive (saldo pré-pago)
 
     fun inDriveWallet(): JSONObject = InDriveWallet.parse(prefs.getString("indrive_wallet", null))
@@ -3535,7 +3662,7 @@ class Store(context: Context) {
         return true
     }
 
-    /** Saldo depois das corridas em andamento e de mais uma de taxa [extraFee]; null se a carteira não foi configurada. */
+    /** Saldo (já sem as taxas das corridas aceitas) e mais uma de taxa [extraFee]; null se a carteira não foi configurada. */
     fun inDriveProjected(extraFee: Double = 0.0): Double? {
         try { creditInDriveCampaignIfDue() } catch (_: Exception) {}
         val w = inDriveWallet()
@@ -3554,8 +3681,9 @@ class Store(context: Context) {
         val last = (0 until rs.length()).mapNotNull { rs.optJSONObject(it) }.maxByOrNull { it.optLong("id") }
         return mapOf(
             "configured" to InDriveWallet.configured(w),
-            "balance" to InDriveWallet.balance(w, hist, pct),
+            "balance" to InDriveWallet.balance(w, hist, pct, now),
             "projected" to InDriveWallet.projected(w, hist, pct, now),
+            "reserved" to InDriveWallet.reservedFees(hist, pct, now),
             "baseAt" to w.optLong("baseAt", 0L),
             "lastRechargeAmount" to last?.optDouble("amount"),
             "lastRechargeAt" to last?.optLong("id"),
@@ -3681,6 +3809,7 @@ class Store(context: Context) {
         DEVICE_SETTING_KEYS.forEach { o.remove(it) }
         // Carteira do inDrive: viaja junto, mas é juntada à parte (não depende do horário das configurações)
         o.put("inDriveWallet", inDriveWallet())
+        o.put("fuelLog", fuelLog())
         o.put("campaign99", campaign99Raw())
         o.put("inDriveCampaign", inDriveCampaignRaw())
         return o
@@ -3698,22 +3827,24 @@ class Store(context: Context) {
         val incoming = JSONObject(incomingRaw.toString())
         val walletChanged = incoming.optJSONObject("inDriveWallet")?.let { mergeInDriveWallet(it) } ?: false
         incoming.remove("inDriveWallet")
+        val fuelChanged = incoming.optJSONArray("fuelLog")?.let { mergeFuelLog(it) } ?: false
+        incoming.remove("fuelLog")
         val campaignChanged = incoming.optJSONObject("campaign99")?.let { mergeCampaign99(it) } ?: false
         incoming.remove("campaign99")
         val idcChanged = incoming.optJSONObject("inDriveCampaign")?.let { mergeInDriveCampaign(it) } ?: false
         incoming.remove("inDriveCampaign")
-        if (incoming.length() == 0) return walletChanged || campaignChanged || idcChanged
+        if (incoming.length() == 0) return walletChanged || fuelChanged || campaignChanged || idcChanged
         val newer = at > sharedSettingsAt()
         val local = JSONObject(prefs.getString("settings_v2", null) ?: settings().toJson())
         val changed = mergeSharedSettings(local, incoming, newer)
-        if (!changed && !newer) return walletChanged || campaignChanged || idcChanged
+        if (!changed && !newer) return walletChanged || fuelChanged || campaignChanged || idcChanged
         val s = Settings.fromJson(local.toString())
         sharedCachedSettings = s
         prefs.edit().putString("settings_v2", s.toJson())
             .apply { if (newer) putLong("shared_settings_at", at) }
             .apply()
         OfferAccessibilityService.instance?.notifySettingsChanged(s)
-        return changed || walletChanged || campaignChanged || idcChanged
+        return changed || walletChanged || fuelChanged || campaignChanged || idcChanged
     }
 
     /** Junta prompts salvos (sem repetir). Retorna quantos entraram. */

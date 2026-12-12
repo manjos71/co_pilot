@@ -46,6 +46,8 @@ class ChartSpec {
     this.yMin,
     this.categories = const [],
     this.bands = const [],
+    this.xTickLabels = const [],
+    this.valueDecimals = 0,
   });
 
   final String title;
@@ -61,6 +63,12 @@ class ChartSpec {
   final List<ChartSeries> series;
   /// Pausas (ou outros intervalos) sombreadas no gráfico de linha.
   final List<ChartBand> bands;
+
+  /// Linha sem horário no eixo x (ex.: abastecimentos): rótulo de cada marca, na ordem (x = 0, 1, 2…).
+  final List<String> xTickLabels;
+
+  /// Casas decimais do valor escrito sobre cada ponto da linha.
+  final int valueDecimals;
 
   static double? _minutes(dynamic v) {
     if (v is num) return v.toDouble();
@@ -264,7 +272,8 @@ class _ChartPainter extends CustomPainter {
       final m = spec.xStartMin + i * spec.xStepMin;
       final x = px(m);
       canvas.drawLine(Offset(x, top), Offset(x, top + h), grid);
-      if (i % xLabelEvery == 0) _text(canvas, _hhmm(m), Offset(x, top + h + 4), center: true);
+      final xl = spec.xTickLabels.isEmpty ? _hhmm(m) : (i < spec.xTickLabels.length ? spec.xTickLabels[i] : '');
+      if (i % xLabelEvery == 0) _text(canvas, xl, Offset(x, top + h + 4), center: true);
     }
     for (var si = 0; si < spec.series.length; si++) {
       final color = _palette[si % _palette.length];
@@ -282,7 +291,8 @@ class _ChartPainter extends CustomPainter {
       for (final p in pts) {
         final o = Offset(px(p.x), py(p.y));
         canvas.drawCircle(o, 3.5, Paint()..color = color);
-        _text(canvas, p.y.toStringAsFixed(0), Offset(o.dx, o.dy - 15), center: true, color: Neon.white, size: 9.5);
+        _text(canvas, p.y.toStringAsFixed(spec.valueDecimals).replaceAll('.', spec.valueDecimals > 0 ? ',' : '.'),
+            Offset(o.dx, o.dy - 15), center: true, color: Neon.white, size: 9.5);
       }
     }
   }

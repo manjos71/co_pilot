@@ -58,6 +58,8 @@ void main() {
     ));
     await tester.tap(find.text('abrir'));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Aceite'), 200, scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
     expect(find.text('06'), findsOneWidget); // aceite já vem com a hora do card
     expect(find.text('49'), findsOneWidget);
 
@@ -121,5 +123,66 @@ void main() {
     expect(data['tripKm'], 9.6);
     expect(data['pickupMin'], 1);
     expect(data['tripMin'], 29);
+  });
+
+  group('valor ajustado pela plataforma (11/12: 99 R\$ 13,90 pagou R\$ 15,02)', () {
+    const adjLabel = 'Valor ajustado pela plataforma (R\$)';
+    final accepted = DateTime(2026, 12, 11, 11, 20);
+    OfferRecord card({required double price, double? listed}) => OfferRecord.fromMap({
+          'time': accepted.millisecondsSinceEpoch,
+          'acceptedAt': accepted.millisecondsSinceEpoch,
+          'accepted': true,
+          'source': '99',
+          'price': price,
+          if (listed != null) 'listedPrice': listed,
+          'pickupKm': 4.7,
+          'pickupMin': 14,
+          'tripKm': 2.1,
+          'tripMin': 9,
+        });
+
+    Future<void> open(WidgetTester tester, OfferRecord c) async {
+      tester.view.physicalSize = const Size(640, 1280);
+      tester.view.devicePixelRatio = 2.0; // 320 dp
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      await tester.pumpWidget(MaterialApp(home: ManualEntryScreen(type: ManualEntryType.ride, editing: c)));
+      await tester.pumpAndSettle();
+    }
+
+    Finder field(String label) => find.ancestor(of: find.text(label), matching: find.byType(TextField));
+    String text(WidgetTester tester, String label) => tester.widget<TextField>(field(label)).controller!.text;
+
+    Future<Map> save(WidgetTester tester) async {
+      await tester.scrollUntilVisible(find.text('Salvar alterações'), 200, scrollable: find.byType(Scrollable).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Salvar alterações'));
+      await tester.pumpAndSettle();
+      return saved!['data'] as Map;
+    }
+
+    testWidgets('leitura do fim escapou: lança o valor ajustado', (tester) async {
+      await open(tester, card(price: 13.9));
+      expect(text(tester, 'Valor da corrida (R\$) *'), '13,9');
+      expect(text(tester, adjLabel), isEmpty);
+      await tester.enterText(field(adjLabel), '15,02');
+      final data = await save(tester);
+      expect(data['price'], 13.9);
+      expect(data['adjustedPrice'], 15.02);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('card já ajustado abre com os dois valores; esvaziar desfaz o ajuste', (tester) async {
+      await open(tester, card(price: 23.8, listed: 19.8));
+      expect(text(tester, 'Valor da corrida (R\$) *'), '19,8');
+      expect(text(tester, adjLabel), '23,8');
+      await tester.enterText(field(adjLabel), '');
+      final data = await save(tester);
+      expect(data['price'], 19.8);
+      expect(data.containsKey('adjustedPrice'), isTrue);
+      expect(data['adjustedPrice'], isNull);
+    });
   });
 }

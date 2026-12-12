@@ -32,6 +32,9 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
   bool _saving = false;
 
   final _price = TextEditingController();
+  /// Valor que a plataforma pagou depois do fim, quando a leitura escapou; o valor da corrida fica riscado ao lado.
+  final _adjusted = TextEditingController();
+  bool get _hasAdjusted => !_isBonus && (widget.editing?.source ?? _source) != 'inDrive';
   final _pickupKm = TextEditingController();
   final _pickupMin = TextEditingController();
   final _totalKm = TextEditingController();
@@ -60,7 +63,8 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
     if (e == null) return;
     String n(num v) => v == 0 ? '' : (v % 1 == 0 ? v.toInt().toString() : v.toString().replaceAll('.', ','));
     _source = e.source;
-    _price.text = n(e.price);
+    _price.text = n(e.adjustedFrom ?? e.price);
+    if (e.adjustedFrom != null) _adjusted.text = n(e.price);
     _pickupKm.text = n(e.pickupKm);
     _pickupMin.text = n(e.pickupMin);
     // Obrigatórios do card: valor, distância percorrida e tempo total (embarque + viagem)
@@ -82,7 +86,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
 
   @override
   void dispose() {
-    for (final c in [_price, _pickupKm, _pickupMin, _totalKm, _totalMin, _rating, _pickupAddress, _dropoffAddress, _note, _feePct, _tip, _toll, _cancelFee]) {
+    for (final c in [_price, _adjusted, _pickupKm, _pickupMin, _totalKm, _totalMin, _rating, _pickupAddress, _dropoffAddress, _note, _feePct, _tip, _toll, _cancelFee]) {
       c.dispose();
     }
     super.dispose();
@@ -132,6 +136,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
         'dropoffAddress': _dropoffAddress.text.trim(),
         'acceptedAt': _acceptedAt.millisecondsSinceEpoch,
         'tip': _num(_tip.text) ?? 0.0,
+        if (_hasAdjusted) 'adjustedPrice': _num(_adjusted.text),
         if (_source == 'inDrive') 'toll': _num(_toll.text) ?? 0.0,
         if (_hasCancelFee) 'cancelFee': _num(_cancelFee.text) ?? 0.0,
         if (_startedAt != null) 'tripStartedAt': _startedAt!.millisecondsSinceEpoch,
@@ -158,6 +163,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
             // inDrive: taxa do card (vazio = padrão das Configurações)
             if (_source == 'inDrive') 'feePct': _num(_feePct.text),
             'tip': _num(_tip.text) ?? 0.0,
+            if (_hasAdjusted) 'adjustedPrice': _num(_adjusted.text),
             if (_source == 'inDrive') 'toll': _num(_toll.text) ?? 0.0,
             if (_hasCancelFee) 'cancelFee': _num(_cancelFee.text) ?? 0.0,
             // só grava aceite se já existia ou se o motorista alterou
@@ -264,6 +270,16 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
             _section(_isBonus ? 'BÔNUS' : 'VALOR E ACEITE'),
             _numField(_price, _isBonus ? 'Valor do bônus (R\$) *' : 'Valor da corrida (R\$) *', required: true),
             const SizedBox(height: 10),
+            if (_hasAdjusted) ...[
+              _numField(_adjusted, 'Valor ajustado pela plataforma (R\$)'),
+              Padding(
+                padding: const EdgeInsets.only(top: 4, bottom: 10),
+                child: Text(
+                  'Se a plataforma pagou outro valor depois do fim: os ganhos usam este e o valor da corrida fica riscado.',
+                  style: TextStyle(color: Neon.textDim, fontSize: 11.5),
+                ),
+              ),
+            ],
             if (!_isBonus) ...[
               _numField(_tip, 'Extra / gorjeta (R\$)'),
               Padding(
@@ -278,8 +294,8 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
                 Padding(
                   padding: const EdgeInsets.only(top: 4, bottom: 10),
                   child: Text(
-                    'Só se você cancelou e a 99 pagou o deslocamento (cancelamento julgado justo): a corrida fica como '
-                    'CANCELADA e o valor conta nos ganhos do dia. Deixe o valor da corrida em 0.',
+                    'Se a 99 pagou o deslocamento num cancelamento (seu ou do passageiro): a corrida fica como '
+                    'CANCELADA e a taxa conta nos ganhos do dia. Em corrida nova, deixe o valor da corrida em 0.',
                     style: TextStyle(color: Neon.textDim, fontSize: 11.5),
                   ),
                 ),

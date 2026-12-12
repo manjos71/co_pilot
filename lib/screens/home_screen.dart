@@ -7,12 +7,14 @@ import '../bridge.dart';
 import '../theme.dart';
 import 'campaign99_page.dart';
 import 'indrive_campaign_page.dart';
+import 'fuel_log_sheet.dart';
 import 'indrive_wallet_sheet.dart';
 import '../widgets/app_sheet.dart';
 import '../widgets/semaforo_tarja.dart';
 import '../widgets/ui_states.dart';
 import '../widgets/bento.dart';
 import '../services/day_report.dart';
+import '../services/vehicle_cost.dart';
 
 /// Nome do passageiro no card do Histórico: sem espaços sobrando e curto (até 18 letras, com "…").
 String? passengerShort(String? name) {
@@ -52,6 +54,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String? _driveBusy; // ação do Drive em andamento
   Map<String, dynamic> _camera = const {}; // câmera de segurança: {running, since, file, error, folder}
   InDriveWalletStatus? _wallet; // carteira do inDrive (saldo pré-pago)
+  FuelLogStatus? _fuel; // abastecimentos (km/l real)
   Campaign99Status? _campaign; // campanha da 99 (só no dia dela)
   InDriveCampaignStatus? _idCampaign; // campanha do inDrive (só no período)
   bool _cameraBusy = false;
@@ -92,6 +95,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         widget.view == HomeView.inicio ? Native.inDriveWallet() : Future.value(null),
         widget.view == HomeView.inicio ? Native.campaign99() : Future.value(null),
         widget.view == HomeView.inicio ? Native.inDriveCampaign() : Future.value(null),
+        widget.view == HomeView.inicio ? Native.fuelLog() : Future.value(null),
       ]);
       if (!mounted) return;
       final verInfo = results[3] as Map<String, dynamic>;
@@ -101,6 +105,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _wallet = results[5] as InDriveWalletStatus?;
         _campaign = results[6] as Campaign99Status?;
         _idCampaign = results[7] as InDriveCampaignStatus?;
+        _fuel = results[8] as FuelLogStatus?;
         _accessibilityOn = results[0] as bool;
         _settings = results[1] as AppSettings;
         _allHistory = results[2] as List<OfferRecord>;
@@ -496,9 +501,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _walletLine(InDriveWalletStatus w) {
-    // Com corrida em andamento que deixaria o saldo negativo, mostra o saldo depois dela
-    final after = w.projected < 0 && w.projected != w.balance;
-    final v = after ? w.projected : w.balance;
+    // A taxa da corrida aceita já sai do saldo no aceite (a gaveta explica)
+    final v = w.balance;
     return Pressable(
       onTap: () async {
         await showInDriveWalletSheet(context);
@@ -516,7 +520,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(after ? 'Carteira inDrive após a corrida' : 'Carteira inDrive',
+              child: Text('Carteira inDrive',
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.body.copyWith(color: Neon.textDim)),
             ),
             const SizedBox(width: 8),
@@ -529,6 +533,56 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
             const SizedBox(width: 2),
             Icon(Icons.chevron_right_rounded, size: 20, color: Neon.textDim),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Linha do consumo: média da energia em uso agora (km/l, km/m³ ou km/kWh); toque abre a gaveta para registrar.
+  Widget _fuelLine(FuelLogStatus f) {
+    final cfg = VehicleCostConfig.fromJson(_settings.costConfigJson);
+    final k = cfg.fuelInUse;
+    final avg = f.averageOf(k.id);
+    final multi = cfg.availableFuels.length > 1;
+    return Pressable(
+      onTap: () async {
+        final r = await showFuelLogSheet(context, cfg: cfg, onFuelInUse: (nk) async {
+          // Troca da energia em uso feita na gaveta: grava nas configurações (custo por km e média do Início)
+          final c = VehicleCostConfig.fromJson(_settings.costConfigJson)..fuelInUse = nk;
+          final next = _settings.copyWith(costConfigJson: c.toJson());
+          if (mounted) setState(() => _settings = next);
+          await Native.saveSettings(next);
+        });
+        if (r != null && mounted) setState(() => _fuel = r);
+      },
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 52),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: Glass.card(radius: Radii.md),
+        child: Row(
+          children: [
+            Icon(k.electric ? Icons.ev_station_rounded : Icons.local_gas_station_rounded, size: 22, color: Neon.cyan),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                avg == null
+                    ? (k.electric ? 'Registrar recarga' : 'Registrar abastecimento')
+                    : (multi ? 'Média · ${k.label}' : 'Consumo médio'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppText.body.copyWith(color: Neon.textDim),
+              ),
+            ),
+            if (avg != null) ...[
+              const SizedBox(width: 8),
+              Text(
+                '${kmlText(avg)} ${k.perUnit}',
+                style: AppText.headline.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+              ),
+            ],
+            const SizedBox(width: 2),
+            Icon(avg == null ? Icons.add_rounded : Icons.chevron_right_rounded, size: 20, color: Neon.textDim),
           ],
         ),
       ),
@@ -737,6 +791,58 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
+                _whatsNewItem(
+                  icon: Icons.ev_station_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Motor do Carro, GNV e Elétrico (v1.5.103)',
+                  description:
+                      'Em Custos do veículo, escolha o motor (Flex, Gasolina, Etanol, Diesel ou Elétrico) e diga se o carro '
+                      'tem kit GNV. Cada energia tem o seu preço e rendimento (km/l, km/m³ ou km/kWh); no elétrico, a troca '
+                      'de óleo sai da conta. Marque a energia em uso agora: o custo por km e a média do Início passam a ser '
+                      'dela. Na gaveta de abastecimento, toque num registro para corrigir, deslize para apagar (com Desfazer).',
+                ),
+                _whatsNewItem(
+                  icon: Icons.local_gas_station_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Abastecimento e Consumo Real (v1.5.102)',
+                  description:
+                      'No Início, acima da carteira do inDrive, toque em "Registrar abastecimento": informe o odômetro '
+                      'parcial e o valor pago. Com o preço do litro dos Custos do veículo, o Amigão calcula os litros, '
+                      'o km/l daquele abastecimento e a média geral, com o gráfico em linha do km/l.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.account_balance_wallet_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Carteira do inDrive Desconta no Aceite (v1.5.102)',
+                  description:
+                      'A taxa da corrida sai do saldo assim que você aceita, para já ver como fica no fim. Se a corrida '
+                      'for cancelada, a taxa volta. Contrapropostas enviadas em sequência descontam só a última.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.edit_note_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'Valor Ajustado em Editar Corrida (v1.5.101)',
+                  description:
+                      'Quando a leitura do fim escapa, lance em Editar corrida o valor que a plataforma pagou, no campo '
+                      '"Valor ajustado pela plataforma". O card mostra o valor da corrida riscado e o pago ao lado, e os '
+                      'ganhos passam a usar o pago. Vale para a 99 e a Uber.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.format_strikethrough_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'Valor Estimado Riscado Mais Legível (v1.5.100)',
+                  description:
+                      'O traço sobre o valor estimado ficou mais fino: o riscado de R\$ 19,80 não parece mais R\$ 10,80.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.price_change_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'Valor Ajustado pela 99 no Card (v1.5.99)',
+                  description:
+                      'Quando a 99 paga outro valor depois do fim ("Ganhos aumentados"), o card mostra o estimado riscado '
+                      'e o valor pago ao lado, e os ganhos do dia passam a usar o pago. A taxa de deslocamento que a 99 '
+                      'paga quando o passageiro cancela também passa a ser gravada no card cancelado.',
+                ),
                 _whatsNewItem(
                   icon: Icons.tablet_rounded,
                   iconColor: Neon.cyan,
@@ -2876,6 +2982,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               Expanded(child: BentoStat(value: '$badCount', label: 'Ruins', color: Neon.red)),
             ]),
           ),
+          if (_fuel != null) ...[
+            const SizedBox(height: 8),
+            _fuelLine(_fuel!),
+          ],
           if (_showWallet) ...[
             const SizedBox(height: 8),
             _walletLine(_wallet!),
@@ -3292,6 +3402,21 @@ class OfferTile extends StatelessWidget {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
+                              if (offer.adjustedFrom != null) ...[
+                                Text(
+                                  'R\$ ${offer.adjustedFrom!.toStringAsFixed(2).replaceAll('.', ',')}',
+                                  semanticsLabel:
+                                      'estimado R\$ ${offer.adjustedFrom!.toStringAsFixed(2).replaceAll('.', ',')}, pago',
+                                  style: TextStyle(
+                                    color: Neon.textDim,
+                                    fontSize: big ? 17 : 14,
+                                    fontWeight: FontWeight.w700,
+                                    decoration: TextDecoration.lineThrough,
+                                    decorationColor: Neon.textDim,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
                               Text(
                                 'R\$ ${offer.price.toStringAsFixed(2).replaceAll('.', ',')}',
                                 style: TextStyle(fontSize: big ? 28 : 20, fontWeight: FontWeight.w900),

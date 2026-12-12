@@ -37,13 +37,10 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
   String? _status;
 
   static const _own = 'quitado,financiado';
-  static const _all = 'quitado,financiado,alugado';
   static const _rent = 'alugado';
 
   /// (campo, rótulo, unidade, situações em que aparece)
   static const _fields = <(String, String, String, String)>[
-    ('fuelPrice', 'Preço do litro do combustível', 'R\$', _all),
-    ('kmPerLiter', 'Consumo médio', 'km/l', _all),
     ('rentWeekly', 'Aluguel', 'R\$/semana', _rent),
     ('weeklyKm', 'Km rodados por semana', 'km', _rent),
     ('rentKmAllowanceWeekly', 'Franquia de km por semana (0 = livre)', 'km', _rent),
@@ -61,8 +58,6 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
   ];
 
   double _get(String k) => switch (k) {
-        'fuelPrice' => _c.fuelPrice,
-        'kmPerLiter' => _c.kmPerLiter,
         'tireSetPrice' => _c.tireSetPrice,
         'tireLifeKm' => _c.tireLifeKm,
         'oilChangePrice' => _c.oilChangePrice,
@@ -81,8 +76,6 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
 
   void _set(String k, double v) {
     switch (k) {
-      case 'fuelPrice': _c.fuelPrice = v;
-      case 'kmPerLiter': _c.kmPerLiter = v;
       case 'tireSetPrice': _c.tireSetPrice = v;
       case 'tireLifeKm': _c.tireLifeKm = v;
       case 'oilChangePrice': _c.oilChangePrice = v;
@@ -107,6 +100,78 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
     for (final f in _fields) {
       (_ctrls[f.$1] ??= TextEditingController()).text = _fmt(_get(f.$1));
     }
+    for (final k in FuelKind.all) {
+      (_ctrls['price_${k.id}'] ??= TextEditingController()).text = _fmt(_c.fuelPrices[k.id] ?? 0);
+      (_ctrls['eff_${k.id}'] ??= TextEditingController()).text = _fmt(_c.fuelEfficiency[k.id] ?? 0);
+    }
+  }
+
+  /// Campos que não valem para o carro: troca de óleo não existe no elétrico.
+  bool _fieldApplies(String k) => !(_c.isElectric && (k == 'oilChangePrice' || k == 'oilIntervalKm'));
+
+  Widget _chips<T>(List<(T, String)> opts, T selected, ValueChanged<T> onPick) => Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final o in opts)
+          ChoiceChip(label: Text(o.$2), selected: selected == o.$1, onSelected: (_) => onPick(o.$1)),
+      ]);
+
+  Widget _label(String t) => Padding(
+        padding: const EdgeInsets.only(top: 6, bottom: 4),
+        child: Text(t, style: TextStyle(color: Neon.white70, fontSize: 12, fontWeight: FontWeight.w700)),
+      );
+
+  Widget _numField(String key, String label, String suffix, ValueChanged<double> onValue) => TextField(
+        controller: _ctrls[key],
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        decoration: InputDecoration(labelText: label, suffixText: suffix, isDense: true, border: const OutlineInputBorder()),
+        onChanged: (t) {
+          onValue(parseBrNumber(t));
+          _emit();
+        },
+      );
+
+  /// Motor e energia: tipo de motor, kit GNV, energia em uso agora e preço/rendimento de cada uma.
+  List<Widget> _energySection() {
+    final fuels = _c.availableFuels;
+    final inUse = _c.fuelInUse;
+    return [
+      _label('Motor do carro'),
+      _chips<String>(powertrains, _c.powertrain, (v) {
+        _c.powertrain = v;
+        _emit();
+      }),
+      if (!_c.isElectric) ...[
+        _label('Usa GNV? (kit instalado no carro)'),
+        _chips<bool>(const [(false, 'Não'), (true, 'Sim, tem kit GNV')], _c.hasGnv, (v) {
+          _c.hasGnv = v;
+          _emit();
+        }),
+      ],
+      if (fuels.length > 1) ...[
+        _label('Em uso agora'),
+        _chips<String>([for (final f in fuels) (f.id, f.label)], inUse.id, (v) {
+          _c.fuelInUse = FuelKind.of(v);
+          _emit();
+        }),
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text('O custo por km e a média do Início usam a energia em uso.',
+              style: TextStyle(color: Neon.textDim, fontSize: 11.5)),
+        ),
+      ],
+      const SizedBox(height: 10),
+      for (final f in fuels)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(
+              child: _numField('price_${f.id}', fuels.length > 1 ? '${f.label}: preço do ${f.unitLong}' : 'Preço do ${f.unitLong}',
+                  'R\$', (v) => _c.fuelPrices[f.id] = v),
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: _numField('eff_${f.id}', 'Rendimento', f.perUnit, (v) => _c.fuelEfficiency[f.id] = v)),
+          ]),
+        ),
+    ];
   }
 
   void _setField(String k, double v) {
@@ -199,6 +264,15 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
       _c.fipeModel = model['codigo']!;
       _c.fipeYear = year['codigo']!;
       _c.vehicle = '${brand['nome']} ${model['nome']} ${year['nome']}';
+      // Motor pelo nome do modelo na FIPE ("... Elétrico", "... Diesel", "... Flex"); o motorista pode trocar
+      final n = '${model['nome']} ${year['nome']}'.toLowerCase();
+      if (RegExp(r'el[eé]tric|\bev\b|\bbev\b').hasMatch(n)) {
+        _c.powertrain = 'eletrico';
+      } else if (n.contains('diesel')) {
+        _c.powertrain = 'diesel';
+      } else if (n.contains('flex')) {
+        _c.powertrain = 'flex';
+      }
       _emit();
       await _fetchValues();
     } catch (e) {
@@ -344,7 +418,8 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
             ),
           const SizedBox(height: 10),
 
-          for (final f in _fields.where((f) => f.$4.split(',').contains(_c.ownership))) ...[
+          ..._energySection(),
+          for (final f in _fields.where((f) => f.$4.split(',').contains(_c.ownership) && _fieldApplies(f.$1))) ...[
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: TextField(
@@ -398,8 +473,9 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
                 const SizedBox(height: 4),
                 Text(
                   _c.isRented
-                      ? 'combustível ${brl3(_c.fuel)} · aluguel ${brl3(_c.rent)} · km excedente ${brl3(_c.rentExcess)}'
-                      : 'combustível ${brl3(_c.fuel)} · pneus ${brl3(_c.tires)} · óleo ${brl3(_c.oil)}\n'
+                      ? '${_c.isElectric ? 'energia' : 'combustível'} ${brl3(_c.fuel)} · aluguel ${brl3(_c.rent)} · km excedente ${brl3(_c.rentExcess)}'
+                      : '${_c.isElectric ? 'energia' : 'combustível'} ${brl3(_c.fuel)} · pneus ${brl3(_c.tires)}'
+                          '${_c.isElectric ? '' : ' · óleo ${brl3(_c.oil)}'}\n'
                           'documentação ${brl3(_c.docs)} · manutenção ${brl3(_c.maintenance)} · depreciação ${brl3(_c.depreciation)}'
                           '${_c.isFinanced ? ' · parcela ${brl3(_c.financing)}' : ''}',
                   style: TextStyle(color: Neon.white70, fontSize: 11.5, height: 1.4),

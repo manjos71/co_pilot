@@ -1,7 +1,7 @@
 name: gcodeflow
 description: Amigão - assistente para motoristas de aplicativo (overlay + leitura de ofertas via Accessibility).
 publish_to: "none"
-version: 1.5.98+225
+version: 1.5.103+230
 
 environment:
   sdk: ">=3.4.0 <4.0.0"

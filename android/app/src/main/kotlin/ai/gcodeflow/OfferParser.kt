@@ -899,12 +899,41 @@ object OfferParser {
     }
 
     /**
-     * 99, logo após cancelar com motivo julgado justo: "Você cancelou a corrida | Taxa de Deslocamento | + Corrida na
-     * Boa | Política de cancelamento | Ajuda | Confirm | +R$5,00" (26/11 09:18). Retorna o valor.
+     * 99, logo após o cancelamento com taxa: "Você cancelou a corrida | Taxa de Deslocamento | + Corrida na Boa |
+     * Política de cancelamento | Ajuda | Confirm | +R$5,00" (26/11 09:18) ou, quando o passageiro cancela,
+     * "Passageiro cancelou. TF não afetada | Taxa de Deslocamento | … | +R$5,00" (11/12 12:24, a taxa se perdia).
+     * Retorna (valor, quem cancelou).
      */
-    fun cancelScreenFee99(joined: String): Double? {
-        if (!joined.contains("cancelou a corrida", ignoreCase = true)) return null
-        return cancelFeeValue(joined)
+    fun cancelScreenFee99(joined: String): Pair<Double, String>? {
+        val by = when {
+            passengerCanceledRe.containsMatchIn(joined) -> "passageiro"
+            joined.contains("cancelou a corrida", ignoreCase = true) -> "motorista"
+            else -> return null
+        }
+        return cancelFeeValue(joined)?.let { it to by }
+    }
+
+    private val passengerCanceledRe = Regex("""passageir[oa]\s+cancelou""", RegexOption.IGNORE_CASE)
+
+    private val adjustedLabelRe = Regex("""ganhos\s+(?:aument|ajust|reduz|diminu|atualiz)""", RegexOption.IGNORE_CASE)
+    private val estimateRe = Regex("""\besti[mn]\w*\s*:?\s*(?:\|\s*)?r[s$]\s?(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})""", RegexOption.IGNORE_CASE)
+    private val moneyAnyRe = Regex("""r[s$]\s?(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})""", RegexOption.IGNORE_CASE)
+
+    /**
+     * 99 logo após o fim de corrida mais demorada que o previsto: "Ganhos aumentados | +R$23,80 | Estimado: R$19,80"
+     * (11/12 13:01; o OCR leu "Estinade" e "Estimade"). Retorna (estimado, final): o final é o 1º valor depois do
+     * rótulo que não é o estimado.
+     */
+    fun adjustedEarnings99(joined: String): Pair<Double, Double>? {
+        val label = adjustedLabelRe.find(joined) ?: return null
+        val est = estimateRe.find(joined) ?: return null
+        fun value(m: MatchResult) = "${m.groupValues[1].replace(".", "")}.${m.groupValues[2]}".toDoubleOrNull()
+        val estimate = value(est) ?: return null
+        val final = moneyAnyRe.findAll(joined, label.range.last + 1)
+            .firstOrNull { it.range.first !in est.range && it.range.first - label.range.last <= 80 }
+            ?.let { value(it) } ?: return null
+        if (estimate <= 0.0 || final <= 0.0 || kotlin.math.abs(final - estimate) < 0.01) return null
+        return estimate to final
     }
 
     /**

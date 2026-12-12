@@ -421,6 +421,7 @@ class OfferAccessibilityService : AccessibilityService() {
         try { store.fixHistory1012b() } catch (_: Exception) {}
         try { store.fixHistory1012c() } catch (_: Exception) {}
         try { store.fixHistory1112() } catch (_: Exception) {}
+        try { store.fixHistory1112b() } catch (_: Exception) {}
         // Ligação permanente com o outro aparelho (mapas/GPS enviados do tablet ao celular e vice-versa)
         LinkManager.start(this)
         // Conferência ao ligar: sincronização completa (o que mudou enquanto um dos aparelhos estava desligado ou
@@ -1785,6 +1786,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                                                 (finalV?.let { " (valor da corrida R$ $it)" } ?: "") + (exemptV?.let { " (isenção da taxa R$ $it)" } ?: ""))
                                                         }
                                                     }
+                                                    OfferParser.adjustedEarnings99(joinedFinal)?.let { (est, fin) -> record99Adjusted(est, fin) }
                                                 }
                                                 // Prints recentes do pop-up "Preencher card": a oferta lida e as telas com valor
                                                 // (ex.: a tela final com o valor da corrida que escapou)
@@ -1820,7 +1822,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     record99RideHistory(OfferParser.rideHistory99(ocrTexts))
                                                     OfferParser.dayEarnings99(ocrLower)?.let { record99Rewards(it) }
                                                     OfferParser.cancelFee99(ocrLower)?.let { (at, v) -> record99CancelFee(at, v, false) }
-                                                        ?: OfferParser.cancelScreenFee99(ocrLower)?.let { v -> record99CancelFee(System.currentTimeMillis(), v, true) }
+                                                        ?: OfferParser.cancelScreenFee99(ocrLower)?.let { (v, by) -> record99CancelFee(System.currentTimeMillis(), v, true, by) }
                                                     if (isArrivedScreen(ocrTexts)) {
                                                         mainHandler.post { handleArrivedScreen("99") }
                                                     }
@@ -3582,20 +3584,39 @@ class OfferAccessibilityService : AccessibilityService() {
         }
     }
 
+    private var last99AdjustedKey = ""
+    private var last99AdjustedAt = 0L
+    /** "Ganhos aumentados" da 99 ([Store.applyAdjustedPrice]). O painel fica na tela inicial: confere a cada 30 s. */
+    private fun record99Adjusted(estimate: Double, final: Double) {
+        val now = System.currentTimeMillis()
+        val key = "$estimate/$final"
+        if (key == last99AdjustedKey && now - last99AdjustedAt < 30_000L) return
+        last99AdjustedKey = key
+        last99AdjustedAt = now
+        ioExecutor.execute {
+            try {
+                store.applyAdjustedPrice("99", estimate, final, now)?.let { o ->
+                    DiagLog.log("GANHOS", "99: ganhos ajustados pela plataforma, estimado R$ ${"%.2f".format(estimate)} → " +
+                        "R$ ${"%.2f".format(final)} no card das ${Store.formatDateTime(o.optLong("time"))}")
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
     private var last99CancelFeeAt = 0L
     /**
      * Taxa de deslocamento paga pela 99 em cancelamento julgado justo (tela do cancelamento ou "Detalhes") → no card
      * da corrida cancelada, que passa a contar nos ganhos. Postado no main: roda DEPOIS do handleCanceled da mesma
      * leitura (mesmo ioExecutor de uma thread).
      */
-    private fun record99CancelFee(at: Long, value: Double, cancelScreen: Boolean) {
+    private fun record99CancelFee(at: Long, value: Double, cancelScreen: Boolean, by: String = "motorista") {
         val now = System.currentTimeMillis()
         if (now - last99CancelFeeAt < 15_000L) return
         last99CancelFeeAt = now
         mainHandler.post {
             ioExecutor.execute {
                 try {
-                    store.applyCancelFee("99", at, value, cancelOpen = cancelScreen)?.let { r ->
+                    store.applyCancelFee("99", at, value, cancelOpen = cancelScreen, by = by)?.let { r ->
                         DiagLog.log("GANHOS", "99: taxa de deslocamento R$ ${"%.2f".format(value)} (${Store.formatDateTime(at)}) → " +
                             if (r == "aplicada") "no card da corrida cancelada" else "card da corrida cancelada criado (aceite não lido)")
                     }

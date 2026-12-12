@@ -166,8 +166,14 @@ class CancelFee99Test {
         assertEquals(5.0, real.second, 0.001); assertEquals(r.first, real.first)
         assertNull(OfferParser.cancelFee99("você cancelou a corrida | taxa de deslocamento | corrida na boa"))
         // Tela logo após o cancelamento (26/11 09:18)
-        assertEquals(5.0, OfferParser.cancelScreenFee99("você cancelou a corrida | 9 taxa de deslocamento | + corrida na boa | política de cancelamento | ajuda | confirm | +r\$5,00")!!, 0.001)
+        val driver = OfferParser.cancelScreenFee99("você cancelou a corrida | 9 taxa de deslocamento | + corrida na boa | política de cancelamento | ajuda | confirm | +r\$5,00")!!
+        assertEquals(5.0, driver.first, 0.001); assertEquals("motorista", driver.second)
         assertNull(OfferParser.cancelScreenFee99("você cancelou a corrida | política de cancelamento | ajuda"))
+        // Passageira cancelou (11/12 12:24:55, celular): a taxa se perdia por não haver "cancelou a corrida"
+        val passenger = OfferParser.cancelScreenFee99("12:24 | afetada | cons | passageiro cancelou. tf não | taxa de deslocamento | " +
+            "+ corrida na boa | política de cancelamento | ajuda | sjo! 100 | confirm | +r\$5,00 | erro de rede. tente mais tarde | assaoetocancetouacomda.")!!
+        assertEquals(5.0, passenger.first, 0.001); assertEquals("passageiro", passenger.second)
+        assertNull(OfferParser.cancelScreenFee99("passageiro cancelou. tf não afetada | política de cancelamento | ajuda"))
     }
 }
 
