@@ -436,6 +436,24 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
 
+                "shareText" -> {
+                    // Assistente → Relatório: compartilha o texto (WhatsApp, e-mail, Drive…)
+                    try {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, call.argument<String>("subject") ?: "Amigão")
+                            putExtra(Intent.EXTRA_TEXT, call.argument<String>("text") ?: "")
+                        }
+                        val chooser = Intent.createChooser(send, "Compartilhar relatório")
+                        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(chooser)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        android.util.Log.w("amigão", "Falha ao compartilhar texto: ${e.message}")
+                        result.success(false)
+                    }
+                }
+
                 "saveTextFile" -> {
                     // Assistente: salva texto (resumo, relatório) em Downloads/Amigão
                     val name = (call.argument<String>("name") ?: "amigao.txt").replace(Regex("""[\\/:*?"<>|]"""), "_")

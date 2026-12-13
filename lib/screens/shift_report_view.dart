@@ -179,6 +179,69 @@ class _ShiftReportViewState extends State<ShiftReportView> {
     if (changed == true && mounted) setState(() {});
   }
 
+  /// Texto do relatório mostrado (dia, turno ou meta) e o nome do arquivo ao salvar.
+  ({String title, String text, String file}) _export(DayReport r, ({DateTime from, DateTime to})? range) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    String stamp(DateTime t) => '${t.year}-${two(t.month)}-${two(t.day)}';
+    const brl = DayReport.brl;
+    switch (_mode) {
+      case ReportMode.day:
+        final d = '${two(_day.day)}/${two(_day.month)}/${_day.year}';
+        return (
+          title: 'Relatório do dia $d — Amigão',
+          text: r.toPlainText(),
+          file: 'relatorio-dia-${stamp(_day)}.txt',
+        );
+      case ReportMode.shift:
+        final lbl = reportRangeLabel(range!.from, range.to, _now);
+        return (
+          title: 'Relatório do turno $lbl — Amigão',
+          text: r.toPlainText(title: 'RESUMO DO TURNO $lbl — Amigão'),
+          file: 'relatorio-turno-${stamp(range.from)}-${two(range.from.hour)}${two(range.from.minute)}.txt',
+        );
+      case ReportMode.goal:
+        final s = _settings!;
+        final from = DateTime.fromMillisecondsSinceEpoch(s.goalStart);
+        final end = DateTime.fromMillisecondsSinceEpoch(s.goalEnd);
+        final lbl = reportRangeLabel(from, end, _now);
+        final earned = r.totalEarnings;
+        final g = goalStatus(widget.history, s, now: _now);
+        final dayStart = DateTime(from.year, from.month, from.day);
+        final before = from.isAfter(dayStart)
+            ? DayReport.buildRange(widget.history, dayStart, from, now: _now).totalEarnings
+            : 0.0;
+        return (
+          title: 'Meta ${brl(s.goalAmount)} $lbl — Amigão',
+          text: r.toPlainText(title: 'RESUMO DA META $lbl — Amigão', intro: [
+            'Meta: ${brl(s.goalAmount)} | Feito: ${brl(earned)} | '
+                '${earned >= s.goalAmount ? 'meta batida' : 'faltam ${brl(s.goalAmount - earned)}'}',
+            if (g != null && !g.reached && g.neededRate != null)
+              'Precisa de ${brl(g.neededRate!)}/h até ${DayReport.hhmm(end)}'
+                  '${g.eta != null ? ' | no ritmo atual chega às ${DayReport.hhmm(g.eta!)}' : ''}',
+            if (before > 0.005)
+              'No dia: ${brl(before + earned)} (${brl(before)} antes das ${DayReport.hhmm(from)})',
+            '',
+          ]),
+          file: 'relatorio-meta-${stamp(from)}-${two(from.hour)}${two(from.minute)}.txt',
+        );
+    }
+  }
+
+  Future<void> _share(({String title, String text, String file}) e) async {
+    final ok = await Native.shareText(e.title, e.text);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Não foi possível abrir o compartilhamento. Tente de novo.')));
+    }
+  }
+
+  Future<void> _save(({String title, String text, String file}) e) async {
+    final path = await Native.saveTextFile(e.file, e.text);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(path != null ? 'Relatório salvo em $path' : 'Não foi possível salvar o relatório. Tente de novo.')));
+  }
+
   /// Cartão da meta: quanto entrou no período, o que falta e o dia inteiro (o que veio antes da meta soma por fora).
   Widget _goalTile(DayReport r) {
     const brl = DayReport.brl;
@@ -466,6 +529,31 @@ class _ShiftReportViewState extends State<ShiftReportView> {
               child: ChartView(spec: c),
             ),
           ],
+          const SizedBox(height: 16),
+          Builder(builder: (context) {
+            final e = _export(r, range);
+            return Row(children: [
+              Expanded(
+                flex: 3,
+                child: OutlinedButton.icon(
+                  onPressed: () => _share(e),
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(44, 48)),
+                  icon: const Icon(Icons.ios_share_rounded, size: 18),
+                  label: const Text('Compartilhar'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 2,
+                child: OutlinedButton.icon(
+                  onPressed: () => _save(e),
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(44, 48)),
+                  icon: const Icon(Icons.download_rounded, size: 18),
+                  label: const Text('Salvar'),
+                ),
+              ),
+            ]);
+          }),
           if (widget.onAsk != null && _mode == ReportMode.day) ...[
             const SizedBox(height: 16),
             FilledButton.tonalIcon(

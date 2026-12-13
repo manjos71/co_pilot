@@ -977,6 +977,15 @@ class Native {
     }
   }
 
+  /// Abre o compartilhamento do Android com o texto (WhatsApp, e-mail, Drive…). False se não abriu.
+  static Future<bool> shareText(String subject, String text) async {
+    try {
+      return await _channel.invokeMethod<bool>('shareText', {'subject': subject, 'text': text}) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Cria um card manual no histórico. [data]['type']: 'ride' (corrida) ou 'bonus' (bônus da plataforma).
   static Future<int?> addManualHistoryEntry(Map<String, dynamic> data) async {
     final res = await _channel.invokeMethod<num>('addManualHistoryEntry', data);

@@ -935,6 +935,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.ios_share_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Compartilhar e Salvar o Relatório (v1.5.116)',
+                  description:
+                      'No Assistente → Relatório, no fim da tela, "Compartilhar" abre o compartilhamento do Android '
+                      '(WhatsApp, e-mail, Drive…) e "Salvar" grava um arquivo de texto em Downloads/Amigão. Vale para o '
+                      'recorte escolhido: Dia, Turno ou Meta (a Meta leva também o valor, o que falta e o R\$/h '
+                      'necessário).',
+                ),
+                _whatsNewItem(
                   icon: Icons.date_range_rounded,
                   iconColor: Neon.purple,
                   title: 'Relatório por Dia, Turno ou Meta (v1.5.115)',
