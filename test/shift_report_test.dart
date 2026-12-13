@@ -45,7 +45,7 @@ void main() {
     expect(find.text('Lendo o histórico'), findsOneWidget);
   });
 
-  group('compartilhar e salvar', () {
+  group('compartilhar e salvar o print', () {
     final calls = <MethodCall>[];
     setUp(() {
       calls.clear();
@@ -60,8 +60,8 @@ void main() {
               'goalEnd': DateTime(2026, 12, 10, 20).millisecondsSinceEpoch,
             };
           }
-          if (c.method == 'shareText') return true;
-          if (c.method == 'saveTextFile') return '/Download/Amigão/${(c.arguments as Map)['name']}';
+          if (c.method == 'shareImage') return true;
+          if (c.method == 'saveImage') return 'Imagens/Amigão/${(c.arguments as Map)['name']}';
           return null;
         },
       );
@@ -85,55 +85,49 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('dia: compartilha o resumo e salva com nome do dia', (tester) async {
+    /// Toca no botão e devolve a chamada nativa; a captura (toImage) precisa do relógio real.
+    Future<Map> press(WidgetTester tester, String botao, String metodo) async {
+      await tester.scrollUntilVisible(find.text(botao), 300, scrollable: find.byType(Scrollable).first);
+      await tester.ensureVisible(find.text(botao));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(botao));
+      for (var i = 0; i < 40 && !calls.any((c) => c.method == metodo); i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump();
+      }
+      return calls.firstWhere((c) => c.method == metodo).arguments as Map;
+    }
+
+    bool isPng(Uint8List b) => b.length > 100 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47;
+
+    testWidgets('dia: compartilha e salva uma imagem PNG com nome do dia', (tester) async {
       await pick(tester, 'Dia');
-      await tester.scrollUntilVisible(find.text('Compartilhar'), 300, scrollable: find.byType(Scrollable).first);
-      await tester.ensureVisible(find.text('Compartilhar'));
+      final share = await press(tester, 'Compartilhar', 'shareImage');
+      expect(isPng(share['bytes'] as Uint8List), isTrue);
+      expect(share['name'], 'relatorio-dia-2026-12-10.png');
+      expect(share['subject'], 'Relatório Hoje, 10/12 — Amigão');
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Compartilhar'));
+      final save = await press(tester, 'Salvar', 'saveImage');
+      expect(isPng(save['bytes'] as Uint8List), isTrue);
+      expect(save['name'], 'relatorio-dia-2026-12-10.png');
       await tester.pumpAndSettle();
-      final share = calls.firstWhere((c) => c.method == 'shareText').arguments as Map;
-      expect(share['subject'], 'Relatório do dia 10/12/2026 — Amigão');
-      expect(share['text'], contains('RESUMO DO DIA 10/12/2026'));
-      await tester.ensureVisible(find.text('Salvar'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Salvar'));
-      await tester.pumpAndSettle();
-      expect((calls.firstWhere((c) => c.method == 'saveTextFile').arguments as Map)['name'], 'relatorio-dia-2026-12-10.txt');
-      expect(find.textContaining('Relatório salvo em'), findsOneWidget);
+      expect(find.textContaining('Imagem salva em Imagens/Amigão/relatorio-dia-2026-12-10.png'), findsOneWidget);
+      expect(find.text('Amigão · Relatório dia'), findsNothing); // o cabeçalho só existe durante a captura
     });
 
-    testWidgets('turno: o texto leva o período do turno', (tester) async {
+    testWidgets('turno: o nome leva o início do turno', (tester) async {
       await pick(tester, 'Turno');
-      await tester.scrollUntilVisible(find.text('Compartilhar'), 300, scrollable: find.byType(Scrollable).first);
-      await tester.ensureVisible(find.text('Compartilhar'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Compartilhar'));
-      await tester.pumpAndSettle();
-      final share = calls.firstWhere((c) => c.method == 'shareText').arguments as Map;
-      expect(share['text'], contains('RESUMO DO TURNO hoje 11:00 → 11:40'));
-      await tester.ensureVisible(find.text('Salvar'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Salvar'));
-      await tester.pumpAndSettle();
-      expect((calls.firstWhere((c) => c.method == 'saveTextFile').arguments as Map)['name'], 'relatorio-turno-2026-12-10-1100.txt');
+      final share = await press(tester, 'Compartilhar', 'shareImage');
+      expect(isPng(share['bytes'] as Uint8List), isTrue);
+      expect(share['name'], 'relatorio-turno-2026-12-10-1100.png');
+      expect(share['subject'], 'Relatório hoje 11:00 → 11:40 — Amigão');
     });
 
-    testWidgets('meta: o texto leva a meta, o feito e quanto falta', (tester) async {
+    testWidgets('meta: o nome leva o início da meta', (tester) async {
       await pick(tester, 'Meta');
-      await tester.scrollUntilVisible(find.text('Compartilhar'), 300, scrollable: find.byType(Scrollable).first);
-      await tester.ensureVisible(find.text('Compartilhar'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Compartilhar'));
-      await tester.pumpAndSettle();
-      final text = (calls.firstWhere((c) => c.method == 'shareText').arguments as Map)['text'] as String;
-      expect(text, contains('RESUMO DA META hoje 10:00 → 20:00'));
-      expect(text, contains('Meta: R\$ 400,00 | Feito: R\$ 30,00 | faltam R\$ 370,00'));
-      await tester.ensureVisible(find.text('Salvar'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Salvar'));
-      await tester.pumpAndSettle();
-      expect((calls.firstWhere((c) => c.method == 'saveTextFile').arguments as Map)['name'], 'relatorio-meta-2026-12-10-1000.txt');
+      final save = await press(tester, 'Salvar', 'saveImage');
+      expect(isPng(save['bytes'] as Uint8List), isTrue);
+      expect(save['name'], 'relatorio-meta-2026-12-10-1000.png');
     });
   });
 }

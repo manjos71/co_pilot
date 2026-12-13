@@ -935,6 +935,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.image_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Relatório em Imagem, Não em Texto (v1.5.117)',
+                  description:
+                      '"Compartilhar" e "Salvar" do Relatório agora geram o print do relatório como você vê na tela '
+                      '(cartões e gráficos, inclusive o que está abaixo da dobra), com um título com o recorte '
+                      '(Dia, Turno ou Meta) e o período. "Salvar" grava em Imagens/Amigão e "Compartilhar" abre o '
+                      'compartilhamento do Android (WhatsApp, e-mail, Drive…).',
+                ),
+                _whatsNewItem(
                   icon: Icons.ios_share_rounded,
                   iconColor: Neon.cyan,
                   title: 'Compartilhar e Salvar o Relatório (v1.5.116)',

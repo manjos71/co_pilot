@@ -436,22 +436,39 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
 
-                "shareText" -> {
-                    // Assistente → Relatório: compartilha o texto (WhatsApp, e-mail, Drive…)
+                "shareImage" -> {
+                    // Assistente → Relatório: compartilha a imagem do relatório (WhatsApp, e-mail, Drive…)
                     try {
+                        val bytes = call.argument<ByteArray>("bytes") ?: throw IllegalArgumentException("sem imagem")
+                        val name = (call.argument<String>("name") ?: "relatorio.png").replace(Regex("""[\\/:*?"<>|]"""), "_")
+                        val file = java.io.File(cacheDir, name)
+                        file.writeBytes(bytes)
+                        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
                         val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, call.argument<String>("subject") ?: "Amigão")
-                            putExtra(Intent.EXTRA_TEXT, call.argument<String>("text") ?: "")
+                            type = "image/png"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_SUBJECT, call.argument<String>("subject") ?: "Relatório — Amigão")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                         val chooser = Intent.createChooser(send, "Compartilhar relatório")
                         chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         startActivity(chooser)
                         result.success(true)
                     } catch (e: Exception) {
-                        android.util.Log.w("amigão", "Falha ao compartilhar texto: ${e.message}")
+                        android.util.Log.w("amigão", "Falha ao compartilhar imagem: ${e.message}")
                         result.success(false)
                     }
+                }
+
+                "saveImage" -> {
+                    val bytes = call.argument<ByteArray>("bytes")
+                    val name = (call.argument<String>("name") ?: "relatorio.png").replace(Regex("""[\\/:*?"<>|]"""), "_")
+                    Thread {
+                        val path = try { if (bytes == null) null else saveImageToPictures(name, bytes) } catch (e: Exception) {
+                            android.util.Log.w("amigão", "Falha ao salvar imagem: ${e.message}"); null
+                        }
+                        runOnUiThread { result.success(path) }
+                    }.start()
                 }
 
                 "saveTextFile" -> {
@@ -908,6 +925,27 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    /** Salva o PNG em Imagens/Amigão (a galeria enxerga). Retorna o caminho para mostrar ao motorista. */
+    private fun saveImageToPictures(name: String, bytes: ByteArray): String {
+        val folder = "Amigão"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
+                put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_PICTURES}/$folder")
+            }
+            val uri = contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("MediaStore recusou")
+            contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+            return "Imagens/$folder/$name"
+        }
+        @Suppress("DEPRECATION")
+        val dir = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_PICTURES), folder)
+        dir.mkdirs()
+        java.io.File(dir, name).writeBytes(bytes)
+        return "Imagens/$folder/$name"
     }
 
     private fun saveTextToDownloads(name: String, content: String): String {

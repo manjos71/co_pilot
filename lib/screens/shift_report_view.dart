@@ -1,4 +1,8 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart' show Uint8List;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../bridge.dart';
 import '../services/day_report.dart';
@@ -179,67 +183,106 @@ class _ShiftReportViewState extends State<ShiftReportView> {
     if (changed == true && mounted) setState(() {});
   }
 
-  /// Texto do relatório mostrado (dia, turno ou meta) e o nome do arquivo ao salvar.
-  ({String title, String text, String file}) _export(DayReport r, ({DateTime from, DateTime to})? range) {
-    String two(int v) => v.toString().padLeft(2, '0');
-    String stamp(DateTime t) => '${t.year}-${two(t.month)}-${two(t.day)}';
-    const brl = DayReport.brl;
+  final _shotKey = GlobalKey();
+  bool _capturing = false; // mostra o cabeçalho (só na imagem) enquanto a tela é fotografada
+  bool _busy = false;
+
+  /// Rótulo do recorte mostrado: "Hoje, 13/12", "ontem 20:05 → hoje 02:10", "hoje 10:00 → 16:00".
+  String _periodLabel(({DateTime from, DateTime to})? range) {
     switch (_mode) {
       case ReportMode.day:
-        final d = '${two(_day.day)}/${two(_day.month)}/${_day.year}';
-        return (
-          title: 'Relatório do dia $d — Amigão',
-          text: r.toPlainText(),
-          file: 'relatorio-dia-${stamp(_day)}.txt',
-        );
+        return reportDayLabel(_day, _now);
       case ReportMode.shift:
-        final lbl = reportRangeLabel(range!.from, range.to, _now);
-        return (
-          title: 'Relatório do turno $lbl — Amigão',
-          text: r.toPlainText(title: 'RESUMO DO TURNO $lbl — Amigão'),
-          file: 'relatorio-turno-${stamp(range.from)}-${two(range.from.hour)}${two(range.from.minute)}.txt',
-        );
+        return range == null ? '' : reportRangeLabel(range.from, range.to, _now);
       case ReportMode.goal:
         final s = _settings!;
-        final from = DateTime.fromMillisecondsSinceEpoch(s.goalStart);
-        final end = DateTime.fromMillisecondsSinceEpoch(s.goalEnd);
-        final lbl = reportRangeLabel(from, end, _now);
-        final earned = r.totalEarnings;
-        final g = goalStatus(widget.history, s, now: _now);
-        final dayStart = DateTime(from.year, from.month, from.day);
-        final before = from.isAfter(dayStart)
-            ? DayReport.buildRange(widget.history, dayStart, from, now: _now).totalEarnings
-            : 0.0;
-        return (
-          title: 'Meta ${brl(s.goalAmount)} $lbl — Amigão',
-          text: r.toPlainText(title: 'RESUMO DA META $lbl — Amigão', intro: [
-            'Meta: ${brl(s.goalAmount)} | Feito: ${brl(earned)} | '
-                '${earned >= s.goalAmount ? 'meta batida' : 'faltam ${brl(s.goalAmount - earned)}'}',
-            if (g != null && !g.reached && g.neededRate != null)
-              'Precisa de ${brl(g.neededRate!)}/h até ${DayReport.hhmm(end)}'
-                  '${g.eta != null ? ' | no ritmo atual chega às ${DayReport.hhmm(g.eta!)}' : ''}',
-            if (before > 0.005)
-              'No dia: ${brl(before + earned)} (${brl(before)} antes das ${DayReport.hhmm(from)})',
-            '',
-          ]),
-          file: 'relatorio-meta-${stamp(from)}-${two(from.hour)}${two(from.minute)}.txt',
-        );
+        return reportRangeLabel(
+            DateTime.fromMillisecondsSinceEpoch(s.goalStart), DateTime.fromMillisecondsSinceEpoch(s.goalEnd), _now);
     }
   }
 
-  Future<void> _share(({String title, String text, String file}) e) async {
-    final ok = await Native.shareText(e.title, e.text);
-    if (!ok && mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Não foi possível abrir o compartilhamento. Tente de novo.')));
+  /// Cabeçalho que só entra na imagem (a tela já mostra o recorte nos controles do topo).
+  Widget _exportHeader(({DateTime from, DateTime to})? range) {
+    final name = switch (_mode) { ReportMode.day => 'Dia', ReportMode.shift => 'Turno', ReportMode.goal => 'Meta' };
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Amigão · Relatório ${name.toLowerCase()}', style: AppText.headline),
+        Text(_periodLabel(range), style: AppText.caption.copyWith(color: Neon.textDim)),
+      ]),
+    );
+  }
+
+  /// Nome do arquivo da imagem: relatorio-dia-2026-12-13, relatorio-turno-2026-12-12-2005, relatorio-meta-….
+  String _fileName(({DateTime from, DateTime to})? range) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    String stamp(DateTime t) => '${t.year}-${two(t.month)}-${two(t.day)}';
+    switch (_mode) {
+      case ReportMode.day:
+        return 'relatorio-dia-${stamp(_day)}.png';
+      case ReportMode.shift:
+        final f = range?.from ?? _now;
+        return 'relatorio-turno-${stamp(f)}-${two(f.hour)}${two(f.minute)}.png';
+      case ReportMode.goal:
+        final f = DateTime.fromMillisecondsSinceEpoch(_settings!.goalStart);
+        return 'relatorio-meta-${stamp(f)}-${two(f.hour)}${two(f.minute)}.png';
     }
   }
 
-  Future<void> _save(({String title, String text, String file}) e) async {
-    final path = await Native.saveTextFile(e.file, e.text);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(path != null ? 'Relatório salvo em $path' : 'Não foi possível salvar o relatório. Tente de novo.')));
+  /// Fotografa o relatório inteiro (cartões e gráficos, mesmo o que está abaixo da dobra) como PNG.
+  Future<Uint8List?> _capture() async {
+    final ratio = MediaQuery.devicePixelRatioOf(context).clamp(2.0, 3.0);
+    setState(() => _capturing = true);
+    try {
+      await WidgetsBinding.instance.endOfFrame;
+      final boundary = _shotKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      if (boundary == null) return null;
+      final shot = await boundary.toImage(pixelRatio: ratio);
+      // Margem em volta (mesma cor do fundo): a largura dos cartões fica igual à da tela
+      final m = 16 * ratio;
+      final rec = ui.PictureRecorder();
+      final canvas = Canvas(rec);
+      final w = shot.width + 2 * m, h = shot.height + 2 * m;
+      canvas.drawRect(Rect.fromLTWH(0, 0, w, h), Paint()..color = Neon.bg);
+      canvas.drawImage(shot, Offset(m, m), Paint());
+      final framed = await rec.endRecording().toImage(w.round(), h.round());
+      final data = await framed.toByteData(format: ui.ImageByteFormat.png);
+      return data?.buffer.asUint8List();
+    } catch (_) {
+      return null;
+    } finally {
+      if (mounted) setState(() => _capturing = false);
+    }
+  }
+
+  void _toast(String msg) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _share() async {
+    final range = _range(_mode == ReportMode.shift ? DayReport.shifts(widget.history, now: _now) : const []);
+    setState(() => _busy = true);
+    try {
+      final png = await _capture();
+      if (png == null) return _toast('Não foi possível gerar a imagem do relatório. Tente de novo.');
+      final ok = await Native.shareImage(png, _fileName(range), 'Relatório ${_periodLabel(range)} — Amigão');
+      if (!ok) _toast('Não foi possível abrir o compartilhamento. Tente de novo.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _save() async {
+    final range = _range(_mode == ReportMode.shift ? DayReport.shifts(widget.history, now: _now) : const []);
+    setState(() => _busy = true);
+    try {
+      final png = await _capture();
+      if (png == null) return _toast('Não foi possível gerar a imagem do relatório. Tente de novo.');
+      final path = await Native.saveImage(png, _fileName(range));
+      _toast(path != null ? 'Imagem salva em $path' : 'Não foi possível salvar a imagem. Tente de novo.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   /// Cartão da meta: quanto entrou no período, o que falta e o dia inteiro (o que veio antes da meta soma por fora).
@@ -323,6 +366,147 @@ class _ShiftReportViewState extends State<ShiftReportView> {
         ? 'Quanto fiz hoje? Relatório por plataforma'
         : 'Quanto fiz em ${two(_day.day)}/${two(_day.month)}? Relatório por plataforma';
 
+    final shot = <Widget>[
+      if (_capturing) _exportHeader(range),
+      if (_mode == ReportMode.goal) ...[
+        _goalTile(r),
+        const SizedBox(height: 12),
+      ],
+      if (empty && _mode != ReportMode.day)
+        EmptyState(
+          compact: true,
+          icon: Icons.event_busy_rounded,
+          title: _mode == ReportMode.shift ? 'Nenhum turno ainda' : 'Nenhuma corrida no período da meta',
+          message: _mode == ReportMode.shift
+              ? 'Um turno junta as corridas seguidas até 4 h sem corrida, mesmo virando a meia-noite.'
+              : 'As corridas concluídas a partir do início da meta aparecem aqui.',
+        )
+      else if (empty)
+        EmptyState(
+          compact: true,
+          icon: Icons.event_busy_rounded,
+          title: 'Nenhuma corrida neste dia',
+          message: _isToday ? 'As corridas de hoje aparecem aqui assim que forem lidas.' : 'Use as setas para outro dia.',
+          actionLabel: _isToday ? null : 'Voltar para hoje',
+          actionIcon: Icons.today_rounded,
+          onAction: _isToday
+              ? null
+              : () => setState(() {
+                    _now = widget.now ?? DateTime.now();
+                    _day = DateTime(_now.year, _now.month, _now.day);
+                  }),
+        )
+      else ...[
+        BentoTile(
+          icon: Icons.payments_rounded,
+          color: Neon.lime,
+          title: 'Ganho do $noun',
+          value: brl(r.totalEarnings),
+          subtitle: [
+            'Corridas ${brl(r.revenue)}',
+            if (r.platformFees > 0.005) 'taxa inDrive ${brl(r.platformFees)}',
+            if (r.extrasTotal > 0) 'extras ${brl(r.extrasTotal)}',
+          ].join('  •  '),
+        ),
+        const SizedBox(height: 12),
+        BentoRow(children: [
+          BentoTile(
+            icon: Icons.speed_rounded,
+            color: Neon.cyan,
+            title: 'Por hora trabalhada',
+            value: perHour,
+            subtitle: [
+              '${hoursLabel(r.workHours)} trabalhadas',
+              if (r.pauseHours > 0.02) '${hoursLabel(r.pauseHours)} de pausa',
+            ].join(' • '),
+          ),
+          BentoTile(
+            icon: Icons.flag_rounded,
+            color: Neon.okGreen,
+            title: 'Corridas',
+            value: '${r.completed.length} ${r.completed.length == 1 ? 'concluída' : 'concluídas'}',
+            subtitle: '${r.canceled.length} cancelada(s) • ${r.readOnly.length} só lida(s)',
+          ),
+        ]),
+        if (r.rideShare != null) ...[
+          const SizedBox(height: 12),
+          BentoTile(
+            icon: Icons.donut_large_rounded,
+            color: Neon.cyan,
+            title: 'Aproveitamento (sem pausas)',
+            value: '${(r.rideShare! * 100).round()}% em corrida',
+            subtitle: '${hoursLabel(r.busyHours)} em corrida • ${hoursLabel(r.idleHours)} ocioso '
+                '(${100 - (r.rideShare! * 100).round()}%)',
+            child: _ShareBar(share: r.rideShare!),
+          ),
+        ],
+        if (r.odoKm != null) ...[
+          const SizedBox(height: 12),
+          BentoTile(
+            icon: Icons.route_rounded,
+            color: Neon.purple,
+            title: 'Odômetro do turno',
+            value: '${r.odoKm!.toStringAsFixed(1).replaceAll('.', ',')} km rodados',
+            subtitle: '${r.completedKm.toStringAsFixed(1).replaceAll('.', ',')} km em corridas • '
+                '${r.emptyKm!.toStringAsFixed(1).replaceAll('.', ',')} km sem passageiro '
+                '(${(r.emptyKm! / r.odoKm! * 100).round()}%)',
+            onTap: () => _editOdometer(r, odoStamp),
+          ),
+        ] else if (_mode != ReportMode.day && !_capturing) ...[
+          const SizedBox(height: 12),
+          BentoTile(
+            icon: Icons.route_rounded,
+            color: Neon.purple,
+            title: 'Odômetro do turno',
+            value: 'Informar km',
+            subtitle: 'Toque e digite os km do odômetro parcial para ver km sem passageiro, custo e lucro',
+            onTap: () => _editOdometer(r, odoStamp),
+          ),
+        ],
+        if (r.odoReminder != null) ...[
+          const SizedBox(height: 8),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(Icons.info_outline_rounded, size: 18, color: Neon.amber),
+            const SizedBox(width: 8),
+            Expanded(child: Text(r.odoReminder!, style: AppText.caption.copyWith(color: Neon.textDim))),
+          ]),
+        ],
+        if (r.odoCost != null) ...[
+          const SizedBox(height: 12),
+          BentoTile(
+            icon: Icons.local_gas_station_rounded,
+            color: Neon.amber,
+            title: 'Custos e lucro (pelo odômetro)',
+            value: 'Lucro ${brl(r.totalEarnings - r.odoCost! - r.tolls)}',
+            subtitle: [
+              'custo do veículo ${brl(r.odoCost!)} (${r.odoKm!.toStringAsFixed(0)} km)',
+              if (r.tolls > 0) 'pedágios ${brl(r.tolls)}',
+            ].join(' • '),
+          ),
+        ] else if (r.hasCost) ...[
+          const SizedBox(height: 12),
+          BentoTile(
+            icon: Icons.local_gas_station_rounded,
+            color: Neon.amber,
+            title: 'Custos e lucro',
+            value: 'Lucro ${brl(r.revenue - r.operatingCost - r.tolls)}',
+            subtitle: [
+              if (r.operatingCost > 0) 'custo do veículo ${brl(r.operatingCost)}',
+              if (r.tolls > 0) 'pedágios ${brl(r.tolls)}',
+              if (_isToday) 'mande "odômetro 120" (parcial do turno) no Chat para contar os km sem passageiro',
+            ].join(' • '),
+          ),
+        ],
+        for (final c in charts) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
+            decoration: Glass.card(),
+            child: ChartView(spec: c),
+          ),
+        ],
+        ],
+    ];
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
       children: [
@@ -392,168 +576,37 @@ class _ShiftReportViewState extends State<ShiftReportView> {
           ],
         ),
         const SizedBox(height: 10),
-        if (_mode == ReportMode.goal) ...[
-          _goalTile(r),
-          const SizedBox(height: 12),
-        ],
-        if (empty && _mode != ReportMode.day)
-          EmptyState(
-            compact: true,
-            icon: Icons.event_busy_rounded,
-            title: _mode == ReportMode.shift ? 'Nenhum turno ainda' : 'Nenhuma corrida no período da meta',
-            message: _mode == ReportMode.shift
-                ? 'Um turno junta as corridas seguidas até 4 h sem corrida, mesmo virando a meia-noite.'
-                : 'As corridas concluídas a partir do início da meta aparecem aqui.',
-          )
-        else if (empty)
-          EmptyState(
-            compact: true,
-            icon: Icons.event_busy_rounded,
-            title: 'Nenhuma corrida neste dia',
-            message: _isToday ? 'As corridas de hoje aparecem aqui assim que forem lidas.' : 'Use as setas para outro dia.',
-            actionLabel: _isToday ? null : 'Voltar para hoje',
-            actionIcon: Icons.today_rounded,
-            onAction: _isToday
-                ? null
-                : () => setState(() {
-                      _now = widget.now ?? DateTime.now();
-                      _day = DateTime(_now.year, _now.month, _now.day);
-                    }),
-          )
-        else ...[
-          BentoTile(
-            icon: Icons.payments_rounded,
-            color: Neon.lime,
-            title: 'Ganho do $noun',
-            value: brl(r.totalEarnings),
-            subtitle: [
-              'Corridas ${brl(r.revenue)}',
-              if (r.platformFees > 0.005) 'taxa inDrive ${brl(r.platformFees)}',
-              if (r.extrasTotal > 0) 'extras ${brl(r.extrasTotal)}',
-            ].join('  •  '),
+        RepaintBoundary(
+          key: _shotKey,
+          child: Container(
+            color: Neon.bg,
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: shot),
           ),
-          const SizedBox(height: 12),
-          BentoRow(children: [
-            BentoTile(
-              icon: Icons.speed_rounded,
-              color: Neon.cyan,
-              title: 'Por hora trabalhada',
-              value: perHour,
-              subtitle: [
-                '${hoursLabel(r.workHours)} trabalhadas',
-                if (r.pauseHours > 0.02) '${hoursLabel(r.pauseHours)} de pausa',
-              ].join(' • '),
+        ),
+        if (!empty) ...[
+          const SizedBox(height: 16),
+          Row(children: [
+            Expanded(
+              flex: 3,
+              child: OutlinedButton.icon(
+                onPressed: _busy ? null : _share,
+                style: OutlinedButton.styleFrom(minimumSize: const Size(44, 48)),
+                icon: const Icon(Icons.ios_share_rounded, size: 18),
+                label: const Text('Compartilhar'),
+              ),
             ),
-            BentoTile(
-              icon: Icons.flag_rounded,
-              color: Neon.okGreen,
-              title: 'Corridas',
-              value: '${r.completed.length} ${r.completed.length == 1 ? 'concluída' : 'concluídas'}',
-              subtitle: '${r.canceled.length} cancelada(s) • ${r.readOnly.length} só lida(s)',
+            const SizedBox(width: 8),
+            Expanded(
+              flex: 2,
+              child: OutlinedButton.icon(
+                onPressed: _busy ? null : _save,
+                style: OutlinedButton.styleFrom(minimumSize: const Size(44, 48)),
+                icon: const Icon(Icons.download_rounded, size: 18),
+                label: const Text('Salvar'),
+              ),
             ),
           ]),
-          if (r.rideShare != null) ...[
-            const SizedBox(height: 12),
-            BentoTile(
-              icon: Icons.donut_large_rounded,
-              color: Neon.cyan,
-              title: 'Aproveitamento (sem pausas)',
-              value: '${(r.rideShare! * 100).round()}% em corrida',
-              subtitle: '${hoursLabel(r.busyHours)} em corrida • ${hoursLabel(r.idleHours)} ocioso '
-                  '(${100 - (r.rideShare! * 100).round()}%)',
-              child: _ShareBar(share: r.rideShare!),
-            ),
-          ],
-          if (r.odoKm != null) ...[
-            const SizedBox(height: 12),
-            BentoTile(
-              icon: Icons.route_rounded,
-              color: Neon.purple,
-              title: 'Odômetro do turno',
-              value: '${r.odoKm!.toStringAsFixed(1).replaceAll('.', ',')} km rodados',
-              subtitle: '${r.completedKm.toStringAsFixed(1).replaceAll('.', ',')} km em corridas • '
-                  '${r.emptyKm!.toStringAsFixed(1).replaceAll('.', ',')} km sem passageiro '
-                  '(${(r.emptyKm! / r.odoKm! * 100).round()}%)',
-              onTap: () => _editOdometer(r, odoStamp),
-            ),
-          ] else if (_mode != ReportMode.day) ...[
-            const SizedBox(height: 12),
-            BentoTile(
-              icon: Icons.route_rounded,
-              color: Neon.purple,
-              title: 'Odômetro do turno',
-              value: 'Informar km',
-              subtitle: 'Toque e digite os km do odômetro parcial para ver km sem passageiro, custo e lucro',
-              onTap: () => _editOdometer(r, odoStamp),
-            ),
-          ],
-          if (r.odoReminder != null) ...[
-            const SizedBox(height: 8),
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Icon(Icons.info_outline_rounded, size: 18, color: Neon.amber),
-              const SizedBox(width: 8),
-              Expanded(child: Text(r.odoReminder!, style: AppText.caption.copyWith(color: Neon.textDim))),
-            ]),
-          ],
-          if (r.odoCost != null) ...[
-            const SizedBox(height: 12),
-            BentoTile(
-              icon: Icons.local_gas_station_rounded,
-              color: Neon.amber,
-              title: 'Custos e lucro (pelo odômetro)',
-              value: 'Lucro ${brl(r.totalEarnings - r.odoCost! - r.tolls)}',
-              subtitle: [
-                'custo do veículo ${brl(r.odoCost!)} (${r.odoKm!.toStringAsFixed(0)} km)',
-                if (r.tolls > 0) 'pedágios ${brl(r.tolls)}',
-              ].join(' • '),
-            ),
-          ] else if (r.hasCost) ...[
-            const SizedBox(height: 12),
-            BentoTile(
-              icon: Icons.local_gas_station_rounded,
-              color: Neon.amber,
-              title: 'Custos e lucro',
-              value: 'Lucro ${brl(r.revenue - r.operatingCost - r.tolls)}',
-              subtitle: [
-                if (r.operatingCost > 0) 'custo do veículo ${brl(r.operatingCost)}',
-                if (r.tolls > 0) 'pedágios ${brl(r.tolls)}',
-                if (_isToday) 'mande "odômetro 120" (parcial do turno) no Chat para contar os km sem passageiro',
-              ].join(' • '),
-            ),
-          ],
-          for (final c in charts) ...[
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
-              decoration: Glass.card(),
-              child: ChartView(spec: c),
-            ),
-          ],
-          const SizedBox(height: 16),
-          Builder(builder: (context) {
-            final e = _export(r, range);
-            return Row(children: [
-              Expanded(
-                flex: 3,
-                child: OutlinedButton.icon(
-                  onPressed: () => _share(e),
-                  style: OutlinedButton.styleFrom(minimumSize: const Size(44, 48)),
-                  icon: const Icon(Icons.ios_share_rounded, size: 18),
-                  label: const Text('Compartilhar'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                flex: 2,
-                child: OutlinedButton.icon(
-                  onPressed: () => _save(e),
-                  style: OutlinedButton.styleFrom(minimumSize: const Size(44, 48)),
-                  icon: const Icon(Icons.download_rounded, size: 18),
-                  label: const Text('Salvar'),
-                ),
-              ),
-            ]);
-          }),
           if (widget.onAsk != null && _mode == ReportMode.day) ...[
             const SizedBox(height: 16),
             FilledButton.tonalIcon(

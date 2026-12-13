@@ -547,17 +547,12 @@ class DayReport {
     return b.toString();
   }
 
-  /// Resumo legível do dia (para salvar em texto). [title] troca o cabeçalho (ex.: "RESUMO DO TURNO …") e [intro]
-  /// entra logo abaixo dele (ex.: a meta e quanto falta).
-  String toPlainText({String? title, List<String> intro = const []}) {
+  /// Resumo legível do dia (para salvar em texto).
+  String toPlainText() {
     final d = '${day.day.toString().padLeft(2, '0')}/${day.month.toString().padLeft(2, '0')}/${day.year}';
     final b = StringBuffer()
-      ..writeln(title ?? (isRange ? 'RESUMO DO PERÍODO $periodLabel — Amigão' : 'RESUMO DO DIA $d — Amigão'))
-      ..writeln('=' * 40);
-    for (final l in intro) {
-      b.writeln(l);
-    }
-    b
+      ..writeln(isRange ? 'RESUMO DO PERÍODO $periodLabel — Amigão' : 'RESUMO DO DIA $d — Amigão')
+      ..writeln('=' * 40)
 
       ..writeln('Jornada: ${journeyStart == null ? '-' : hhmm(journeyStart!)} às ${journeyEnd == null ? '-' : hhmm(journeyEnd!)} '
           '(${journeyHours.toStringAsFixed(1)} h)')

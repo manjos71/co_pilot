@@ -977,12 +977,23 @@ class Native {
     }
   }
 
-  /// Abre o compartilhamento do Android com o texto (WhatsApp, e-mail, Drive…). False se não abriu.
-  static Future<bool> shareText(String subject, String text) async {
+  /// Abre o compartilhamento do Android com a imagem PNG (WhatsApp, e-mail, Drive…). False se não abriu.
+  static Future<bool> shareImage(Uint8List png, String fileName, String subject) async {
     try {
-      return await _channel.invokeMethod<bool>('shareText', {'subject': subject, 'text': text}) ?? false;
+      return await _channel
+              .invokeMethod<bool>('shareImage', {'bytes': png, 'name': fileName, 'subject': subject}) ??
+          false;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// Salva a imagem PNG em Imagens/Amigão (aparece na galeria). Retorna o caminho ou null se falhou.
+  static Future<String?> saveImage(Uint8List png, String fileName) async {
+    try {
+      return await _channel.invokeMethod<String>('saveImage', {'bytes': png, 'name': fileName});
+    } catch (_) {
+      return null;
     }
   }
 
