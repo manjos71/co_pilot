@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../bridge.dart';
@@ -7,7 +9,10 @@ import '../widgets/ui_states.dart';
 import 'campaign99_page.dart';
 import 'home_screen.dart';
 import 'indrive_campaign_page.dart';
+import 'uber_mission_page.dart';
+import 'goal_sheet.dart';
 import 'indrive_wallet_sheet.dart';
+import 'pause_sheet.dart';
 import 'semaforo_hub.dart';
 import 'settings_screen.dart';
 
@@ -106,7 +111,7 @@ class AjustesEntry {
   /// Atalho para outra aba (e segmento dela).
   final int? tab;
   final int? segment;
-  final void Function(BuildContext context)? action;
+  final FutureOr<void> Function(BuildContext context)? action;
 
   /// Cada palavra buscada precisa ser o começo de alguma palavra da linha ("drive" não acha "inDrive").
   bool matches(String q) {
@@ -216,6 +221,26 @@ List<AjustesEntry> ajustesEntries(AppSettings s, {required bool tablet}) {
     ),
     AjustesEntry(
       group: 'Corridas',
+      icon: Icons.flag_circle_rounded,
+      color: Neon.cyan,
+      title: 'Meta do turno',
+      subtitle: s.goalAmount > 0 && s.goalEnd > DateTime.now().millisecondsSinceEpoch
+          ? 'R\$ ${s.goalAmount.round()} até ${goalTime(DateTime.fromMillisecondsSinceEpoch(s.goalEnd), DateTime.now())}'
+          : 'Quanto quer ganhar e até quando; o Início mostra se chega no ritmo atual',
+      keywords: 'meta objetivo alvo ganho turno prazo ritmo valor hora r\$/h quando chego',
+      action: (ctx) => showGoalSheet(ctx),
+    ),
+    AjustesEntry(
+      group: 'Corridas',
+      icon: Icons.flag_rounded,
+      color: Neon.amber,
+      title: 'Missão da Uber',
+      subtitle: 'Bônus por número de viagens, com fases ("faça mais 4 viagens")',
+      keywords: 'uber missao missão campanha bonus viagens fase meta progresso',
+      page: (a) => const UberMissionPage(),
+    ),
+    AjustesEntry(
+      group: 'Corridas',
       icon: Icons.people_alt_rounded,
       color: Neon.purple,
       title: 'Nº de corridas do passageiro',
@@ -308,6 +333,15 @@ List<AjustesEntry> ajustesEntries(AppSettings s, {required bool tablet}) {
           'ia gemini chave api relatorio ganhos turno faturamento perguntar',
       tab: 3,
     ),
+    AjustesEntry(
+      group: 'Assistente',
+      icon: Icons.coffee_rounded,
+      color: Neon.amber,
+      title: 'Pausa no relatório',
+      subtitle: '${s.pauseMinutes} min ou mais sem corrida',
+      keywords: 'pausa intervalo descanso parada almoco relatorio r\$/h hora trabalhada aproveitamento ocioso',
+      action: (ctx) => showPauseSheet(ctx),
+    ),
     // ── Sobre
     AjustesEntry(
       group: 'Sobre',
@@ -371,7 +405,11 @@ class _AjustesRootState extends State<_AjustesRoot> {
 
   Future<void> _open(AjustesEntry e) async {
     FocusScope.of(context).unfocus();
-    if (e.action != null) return e.action!(context);
+    if (e.action != null) {
+      await e.action!(context);
+      if (mounted) _load(); // o subtítulo da linha mostra o valor novo
+      return;
+    }
     if (e.tab != null) {
       if (e.segment != null) semaforoSegment.value = e.segment!;
       widget.onNavigate?.call(e.tab!);

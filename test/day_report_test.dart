@@ -299,4 +299,136 @@ void main() {
     expect(r.toAiContext(), contains('Lucro líquido: R\$ 37,50'));
     expect(r.toAiContext(), contains('pedágios R\$ 7,50'));
   });
+
+  group('aproveitamento e odômetro', () {
+    tearDown(() {
+      DayReport.odometer = const [];
+      DayReport.perKmSetting = 0;
+    });
+
+    test('aproveitamento: tempo em corrida ÷ tempo trabalhado, sem as pausas', () {
+      final h = [
+        ride('99', 20, at(6, 0), acc: at(6, 0), start: at(6, 5), end: at(6, 30)), // 30 min
+        ride('Uber', 20, at(6, 40), acc: at(6, 40), start: at(6, 45), end: at(7, 10)), // 30 min (10 min ocioso antes)
+        // pausa 07:10 → 09:00
+        ride('99', 20, at(9, 0), acc: at(9, 0), start: at(9, 5), end: at(9, 40)), // 40 min
+      ];
+      final r = DayReport.build(h, day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 18));
+      // trabalhado: 06:00–07:10 (70) + 09:00–09:40 (40) = 110 min; em corrida 100 min
+      expect(r.workHours * 60, closeTo(110, 0.1));
+      expect(r.busyHours * 60, closeTo(100, 0.1));
+      expect(r.rideShareText, '91% em corrida · 9% ocioso');
+    });
+
+    test('corridas encadeadas não contam o mesmo tempo duas vezes', () {
+      final h = [
+        ride('99', 20, at(6, 0), acc: at(6, 0), start: at(6, 5), end: at(6, 40)),
+        ride('Uber', 20, at(6, 30), acc: at(6, 30), start: at(6, 42), end: at(7, 0)), // aceita durante a anterior
+      ];
+      final r = DayReport.build(h, day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 18));
+      expect(r.busyHours * 60, closeTo(60, 0.1));
+      expect(r.rideShare, closeTo(1.0, 0.001));
+    });
+
+    test('odômetro do turno: a leitura já são os km rodados; km sem passageiro e lucro pelo custo/km', () {
+      final h = [
+        ride('99', 30, at(6, 0), acc: at(6, 0), start: at(6, 5), end: at(6, 30)), // 8 km
+        ride('Uber', 30, at(7, 0), acc: at(7, 0), start: at(7, 5), end: at(7, 30)), // 8 km
+      ];
+      DayReport.odometer = [
+        OdometerReading(DateTime(2026, 11, 16, 22).millisecondsSinceEpoch, 180), // turno de ontem: não conta hoje
+        OdometerReading(DateTime(2026, 11, 17, 12).millisecondsSinceEpoch, 100), // meio-dia
+        OdometerReading(DateTime(2026, 11, 17, 18).millisecondsSinceEpoch, 200), // fim do turno
+      ];
+      DayReport.perKmSetting = 0.5;
+      final r = DayReport.build(h, day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 19));
+      expect(r.odoKm, 200);
+      expect(r.emptyKm, closeTo(184, 0.001)); // 200 − 16 km das corridas
+      expect(r.odoCost, closeTo(100, 0.001));
+      expect(r.platformSummary(), contains('lucro R\$ -40,00'));
+    });
+
+    test('zerou de novo no mesmo dia (segundo turno): soma os dois turnos', () {
+      DayReport.odometer = [
+        OdometerReading(DateTime(2026, 11, 17, 11).millisecondsSinceEpoch, 120), // fim do 1º turno
+        OdometerReading(DateTime(2026, 11, 17, 20).millisecondsSinceEpoch, 60), // 2º turno, zerado
+      ];
+      final r = DayReport.build(const [], day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 21));
+      expect(r.odoKm, 180);
+    });
+
+    test('sem leitura no dia: nada de km do odômetro', () {
+      final r = DayReport.build([ride('99', 30, at(6, 0), acc: at(6, 0), start: at(6, 5), end: at(6, 30))],
+          day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 18));
+      expect(r.odoKm, isNull);
+      expect(r.odometerText, 'sem leitura do odômetro do turno');
+  });
+  });
+
+  test('mensagem com o odômetro do turno', () {
+    expect(DayReport.odometerShiftFrom('odômetro 100'), 100);
+    expect(DayReport.odometerShiftFrom('Odometro parcial 200 km'), 200);
+    expect(DayReport.odometerShiftFrom('odômetro do turno: 85,5'), 85.5);
+    expect(DayReport.odometerShiftFrom('quanto fiz hoje, odômetro parcial 412 km'), 412);
+    expect(DayReport.odometerShiftFrom('quanto fiz hoje?'), isNull);
+  });
+
+  group('pausa configurável e lembrete do odômetro', () {
+    tearDown(() {
+      DayReport.pauseMinutes = 20;
+      DayReport.odometer = const [];
+    });
+
+    final h = [
+      ride('99', 20, at(6, 0), acc: at(6, 0), start: at(6, 5), end: at(6, 30)),
+      ride('Uber', 20, at(6, 55), acc: at(6, 55), start: at(7, 0), end: at(7, 30)), // 25 min parado antes
+      ride('99', 20, at(8, 0), acc: at(8, 0), start: at(8, 5), end: at(8, 40)), // 30 min parado antes
+    ];
+
+    test('padrão 20 min: 25 e 30 min viram pausa', () {
+      final r = DayReport.build(h, day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 18));
+      expect(r.pauses.length, 2);
+    });
+
+    test('30 min: só igual ou maior que 30 é pausa', () {
+      DayReport.pauseMinutes = 30;
+      final r = DayReport.build(h, day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 18));
+      expect(r.pauses.length, 1);
+      expect(DayReport.hhmm(r.pauses.single.start), '07:30');
+    });
+
+    test('lembrete: corrida depois da última leitura; some com a leitura nova', () {
+      DayReport.odometer = [OdometerReading(at(7, 40), 60)];
+      var r = DayReport.build(h, day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 18));
+      expect(r.ridesAfterOdo.length, 1);
+      expect(r.odoReminder, contains('1 corrida terminou depois da última leitura do odômetro (07:40)'));
+      DayReport.odometer = [OdometerReading(at(7, 40), 60), OdometerReading(at(9, 0), 95)];
+      r = DayReport.build(h, day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 17, 18));
+      expect(r.odoReminder, isNull);
+    });
+  });
+
+  test('turnos: corridas seguidas viram um turno mesmo passando da meia-noite; 4 h sem corrida separa', () {
+    int t(int d, int h, int m) => DateTime(2026, 12, d, h, m).millisecondsSinceEpoch;
+    final h = [
+      ride('Uber', 20, t(12, 9, 0), acc: t(12, 9, 0), start: t(12, 9, 10), end: t(12, 9, 40)), // manhã de sábado
+      ride('99', 30, t(12, 20, 5), acc: t(12, 20, 5), start: t(12, 20, 15), end: t(12, 20, 50)),
+      ride('Uber', 25, t(12, 23, 30), acc: t(12, 23, 30), start: t(12, 23, 40), end: t(13, 0, 25)),
+      ride('Uber', 40, t(13, 1, 20), acc: t(13, 1, 20), start: t(13, 1, 30), end: t(13, 2, 10)),
+      ride('Uber', 15, t(13, 10, 0)), // só lida: não abre turno
+      ride('99', 18, t(13, 10, 0), acc: t(13, 10, 0), start: t(13, 10, 5), end: t(13, 10, 30)),
+    ];
+    final s = DayReport.shifts(h, now: DateTime(2026, 12, 13, 12));
+    expect(s, hasLength(3));
+    expect(DayReport.hhmm(s[1].from), '20:05');
+    expect(s[1].to, DateTime(2026, 12, 13, 2, 10));
+    final r = DayReport.buildRange(h, s[1].from, s[1].to.add(const Duration(minutes: 1)), now: DateTime(2026, 12, 13, 12));
+    expect(r.completed.length, 3);
+    expect(r.revenue, closeTo(95, 0.001));
+    // Odômetro informado depois, gravado no fim do turno: entra no turno
+    DayReport.odometer = [OdometerReading(s[1].to.millisecondsSinceEpoch, 131.6)];
+    final r2 = DayReport.buildRange(h, s[1].from, s[1].to.add(const Duration(minutes: 1)), now: DateTime(2026, 12, 13, 12));
+    expect(r2.odoKm, closeTo(131.6, 0.001));
+    DayReport.odometer = const [];
+  });
 }

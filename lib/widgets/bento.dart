@@ -13,6 +13,7 @@ class BentoTile extends StatelessWidget {
     this.subtitle,
     this.trailing,
     this.onTap,
+    this.onLongPress,
     this.child,
     this.minHeight = 112,
     this.tint = false,
@@ -29,6 +30,9 @@ class BentoTile extends StatelessWidget {
   /// Controle ao lado do valor (ex.: interruptor).
   final Widget? trailing;
   final VoidCallback? onTap;
+
+  /// Atalho no toque longo (ex.: "Hoje" → meta do turno).
+  final VoidCallback? onLongPress;
 
   /// Conteúdo extra embaixo (ex.: mini-estatísticas).
   final Widget? child;
@@ -92,8 +96,9 @@ class BentoTile extends StatelessWidget {
         ),
       ),
     );
-    if (onTap == null) return body;
-    return Semantics(button: true, label: title, child: Pressable(onTap: onTap, child: body));
+    if (onTap == null && onLongPress == null) return body;
+    return Semantics(
+        button: true, label: title, child: Pressable(onTap: onTap, onLongPress: onLongPress, child: body));
   }
 }
 

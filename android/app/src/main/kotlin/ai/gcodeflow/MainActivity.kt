@@ -301,6 +301,18 @@ class MainActivity : FlutterActivity() {
 
                 // Abastecimentos: odômetro parcial + valor pago → litros e km/l
                 "fuelLog" -> result.success(store.fuelLogStatus())
+                // Odômetro parcial do turno: leituras informadas no Assistente (km rodados de verdade no relatório)
+                "odometerLog" -> result.success(store.odometerReadings())
+                "addOdometer" -> {
+                    val km = call.argument<Double>("km")
+                    if (km == null || km <= 0.0) result.error("ARG", "km", null)
+                    else { store.addOdometer(km, call.argument<Number>("at")?.toLong()); result.success(store.odometerReadings()) }
+                }
+                "deleteOdometer" -> {
+                    val id = call.argument<Number>("id")?.toLong()
+                    if (id == null) result.error("ARG", "id", null)
+                    else { store.deleteOdometer(id, call.argument<Boolean>("deleted") ?: true); result.success(store.odometerReadings()) }
+                }
                 "addFuelEntry", "editFuelEntry" -> {
                     val km = call.argument<Double>("km")
                     val amount = call.argument<Double>("amount")
@@ -321,6 +333,11 @@ class MainActivity : FlutterActivity() {
                 }
                 "campaign99" -> result.success(store.campaign99Status())
                 "inDriveCampaign" -> result.success(store.inDriveCampaignStatus())
+                "uberMissions" -> result.success(store.uberMissionsStatus())
+                "setUberMissions" -> {
+                    store.setUberMissions(org.json.JSONArray(call.argument<String>("missions") ?: "[]"))
+                    result.success(store.uberMissionsStatus())
+                }
                 "setInDriveCampaign" -> {
                     val raw = call.argument<String>("config")
                     store.setInDriveCampaign(raw?.let { org.json.JSONObject(it) })

@@ -85,11 +85,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   InDriveCampaignStatus? _idc; // campanha do inDrive em andamento (só no período)
+  UberMissionsStatus? _um; // missão da Uber em andamento (só no período)
 
   Future<void> _load() async {
     try {
       final h = await Native.getHistory();
       final idc = await Native.inDriveCampaign();
+      final um = await Native.uberMissions();
       // Cards manuais (corrida/bônus) e corridas aceitas sempre aparecem (ex.: PIN sem oferta, valor a preencher);
       // ofertas só lidas abaixo de R$ 4 são ruído de leitura
       if (!mounted) return;
@@ -98,6 +100,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         _loadError = null;
         _all = h;
         _idc = idc?.active == true ? idc : null; // fora do período, nada da campanha aparece
+        _um = um;
         _items = h
             .where((o) => o.manual || o.isBonus || o.accepted || o.price >= 4.0)
             .toList();
@@ -368,7 +371,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             onLongPress: _selecting ? null : () => _showItemOptions(o))
         : OfferTile(
             offer: o,
-            campaignTag: _idc?.tagFor(o.time),
+            campaignTag: _idc?.tagFor(o.time) ?? _um?.tagFor(o.time),
             onLongPress: _selecting ? null : () => _showItemOptions(o));
     if (!_selecting) return tile;
     final sel = _selection.contains(o.time);

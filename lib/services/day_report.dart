@@ -22,6 +22,23 @@ class DayReport {
 
   static const platforms = ['Uber', '99', 'inDrive'];
 
+  /// Odômetro parcial DO TURNO (zerado no começo do turno) dito no Chat: "odômetro 100", "odômetro parcial 200 km",
+  /// "odômetro do turno 85,5". O número já são os km rodados no turno. O parcial do abastecimento não passa por aqui
+  /// (fica só na gaveta de abastecimento) e o odômetro total do carro não é usado.
+  static final odoShiftRe = RegExp(
+      r'od[ôo]metro(?:\s+(?:parcial|do turno|de hoje|atual|agora))*\s*(?:é|e|:|=|em|marca|marcando|est[aá])?\s*'
+      r'(\d{1,4}(?:[.,]\d{1,2})?)\s*(?:km)?\b',
+      caseSensitive: false);
+
+  static double? odometerShiftFrom(String q) {
+    final m = odoShiftRe.firstMatch(q);
+    return m == null ? null : double.tryParse(m.group(1)!.replaceAll(',', '.'));
+  }
+
+  /// Leituras do odômetro do turno (Assistente) e custo/km das Configurações: carregadas pelo app ao abrir o Assistente.
+  static List<OdometerReading> odometer = const [];
+  static double perKmSetting = 0;
+
   static DayReport build(List<OfferRecord> history, {DateTime? day, DateTime? now}) {
     final n = now ?? DateTime.now();
     final d = day ?? DateTime(n.year, n.month, n.day);
@@ -41,6 +58,37 @@ class DayReport {
       ..sort((a, b) => a.time.compareTo(b.time));
     final bonus = history.where((o) => o.time >= start && o.time < end && o.isBonus).toList();
     return DayReport._(DateTime(from.year, from.month, from.day), recs, n, bonus, from, to);
+  }
+
+  /// Turnos: corridas executadas em sequência, separados por [gapHours] ou mais sem corrida, sem ligar para a
+  /// meia-noite (ex.: sáb 20:05 → dom 02:10). Do mais antigo ao mais recente; o em andamento termina agora.
+  static List<({DateTime from, DateTime to})> shifts(List<OfferRecord> history, {double gapHours = 4, DateTime? now}) {
+    final n = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    final spans = <(int, int)>[];
+    for (final o in history) {
+      if (o.isBonus || (o.tripStartedAt == null && o.tripEndedAt == null)) continue;
+      final st = o.travelStartAt ?? o.acceptedAt ?? o.tripStartedAt ?? o.time;
+      final en = o.tripEndedAt ?? o.canceledAt ?? (o.isInProgress ? n : (o.tripStartedAt ?? st));
+      spans.add((st, en < st ? st : en));
+    }
+    spans.sort((a, b) => a.$1.compareTo(b.$1));
+    final gap = (gapHours * 3600000).round();
+    final out = <({DateTime from, DateTime to})>[];
+    int? from, to;
+    for (final (st, en) in spans) {
+      if (from != null && st - to! >= gap) {
+        out.add((from: DateTime.fromMillisecondsSinceEpoch(from), to: DateTime.fromMillisecondsSinceEpoch(to)));
+        from = null;
+      }
+      if (from == null) {
+        from = st;
+        to = en;
+      } else if (en > to!) {
+        to = en;
+      }
+    }
+    if (from != null) out.add((from: DateTime.fromMillisecondsSinceEpoch(from), to: DateTime.fromMillisecondsSinceEpoch(to!)));
+    return out;
   }
 
   /// Relatório que a pergunta pede: o período ("de ontem às 18h até agora") ou o dia citado (sem data, hoje).
@@ -212,8 +260,109 @@ class DayReport {
         return a + ((o.tripEndedAt ?? from) - from) / 3600000.0;
       });
 
-  /// Pausa = intervalo de [pauseMinutes]+ min sem nenhuma oferta lida e sem corrida em andamento (aceite → fim).
-  static const pauseMinutes = 20;
+  /// Horas em corrida sem contar duas vezes o tempo de corridas encadeadas (união dos intervalos das concluídas).
+  double get busyHours {
+    final iv = [
+      for (final o in completed)
+        if (o.tripEndedAt != null) [_execStart(o), o.tripEndedAt!]
+    ]..sort((x, y) => x[0].compareTo(y[0]));
+    var total = 0, s = -1, e = -1;
+    for (final i in iv) {
+      if (i[1] <= i[0]) continue;
+      if (s < 0) {
+        s = i[0];
+        e = i[1];
+      } else if (i[0] <= e) {
+        if (i[1] > e) e = i[1];
+      } else {
+        total += e - s;
+        s = i[0];
+        e = i[1];
+      }
+    }
+    if (s >= 0) total += e - s;
+    return total / 3600000.0;
+  }
+
+  /// Aproveitamento: parte das horas trabalhadas (sem as pausas) em corrida, de 0 a 1. Null sem jornada.
+  double? get rideShare => workHours > 0.05 ? (busyHours / workHours).clamp(0.0, 1.0) : null;
+
+  /// Horas trabalhadas sem corrida (esperando oferta, sem contar as pausas).
+  double get idleHours => (workHours - busyHours).clamp(0.0, double.infinity);
+
+  /// "92% em corrida · 8% ocioso".
+  String get rideShareText {
+    final r = rideShare;
+    if (r == null) return '-';
+    final p = (r * 100).round();
+    return '$p% em corrida · ${100 - p}% ocioso';
+  }
+
+  // ----------------------------------------------- odômetro do turno: km rodados de verdade (com os km sem passageiro)
+
+  DateTime get _windowStart => from ?? day;
+  DateTime get _windowEnd => to ?? day.add(const Duration(days: 1));
+
+  /// Leituras do odômetro do turno dentro do período.
+  List<OdometerReading> get odoReadings =>
+      [for (final r in odometer) if (!r.at.isBefore(_windowStart) && r.at.isBefore(_windowEnd)) r];
+
+  /// Última leitura do período.
+  OdometerReading? get odoLast => odoReadings.isEmpty ? null : odoReadings.last;
+
+  /// Km rodados no período pelo odômetro do turno: a leitura já é o total desde que foi zerado. Leitura menor que a
+  /// anterior = o motorista zerou de novo (outro turno no mesmo dia): soma o que o turno anterior tinha rodado.
+  double? get odoKm {
+    final rs = odoReadings;
+    if (rs.isEmpty) return null;
+    var done = 0.0, cur = 0.0;
+    for (final r in rs) {
+      if (r.km < cur) done += cur;
+      cur = r.km;
+    }
+    final k = done + cur;
+    return k > 0 ? k : null;
+  }
+
+  double get completedKm => completed.fold(0.0, (a, o) => a + o.totalKm);
+
+  /// Corridas concluídas depois da última leitura do odômetro do turno: o motorista ainda não atualizou a leitura.
+  List<OfferRecord> get ridesAfterOdo {
+    final last = odoLast;
+    if (last == null) return const [];
+    return [for (final o in completed) if (o.tripEndedAt != null && o.tripEndedAt! > last.id) o];
+  }
+
+  /// Lembrete temporário: some quando chega uma leitura depois da última corrida.
+  String? get odoReminder {
+    final n = ridesAfterOdo.length;
+    if (n == 0) return null;
+    return '$n ${n == 1 ? 'corrida terminou' : 'corridas terminaram'} depois da última leitura do odômetro '
+        '(${hhmm(odoLast!.at)}). Se quiser, atualize no Chat: "odômetro …".';
+  }
+
+  /// Km sem passageiro nem deslocamento de corrida (odômetro − km das corridas concluídas).
+  double? get emptyKm => odoKm == null ? null : (odoKm! - completedKm).clamp(0.0, double.infinity);
+
+  /// Custo/km: o das Configurações; sem ele, o que os cards concluídos usaram.
+  double get perKmRate =>
+      perKmSetting > 0 ? perKmSetting : (completedKm > 0 && operatingCost > 0 ? operatingCost / completedKm : 0);
+
+  /// Custo do veículo pelos km do odômetro (todos os km rodados, não só os das corridas).
+  double? get odoCost => odoKm == null || perKmRate <= 0 ? null : odoKm! * perKmRate;
+
+  String get odometerText {
+    final k = odoKm, last = odoLast;
+    if (k == null || last == null) return 'sem leitura do odômetro do turno';
+    return 'odômetro do turno ${k.toStringAsFixed(1)} km rodados (última leitura às ${hhmm(last.at)}); '
+        '${completedKm.toStringAsFixed(1)} km nas corridas, ${emptyKm!.toStringAsFixed(1)} km sem passageiro '
+        '(${(emptyKm! / k * 100).toStringAsFixed(0)}%)'
+        '${odoCost == null ? '' : '; custo do veículo pelos km rodados ${brl(odoCost!)} (${brl(perKmRate)}/km)'}';
+  }
+
+
+  /// Pausa = intervalo de [pauseMinutes] min ou mais sem corrida executada. Vem de Ajustes (padrão 20 min).
+  static int pauseMinutes = 20;
 
   /// Pausas do dia: intervalos de [pauseMinutes]+ min entre o fim de uma corrida executada e o início da próxima.
   /// Ofertas vistas e aceites sem execução não contam como trabalho, então não impedem a pausa.
@@ -321,7 +470,14 @@ class DayReport {
         'taxa é ganho. Aceita sem início pode ter ido a outro motorista. "Só lida" = oferta vista na tela.');
     b.writeln('Jornada: início ${journeyStart == null ? '-' : hhmm(journeyStart!)}, fim ${journeyEnd == null ? '-' : hhmm(journeyEnd!)} '
         '(${journeyHours.toStringAsFixed(2)} h); horas em corrida ${rideHours.toStringAsFixed(2)} h.');
-    b.writeln('Pausas (${pauseMinutes}+ min sem oferta lida nem corrida — o motorista parou): '
+    b.writeln('Aproveitamento do tempo trabalhado (sem as pausas): $rideShareText — '
+        '${busyHours.toStringAsFixed(2)} h em corrida (deslocamento ao embarque + viagem, sem contar duas vezes as '
+        'encadeadas) e ${idleHours.toStringAsFixed(2)} h ocioso esperando oferta.');
+    b.writeln('Odômetro parcial do turno (zerado no começo do turno; a leitura já são os km rodados): $odometerText. Quando houver km rodados pelo odômetro, '
+        'use-os para o custo do veículo e o lucro (incluem os km sem passageiro).'
+        '${odoReminder == null ? '' : ' ATENÇÃO: ${ridesAfterOdo.length} corrida(s) concluída(s) depois da última leitura — '
+            'os km delas podem não estar no odômetro; lembre o motorista de atualizar.'}');
+    b.writeln('Pausas ($pauseMinutes min ou mais sem corrida — o motorista parou; limite definido em Ajustes): '
         '${pauses.isEmpty ? 'nenhuma' : pauses.map((p) => '${hhmm(p.start)}–${hhmm(p.end)} (${p.label})').join(', ')}; '
         'horas trabalhadas (jornada − pausas) ${workHours.toStringAsFixed(2)} h; '
         'R\$/h trabalhado ${workHours > 0 ? brl(revenue / workHours) : '-'}. Em gráficos de R\$/h use as horas trabalhadas '
@@ -344,6 +500,11 @@ class DayReport {
     if (extrasTotal > 0) {
       b.writeln('GANHO TOTAL do dia (corridas concluídas + recompensas + taxas de deslocamento): ${brl(totalEarnings)} — é o '
           'valor que a plataforma mostra em "Ganhos do dia". Ao falar de ganhos totais, use este valor.');
+    }
+    if (odoCost != null) {
+      b.writeln('LUCRO PELO ODÔMETRO: ganho total ${brl(totalEarnings)} − custo do veículo pelos km rodados ${brl(odoCost!)}'
+          '${tolls > 0 ? ' − pedágios ${brl(tolls)}' : ''} = ${brl(totalEarnings - odoCost! - tolls)}. Prefira este ao lucro '
+          'pelos km das corridas (que não conta os km sem passageiro).');
     }
     if (hasCost) {
       b.writeln('Custos (concluídas): $_costText | Lucro líquido: ${brl(revenue - operatingCost - tolls)} '
@@ -402,7 +563,11 @@ class DayReport {
         ].join('  |  ')}  |  Ganho total: ${brl(totalEarnings)}')
       ..writeln(pauses.isEmpty ? 'Pausas: nenhuma' : 'Pausas: ${pauses.map((p) => '${hhmm(p.start)}–${hhmm(p.end)} (${p.label})').join(', ')}')
       ..writeln('R\$/h trabalhado (sem pausas): ${workHours > 0 ? brl(revenue / workHours) : '-'}  |  R\$/h da jornada: ${journeyHours > 0 ? brl(revenue / journeyHours) : '-'}')
-      ..writeln(hasCost ? 'Custos: $_costText  |  Lucro líquido: ${brl(revenue - operatingCost - tolls)}' : 'Custo operacional: não configurado')
+      ..writeln('Aproveitamento (sem pausas): $rideShareText')
+      ..writeln(odoKm == null ? '' : 'Odômetro: $odometerText')
+      ..writeln(odoCost != null
+          ? 'Lucro pelo odômetro: ${brl(totalEarnings - odoCost! - tolls)}'
+          : hasCost ? 'Custos: $_costText  |  Lucro líquido: ${brl(revenue - operatingCost - tolls)}' : 'Custo operacional: não configurado')
       ..writeln('Km das corridas: ${completed.fold(0.0, (a, o) => a + o.totalKm).toStringAsFixed(1)} km')
       ..writeln('');
     for (final p in platforms) {
@@ -469,7 +634,13 @@ class DayReport {
       b.writeln('R\$/h trabalhado: ${workHours > 0 ? brl(revenue / workHours) : '-'}'
           '${rideHours > 0 ? ' · R\$/h em corrida: ${brl(revenue / rideHours)}' : ''}');
     }
-    if (hasCost) b.writeln('${_costText[0].toUpperCase()}${_costText.substring(1)} · **lucro líquido ${brl(totalEarnings - operatingCost - tolls)}**');
+    if (rideShare != null) b.writeln('Aproveitamento (sem pausas): $rideShareText');
+    if (odoCost != null) {
+      b.writeln('Odômetro: ${odoKm!.toStringAsFixed(1)} km rodados (${emptyKm!.toStringAsFixed(1)} sem passageiro) · '
+          'custo ${brl(odoCost!)}${tolls > 0 ? ' + pedágios ${brl(tolls)}' : ''} · **lucro ${brl(totalEarnings - odoCost! - tolls)}**');
+    } else if (hasCost) {
+      b.writeln('${_costText[0].toUpperCase()}${_costText.substring(1)} · **lucro líquido ${brl(totalEarnings - operatingCost - tolls)}**');
+    }
     return b.toString().trim();
   }
 

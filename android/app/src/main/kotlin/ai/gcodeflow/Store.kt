@@ -105,6 +105,14 @@ data class Settings(
     val inDriveMaxPickupMin: Int = 10,
     /** Taxa de serviço padrão do inDrive (% sobre a tarifa, com impostos) — varia por região. */
     val inDriveFeePct: Double = 12.81,
+    /** Mostra a linha da carteira do inDrive no Início (padrão: mostrar). */
+    val showInDriveWallet: Boolean = true,
+    /** Relatório: tempo sem corrida, em minutos, a partir do qual (igual ou maior) conta como pausa. */
+    val pauseMinutes: Int = 20,
+    // Meta de ganho do turno: valor e período (início e prazo, em ms); 0 = sem meta
+    val goalAmount: Double = 0.0,
+    val goalStart: Long = 0L,
+    val goalEnd: Long = 0L,
     val inDrivePickupExcessEffect: String = "brown_bg",
     val syncMethod: String = "bluetooth",
     val peerSyncIp: String? = null,
@@ -186,6 +194,11 @@ data class Settings(
         "unwantedLocationEffect" to unwantedLocationEffect,
         "inDriveMaxPickupMin" to inDriveMaxPickupMin,
         "inDriveFeePct" to inDriveFeePct,
+        "showInDriveWallet" to showInDriveWallet,
+        "pauseMinutes" to pauseMinutes,
+        "goalAmount" to goalAmount,
+        "goalStart" to goalStart,
+        "goalEnd" to goalEnd,
         "inDrivePickupExcessEffect" to inDrivePickupExcessEffect,
         "syncMethod" to syncMethod,
         "peerSyncIp" to peerSyncIp,
@@ -260,6 +273,11 @@ data class Settings(
             .put("unwantedLocationEffect", unwantedLocationEffect)
             .put("inDriveMaxPickupMin", inDriveMaxPickupMin)
             .put("inDriveFeePct", inDriveFeePct)
+            .put("showInDriveWallet", showInDriveWallet)
+            .put("pauseMinutes", pauseMinutes)
+            .put("goalAmount", goalAmount)
+            .put("goalStart", goalStart)
+            .put("goalEnd", goalEnd)
             .put("inDrivePickupExcessEffect", inDrivePickupExcessEffect)
             .put("syncMethod", syncMethod)
             .put("peerSyncIp", peerSyncIp)
@@ -307,7 +325,7 @@ data class Settings(
                 notifTripsTablet = (m["notifTripsTablet"] as? Boolean) ?: true,
                 notifTripsPhone = (m["notifTripsPhone"] as? Boolean) ?: true,
                 notifTripsBoth = (m["notifTripsBoth"] as? Boolean) ?: true,
-                hourDelta = ((m["hourDelta"] as? Number)?.toDouble() ?: 0.0).coerceIn(-15.0, 15.0),
+                hourDelta = ((m["hourDelta"] as? Number)?.toDouble() ?: 0.0).coerceIn(-15.0, 25.0),
                 saveScreenshots = (m["saveScreenshots"] as? Boolean) ?: true,
                 saveVideos = (m["saveVideos"] as? Boolean) ?: true,
                 securityCamera = (m["securityCamera"] as? Boolean) ?: false,
@@ -334,6 +352,11 @@ data class Settings(
                 unwantedLocationEffect = (m["unwantedLocationEffect"] as? String) ?: "purple_bg",
                 inDriveMaxPickupMin = ((m["inDriveMaxPickupMin"] as? Number)?.toInt() ?: 10).coerceIn(1, 60),
                 inDriveFeePct = ((m["inDriveFeePct"] as? Number)?.toDouble() ?: 12.81).coerceIn(0.0, 50.0),
+                showInDriveWallet = (m["showInDriveWallet"] as? Boolean) ?: true,
+                pauseMinutes = ((m["pauseMinutes"] as? Number)?.toInt() ?: 20).coerceIn(5, 120),
+                goalAmount = (m["goalAmount"] as? Number)?.toDouble() ?: 0.0,
+                goalStart = (m["goalStart"] as? Number)?.toLong() ?: 0L,
+                goalEnd = (m["goalEnd"] as? Number)?.toLong() ?: 0L,
                 inDrivePickupExcessEffect = (m["inDrivePickupExcessEffect"] as? String) ?: "brown_bg",
                 syncMethod = (m["syncMethod"] as? String) ?: "bluetooth",
                 peerSyncIp = (m["peerSyncIp"] as? String)?.takeIf { it.isNotBlank() },
@@ -401,7 +424,7 @@ data class Settings(
                     notifTripsTablet = o.optBoolean("notifTripsTablet", true),
                     notifTripsPhone = o.optBoolean("notifTripsPhone", true),
                     notifTripsBoth = o.optBoolean("notifTripsBoth", true),
-                    hourDelta = o.optDouble("hourDelta", 0.0).coerceIn(-15.0, 15.0),
+                    hourDelta = o.optDouble("hourDelta", 0.0).coerceIn(-15.0, 25.0),
                     saveScreenshots = o.optBoolean("saveScreenshots", true),
                     saveVideos = o.optBoolean("saveVideos", true),
                     securityCamera = o.optBoolean("securityCamera", false),
@@ -428,6 +451,11 @@ data class Settings(
                     unwantedLocationEffect = o.optString("unwantedLocationEffect", "purple_bg"),
                     inDriveMaxPickupMin = o.optInt("inDriveMaxPickupMin", 10).coerceIn(1, 60),
                     inDriveFeePct = o.optDouble("inDriveFeePct", 12.81).coerceIn(0.0, 50.0),
+                    showInDriveWallet = o.optBoolean("showInDriveWallet", true),
+                    pauseMinutes = o.optInt("pauseMinutes", 20).coerceIn(5, 120),
+                    goalAmount = o.optDouble("goalAmount", 0.0),
+                    goalStart = o.optLong("goalStart", 0L),
+                    goalEnd = o.optLong("goalEnd", 0L),
                     inDrivePickupExcessEffect = o.optString("inDrivePickupExcessEffect", "brown_bg"),
                     syncMethod = o.optString("syncMethod", "bluetooth"),
                     peerSyncIp = if (o.isNull("peerSyncIp")) null else o.optString("peerSyncIp").takeIf { it.isNotBlank() },
@@ -3628,6 +3656,52 @@ class Store(context: Context) {
 
     fun fuelLogStatus(): Map<String, Any?> = FuelLog.status(fuelLog())
 
+    // ------------------------------------------------- odômetro parcial do turno (zerado no começo do turno; km do dia)
+
+    fun odometerLog(): JSONArray = FuelLog.parse(prefs.getString("odometer_log", null))
+
+    /** Leitura do odômetro do turno informada no Assistente (já são os km do turno). Vai ao outro aparelho na hora. */
+    @Synchronized
+    fun addOdometer(km: Double, at: Long? = null): JSONArray {
+        val now = System.currentTimeMillis()
+        // [at]: leitura de um turno que já acabou (ex.: informada no Relatório do turno), gravada no fim dele
+        val cur = odometerLog()
+        val used = (0 until cur.length()).mapNotNull { cur.optJSONObject(it)?.optLong("id") }.toSet()
+        var id = at ?: now
+        while (id in used) id++
+        val log = JSONArray(cur.toString()).put(JSONObject().put("id", id).put("km", km).put("updatedAt", now))
+        prefs.edit().putString("odometer_log", log.toString()).apply()
+        try { LinkManager.pushOdometerLog(appContext, log) } catch (_: Exception) {}
+        return log
+    }
+
+    @Synchronized
+    fun deleteOdometer(id: Long, deleted: Boolean = true): JSONArray {
+        val log = FuelLog.withDeleted(odometerLog(), id, deleted)
+        prefs.edit().putString("odometer_log", log.toString()).apply()
+        try { LinkManager.pushOdometerLog(appContext, log) } catch (_: Exception) {}
+        return log
+    }
+
+    /** Leituras do outro aparelho (mesma junção dos abastecimentos: a alteração mais recente vale). */
+    @Synchronized
+    fun mergeOdometerLog(incoming: JSONArray): Boolean {
+        val before = odometerLog()
+        val merged = FuelLog.merge(before, incoming)
+        if (merged.toString() == before.toString()) return false
+        prefs.edit().putString("odometer_log", merged.toString()).apply()
+        return true
+    }
+
+    /** Para o app: leituras válidas, da mais antiga à mais nova. */
+    fun odometerReadings(): List<Map<String, Any?>> {
+        val log = odometerLog()
+        return (0 until log.length()).mapNotNull { log.optJSONObject(it) }
+            .filter { !it.optBoolean("deleted", false) && it.optDouble("km", 0.0) > 0 }
+            .sortedBy { it.optLong("id") }
+            .map { mapOf("id" to it.optLong("id"), "km" to it.optDouble("km", 0.0)) }
+    }
+
     // ------------------------------------------------- carteira do inDrive (saldo pré-pago)
 
     fun inDriveWallet(): JSONObject = InDriveWallet.parse(prefs.getString("indrive_wallet", null))
@@ -3796,8 +3870,46 @@ class Store(context: Context) {
             "config" to c?.let { InDriveCampaign.toJson(it).toString() },
             "active" to InDriveCampaign.active(c, now),
             "today" to InDriveCampaign.dayOf(now),
-            "done" to times.size,
+            "done" to (times.size + (c?.adjust ?: 0)).coerceAtLeast(0),
             "rideTimes" to times,
+        )
+    }
+
+    // ------------------------------------------------- missões da Uber (bônus por número de viagens, com fases)
+
+    private fun uberMissionsRaw(): JSONObject = try { JSONObject(prefs.getString("uber_missions", null) ?: "{}") } catch (_: Exception) { JSONObject() }
+
+    fun uberMissions(): List<UberMission.Config> = UberMission.parseList(prefs.getString("uber_missions", null))
+
+    /** Grava a lista de missões (a atual e as próximas). Vai ao outro aparelho na hora. */
+    @Synchronized
+    fun setUberMissions(missions: JSONArray) {
+        val now = System.currentTimeMillis()
+        val list = UberMission.keep((0 until missions.length()).mapNotNull { missions.optJSONObject(it)?.let(UberMission::parse) }, now)
+        val out = JSONObject().put("missions", JSONArray().apply { list.forEach { put(UberMission.toJson(it)) } })
+            .put("updatedAt", now)
+        prefs.edit().putString("uber_missions", out.toString()).apply()
+        try { LinkManager.pushCampaign(appContext, "uber_missions", out) } catch (_: Exception) {}
+    }
+
+    @Synchronized
+    fun mergeUberMissions(incoming: JSONObject): Boolean {
+        if (incoming.optLong("updatedAt", 0L) <= uberMissionsRaw().optLong("updatedAt", 0L)) return false
+        prefs.edit().putString("uber_missions", incoming.toString()).apply()
+        return true
+    }
+
+    /** Para o app: missões que ainda não acabaram, cada uma com quantas viagens já contam. */
+    fun uberMissionsStatus(): Map<String, Any?> {
+        val now = System.currentTimeMillis()
+        val arr = historyArray()
+        val cur = UberMission.current(uberMissions(), now)
+        return mapOf(
+            "now" to now,
+            "currentId" to cur?.id,
+            "missions" to UberMission.pending(uberMissions(), now).map { c ->
+                mapOf("config" to UberMission.toJson(c).toString(), "rideTimes" to UberMission.concludedTimes(c, arr))
+            },
         )
     }
 
@@ -3810,8 +3922,10 @@ class Store(context: Context) {
         // Carteira do inDrive: viaja junto, mas é juntada à parte (não depende do horário das configurações)
         o.put("inDriveWallet", inDriveWallet())
         o.put("fuelLog", fuelLog())
+        o.put("odometerLog", odometerLog())
         o.put("campaign99", campaign99Raw())
         o.put("inDriveCampaign", inDriveCampaignRaw())
+        o.put("uberMissions", uberMissionsRaw())
         return o
     }
 
@@ -3829,22 +3943,26 @@ class Store(context: Context) {
         incoming.remove("inDriveWallet")
         val fuelChanged = incoming.optJSONArray("fuelLog")?.let { mergeFuelLog(it) } ?: false
         incoming.remove("fuelLog")
+        val odoChanged = incoming.optJSONArray("odometerLog")?.let { mergeOdometerLog(it) } ?: false
+        incoming.remove("odometerLog")
         val campaignChanged = incoming.optJSONObject("campaign99")?.let { mergeCampaign99(it) } ?: false
         incoming.remove("campaign99")
         val idcChanged = incoming.optJSONObject("inDriveCampaign")?.let { mergeInDriveCampaign(it) } ?: false
         incoming.remove("inDriveCampaign")
-        if (incoming.length() == 0) return walletChanged || fuelChanged || campaignChanged || idcChanged
+        val umChanged = incoming.optJSONObject("uberMissions")?.let { mergeUberMissions(it) } ?: false
+        incoming.remove("uberMissions")
+        if (incoming.length() == 0) return walletChanged || fuelChanged || odoChanged || campaignChanged || idcChanged || umChanged
         val newer = at > sharedSettingsAt()
         val local = JSONObject(prefs.getString("settings_v2", null) ?: settings().toJson())
         val changed = mergeSharedSettings(local, incoming, newer)
-        if (!changed && !newer) return walletChanged || fuelChanged || campaignChanged || idcChanged
+        if (!changed && !newer) return walletChanged || fuelChanged || odoChanged || campaignChanged || idcChanged || umChanged
         val s = Settings.fromJson(local.toString())
         sharedCachedSettings = s
         prefs.edit().putString("settings_v2", s.toJson())
             .apply { if (newer) putLong("shared_settings_at", at) }
             .apply()
         OfferAccessibilityService.instance?.notifySettingsChanged(s)
-        return changed || walletChanged || fuelChanged || campaignChanged || idcChanged
+        return changed || walletChanged || fuelChanged || odoChanged || campaignChanged || idcChanged || umChanged
     }
 
     /** Junta prompts salvos (sem repetir). Retorna quantos entraram. */

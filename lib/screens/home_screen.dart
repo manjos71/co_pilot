@@ -7,6 +7,9 @@ import '../bridge.dart';
 import '../theme.dart';
 import 'campaign99_page.dart';
 import 'indrive_campaign_page.dart';
+import 'uber_mission_page.dart';
+import 'goal_sheet.dart';
+import '../services/earnings_goal.dart';
 import 'fuel_log_sheet.dart';
 import 'indrive_wallet_sheet.dart';
 import '../widgets/app_sheet.dart';
@@ -55,8 +58,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Map<String, dynamic> _camera = const {}; // câmera de segurança: {running, since, file, error, folder}
   InDriveWalletStatus? _wallet; // carteira do inDrive (saldo pré-pago)
   FuelLogStatus? _fuel; // abastecimentos (km/l real)
+  static const _galleryPrintEnabled = false; // cartão "Analisar print" (print da galeria) no Início
   Campaign99Status? _campaign; // campanha da 99 (só no dia dela)
   InDriveCampaignStatus? _idCampaign; // campanha do inDrive (só no período)
+  UberMissionsStatus? _uberMission; // missões da Uber (a linha só aparece com uma em andamento)
   bool _cameraBusy = false;
 
   @override
@@ -96,6 +101,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         widget.view == HomeView.inicio ? Native.campaign99() : Future.value(null),
         widget.view == HomeView.inicio ? Native.inDriveCampaign() : Future.value(null),
         widget.view == HomeView.inicio ? Native.fuelLog() : Future.value(null),
+        widget.view == HomeView.inicio ? Native.uberMissions() : Future.value(null),
       ]);
       if (!mounted) return;
       final verInfo = results[3] as Map<String, dynamic>;
@@ -106,8 +112,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _campaign = results[6] as Campaign99Status?;
         _idCampaign = results[7] as InDriveCampaignStatus?;
         _fuel = results[8] as FuelLogStatus?;
+        _uberMission = results[9] as UberMissionsStatus?;
         _accessibilityOn = results[0] as bool;
         _settings = results[1] as AppSettings;
+        DayReport.pauseMinutes = _settings.pauseMinutes;
         _allHistory = results[2] as List<OfferRecord>;
         _history = _allHistory.where((o) => o.price >= 4.0).toList();
         _versionDisplay = (verInfo['versionDisplay'] ?? '') as String;
@@ -491,14 +499,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  /// Linha da carteira do inDrive: só com a carteira configurada e corrida do inDrive hoje (ou saldo negativo).
-  bool get _showWallet {
-    final w = _wallet;
-    if (w == null || !w.configured) return false;
-    return w.balance < 0 ||
-        w.projected < 0 ||
-        _today.any((o) => o.source.toLowerCase() == 'indrive');
-  }
+  /// Linha da carteira do inDrive: aparece sempre que "Exibir carteira inDrive" está ligado (Ajustes).
+  bool get _showWallet => _wallet != null && _settings.showInDriveWallet;
 
   Widget _walletLine(InDriveWalletStatus w) {
     // A taxa da corrida aceita já sai do saldo no aceite (a gaveta explica)
@@ -520,19 +522,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: Text('Carteira inDrive',
+              child: Text(w.configured ? 'Carteira inDrive' : 'Carteira inDrive · informar saldo',
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.body.copyWith(color: Neon.textDim)),
             ),
             const SizedBox(width: 8),
-            Text(
-              walletBrl(v),
-              style: AppText.headline.copyWith(
-                color: v < 0 ? Neon.red : Neon.text,
-                fontFeatures: const [FontFeature.tabularFigures()],
+            if (w.configured)
+              Text(
+                walletBrl(v),
+                style: AppText.headline.copyWith(
+                  color: v < 0 ? Neon.red : Neon.text,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
-            ),
             const SizedBox(width: 2),
-            Icon(Icons.chevron_right_rounded, size: 20, color: Neon.textDim),
+            Icon(w.configured ? Icons.chevron_right_rounded : Icons.add_rounded, size: 20, color: Neon.textDim),
           ],
         ),
       ),
@@ -545,6 +548,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final k = cfg.fuelInUse;
     final avg = f.averageOf(k.id);
     final multi = cfg.availableFuels.length > 1;
+    // Quanto custa cada km com essa média e se subiu (seta vermelha) ou caiu (verde) desde antes do último abastecimento
+    final cost = fuelCostTrend(f.entriesOf(k.id));
     return Pressable(
       onTap: () async {
         final r = await showFuelLogSheet(context, cfg: cfg, onFuelInUse: (nk) async {
@@ -568,7 +573,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               child: Text(
                 avg == null
                     ? (k.electric ? 'Registrar recarga' : 'Registrar abastecimento')
-                    : (multi ? 'Média · ${k.label}' : 'Consumo médio'),
+                    : (multi ? k.label : 'Consumo médio'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: AppText.body.copyWith(color: Neon.textDim),
@@ -576,9 +581,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
             if (avg != null) ...[
               const SizedBox(width: 8),
-              Text(
-                '${kmlText(avg)} ${k.perUnit}',
-                style: AppText.headline.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '${kmlText(avg)} ${k.perUnit}',
+                    style: AppText.headline.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                  ),
+                  if (cost != null)
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      Text(
+                        '(${walletBrl(cost.perKm)}/km)',
+                        style: AppText.caption
+                            .copyWith(color: Neon.textDim, fontFeatures: const [FontFeature.tabularFigures()]),
+                      ),
+                      if (cost.trend != 0)
+                        Semantics(
+                          label: cost.trend > 0 ? 'custo por km subiu' : 'custo por km caiu',
+                          child: Icon(cost.trend > 0 ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
+                              size: 16, color: cost.trend > 0 ? Neon.red : Neon.okGreen),
+                        ),
+                    ]),
+                ],
               ),
             ],
             const SizedBox(width: 2),
@@ -646,6 +671,124 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   /// Campanha do inDrive no período: "Campanha inDrive · 7/9 · bônus R$ 36".
+  Future<void> _openGoal() async {
+    if (await showGoalSheet(context)) _refresh();
+  }
+
+  /// Meta do turno numa linha: carinha, "R$ 180 de 300" e, pelo ritmo atual, "chega 21:40" ou o R$/h que precisa
+  /// até o prazo ("R$ 52/h até 23h"). Só aparece com meta no período.
+  Widget _goalLine(GoalStatus g) {
+    final now = g.now;
+    final ok = g.onTrack;
+    final color = switch (g.mood) { GoalMood.happy => Neon.okGreen, GoalMood.worried => Neon.amber, _ => Neon.red };
+    final right = g.reached
+        ? 'Meta batida'
+        : ok
+            ? 'chega ${goalTime(g.eta!, now)}'
+            : g.neededRate != null
+                ? '${goalBrl(g.neededRate!)}/h até ${goalTime(g.end, now, short: true)}'
+                : '';
+    return Pressable(
+      onTap: _openGoal,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 48),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+        decoration: Glass.card(radius: Radii.md),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Row(children: [
+            Text(g.mood.emoji, style: const TextStyle(fontSize: 20)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                '${goalBrl(g.earned)} de ${g.amount.round()}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppText.body.copyWith(color: Neon.textDim),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(right,
+                style: AppText.headline.copyWith(color: color, fontFeatures: const [FontFeature.tabularFigures()])),
+          ]),
+          const SizedBox(height: 7),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(Radii.xs),
+            child: LinearProgressIndicator(
+              value: g.progress,
+              minHeight: 3,
+              backgroundColor: Neon.textDim.withValues(alpha: 0.18),
+              color: color,
+            ),
+          ),
+          // Atrasada: além do R$/h que precisa, quando chegaria mantendo o ritmo de agora
+          if (!ok && g.rate != null && g.eta != null) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text('No ritmo de ${goalBrl(g.rate!)}/h, chega ${goalTime(g.eta!, now)}',
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.caption.copyWith(color: Neon.textDim)),
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
+
+  /// Missão da Uber em andamento: "Missão Uber · 8/10" e o bônus da fase; batida a fase, a próxima ("+4 viagens").
+  Widget _uberMissionLine(UberMissionEntry e) {
+    final m = e.mission;
+    final p = e.progress;
+    final color = p.complete ? Neon.okGreen : Neon.amber;
+    final label = p.complete ? 'Missão Uber cumprida' : 'Missão Uber · ${p.inPhase}/${p.target}';
+    return Pressable(
+      onTap: () async {
+        await openUberMissionPage(context, back: 'Início');
+        _refresh();
+      },
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 52),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+        decoration: Glass.card(radius: Radii.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              ClipRSuperellipse(
+                borderRadius: BorderRadius.circular(6),
+                child: Image.asset('assets/images/logo_uber.png', width: 22, height: 22),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(label,
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.body.copyWith(color: Neon.textDim)),
+              ),
+              const SizedBox(width: 8),
+              Text(p.complete ? missionBrl(p.earned) : missionBrl(m.phases[p.phase].bonus, plus: p.phase > 0),
+                  style: AppText.headline.copyWith(color: color, fontFeatures: const [FontFeature.tabularFigures()])),
+              const SizedBox(width: 2),
+              Icon(Icons.chevron_right_rounded, size: 20, color: Neon.textDim),
+            ]),
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(Radii.xs),
+              child: LinearProgressIndicator(
+                value: (p.inPhase / p.target).clamp(0, 1).toDouble(),
+                minHeight: 5,
+                backgroundColor: Neon.textDim.withValues(alpha: 0.18),
+                color: color,
+              ),
+            ),
+            if (p.earned > 0 && !p.complete) ...[
+              const SizedBox(height: 6),
+              Text('Fase ${p.phase + 1} · ${missionBrl(p.earned)} garantidos',
+                  style: AppText.caption.copyWith(color: Neon.okGreen)),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _idCampaignLine(InDriveCampaignStatus s) {
     final c = s.config!;
     final hit = s.done >= c.rides;
@@ -791,6 +934,106 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
+                _whatsNewItem(
+                  icon: Icons.date_range_rounded,
+                  iconColor: Neon.purple,
+                  title: 'Relatório por Dia, Turno ou Meta (v1.5.115)',
+                  description:
+                      'No Assistente → Relatório, escolha no topo: Dia (o calendário, como antes), Turno (corridas '
+                      'seguidas até 4 h sem corrida, mesmo virando a meia-noite: ex.: ontem 20:05 → hoje 02:10; as '
+                      'setas trocam de turno) ou Meta (só o período da meta, ex.: 10:00 → 16:00, com quanto falta, o '
+                      'R\$/h necessário, quando chega no ritmo e o total do dia somando o que veio antes da meta). No '
+                      'Turno e na Meta, toque em "Odômetro do turno" para informar os km rodados: a leitura fica no '
+                      'fim do período, mesmo informada depois, e entra no km sem passageiro, no custo e no lucro.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.tune_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Ajuste Global de R\$/h até +R\$ 25 (v1.5.114)',
+                  description:
+                      'No Semáforo, o ajuste global do valor hora agora sobe até +R\$ 25 (antes parava em +R\$ 15). '
+                      'Para menos continua até -R\$ 15.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.schedule_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Meta: Quando Chega no Ritmo Atual (v1.5.113)',
+                  description:
+                      'Com a meta atrasada, abaixo do R\$/h que precisa até o prazo aparece também a projeção pelo '
+                      'ritmo de agora: "No ritmo de R\$ 60/h, chega 02:30" (ou "amanhã 03:10"). Assim dá para ver se '
+                      'compensa esticar um pouco depois do prazo.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.flag_circle_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Meta do Turno (v1.5.112)',
+                  description:
+                      'Toque longo no cartão Hoje (ou Ajustes → Corridas → "Meta do turno") para definir quanto quer '
+                      'ganhar, desde quando conta e o prazo (hoje ou amanhã). No Início aparece uma linha só: quanto '
+                      'já entrou e, pelo seu R\$/h atual (sem pausas), a hora em que a meta chega ou quanto por hora '
+                      'precisa fazer até o prazo, com uma carinha: 😄 no ritmo, 😟 falta acelerar um pouco, 😢 longe. Toque na linha para ver o ritmo, mudar ou tirar a '
+                      'meta. Fora do período ela some.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.exposure_plus_1_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Corridas que o Amigão Não Viu: Uber e inDrive (v1.5.111)',
+                  description:
+                      'Na Missão da Uber (abaixo da missão em andamento) e na Campanha do inDrive (abaixo do progresso), '
+                      'use o − e o + para somar corridas que o app contou e o Amigão não viu, ou tirar as contadas a '
+                      'mais, como na campanha da 99. O progresso no Início, as etiquetas do histórico e o crédito do '
+                      'bônus do inDrive na carteira acompanham.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.flag_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Missão da Uber com Fases (v1.5.110)',
+                  description:
+                      'Em Ajustes → Corridas → "Missão da Uber", cadastre a missão (dia, hora de início, duração, '
+                      'viagens e bônus) e a fase seguinte ("faça mais 4 viagens: +R\$ 11"). Dá para deixar a próxima '
+                      'missão já agendada. No Início aparece o progresso (ex.: 8/10) com o bônus da fase; batida a meta, '
+                      'passa para a fase 2 e mostra o que já está garantido. No histórico, cada viagem que conta mostra '
+                      'a sua posição na missão.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.trending_up_rounded,
+                  iconColor: Neon.red,
+                  title: 'Custo por km na Linha de Consumo (v1.5.109)',
+                  description:
+                      'No Início, abaixo da média de km/l aparece quanto custa cada km com essa média (preço do último '
+                      'abastecimento ÷ média), com uma seta vermelha para cima se o custo subiu ou verde para baixo se '
+                      'caiu em relação a antes do último abastecimento.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.coffee_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Pausa Configurável e Lembrete do Odômetro (v1.5.108)',
+                  description:
+                      'Em Ajustes → Assistente → "Pausa no relatório", escolha a partir de quantos minutos sem corrida o '
+                      'tempo conta como pausa (padrão 20 min; vale igual ou maior). No Relatório, se alguma corrida '
+                      'terminou depois da última leitura do odômetro do turno, aparece um lembrete para atualizar no Chat; '
+                      'ele some quando a leitura nova chega.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.donut_large_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Aproveitamento e Odômetro do Turno no Relatório (v1.5.107)',
+                  description:
+                      'O Relatório mostra o aproveitamento do tempo trabalhado, sem as pausas: quanto foi em corrida e '
+                      'quanto ficou ocioso (ex.: 92% em corrida, 8% ocioso). Zere um odômetro parcial no começo do turno '
+                      'e mande no Chat do Assistente "odômetro 100" quando quiser (ao meio-dia, no fim): o número já são '
+                      'os km rodados, e o relatório mostra os km sem passageiro e o lucro pelo custo/km. Não se mistura com '
+                      'o odômetro dos abastecimentos, e o odômetro total do carro não é usado. A carteira do inDrive volta '
+                      'a aparecer no Início sempre que a opção estiver ligada.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.account_balance_wallet_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Exibir Carteira inDrive (v1.5.105)',
+                  description:
+                      'Em Ajustes, no cartão de Taxa de Serviço do inDrive, o interruptor "Exibir carteira inDrive" '
+                      'liga ou desliga a linha da carteira no Início. Padrão: exibir. Ela fica logo abaixo da linha de abastecimento.',
+                ),
                 _whatsNewItem(
                   icon: Icons.ev_station_rounded,
                   iconColor: Neon.cyan,
@@ -2976,12 +3219,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               if (perHour != null) perHour,
             ].join('  •  '),
             onTap: widget.onNavigate == null ? null : () => widget.onNavigate!(1),
+            onLongPress: _openGoal,
             child: Row(children: [
               Expanded(child: BentoStat(value: '${today.length}', label: 'Lidas', color: Neon.cyan)),
               Expanded(child: BentoStat(value: '$goodCount', label: 'Boas', color: Neon.okGreen)),
               Expanded(child: BentoStat(value: '$badCount', label: 'Ruins', color: Neon.red)),
             ]),
           ),
+          if (goalStatus(_allHistory, _settings) case final g?) ...[
+            const SizedBox(height: 8),
+            _goalLine(g),
+          ],
           if (_fuel != null) ...[
             const SizedBox(height: 8),
             _fuelLine(_fuel!),
@@ -2998,16 +3246,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             const SizedBox(height: 8),
             _idCampaignLine(_idCampaign!),
           ],
+          if (_uberMission?.current != null) ...[
+            const SizedBox(height: 8),
+            _uberMissionLine(_uberMission!.current!),
+          ],
           const SizedBox(height: 12),
           BentoRow(children: [
-            BentoTile(
-              icon: Icons.add_photo_alternate_rounded,
-              color: Neon.purple,
-              title: 'Analisar print',
-              subtitle: 'Ler uma oferta de um print da galeria',
-              onTap: _analyzeScreenshot,
-              minHeight: 96,
-            ),
+            // Desativado por ora (12/12): troque para true para voltar a mostrar "Analisar print" no Início
+            if (_galleryPrintEnabled)
+              BentoTile(
+                icon: Icons.add_photo_alternate_rounded,
+                color: Neon.purple,
+                title: 'Analisar print',
+                subtitle: 'Ler uma oferta de um print da galeria',
+                onTap: _analyzeScreenshot,
+                minHeight: 96,
+              ),
             BentoTile(
               icon: Icons.auto_awesome_rounded,
               color: Neon.magenta,

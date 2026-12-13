@@ -218,15 +218,24 @@ object LinkManager {
                     resp.put("ok", true)
                     DiagLog.log("SYNC", "carteira inDrive recebida de $who${if (changed) "" else " (já igual)"}")
                 }
+                "odometer_log" -> {
+                    val changed = req.optJSONArray("log")?.let { Store(context).mergeOdometerLog(it) } ?: false
+                    resp.put("ok", true)
+                    DiagLog.log("SYNC", "odômetro recebido de $who${if (changed) "" else " (já igual)"}")
+                }
                 "fuel_log" -> {
                     val changed = req.optJSONArray("log")?.let { Store(context).mergeFuelLog(it) } ?: false
                     resp.put("ok", true)
                     DiagLog.log("SYNC", "abastecimentos recebidos de $who${if (changed) "" else " (já iguais)"}")
                 }
-                "campaign_99", "indrive_campaign" -> {
+                "campaign_99", "indrive_campaign", "uber_missions" -> {
                     val st = Store(context)
                     val changed = req.optJSONObject("campaign")?.let {
-                        if (req.optString("cmd") == "campaign_99") st.mergeCampaign99(it) else st.mergeInDriveCampaign(it)
+                        when (req.optString("cmd")) {
+                            "campaign_99" -> st.mergeCampaign99(it)
+                            "uber_missions" -> st.mergeUberMissions(it)
+                            else -> st.mergeInDriveCampaign(it)
+                        }
                     } ?: false
                     resp.put("ok", true)
                     DiagLog.log("SYNC", "campanha (${req.optString("cmd")}) recebida de $who${if (changed) "" else " (já igual)"}")
@@ -506,6 +515,15 @@ object LinkManager {
             val r = try { request(app, JSONObject().put("cmd", "fuel_log").put("log", log)) }
             catch (e: Exception) { Result(false, e.message ?: "erro") }
             DiagLog.log("SYNC", "abastecimentos enviados: ${r.message}")
+        }.start()
+    }
+
+    fun pushOdometerLog(context: Context, log: JSONArray) {
+        val app = context.applicationContext
+        Thread {
+            val r = try { request(app, JSONObject().put("cmd", "odometer_log").put("log", log)) }
+            catch (e: Exception) { Result(false, e.message ?: "erro") }
+            DiagLog.log("SYNC", "odômetro enviado: ${r.message}")
         }.start()
     }
 

@@ -44,4 +44,16 @@ class InDriveCampaignTest {
         val eight = JSONArray().apply { for (i in 0 until 8) put(ride(at(10, 8 + i))) }
         assertFalse(InDriveCampaign.dueCredit(cfg, eight, at(12, 9)))
     }
+
+    @Test
+    fun corridasQueOAmigaoNaoViuSomamEContamParaOBonus() {
+        val arr = JSONArray().apply { for (h in 8..14) put(ride(at(10, h))) } // 7 vistas
+        assertEquals(7, InDriveCampaign.done(cfg, arr))
+        assertFalse(InDriveCampaign.dueCredit(cfg, arr, at(12, 8)))
+        val adj = cfg.copy(adjust = 2)
+        assertEquals(9, InDriveCampaign.done(adj, arr))
+        assertTrue(InDriveCampaign.dueCredit(adj, arr, at(12, 8)))
+        assertEquals(0, InDriveCampaign.done(cfg.copy(adjust = -20), arr))
+        assertEquals(2, InDriveCampaign.parse(InDriveCampaign.toJson(adj).toString())?.adjust)
+    }
 }

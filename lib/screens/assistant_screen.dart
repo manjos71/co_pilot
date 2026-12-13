@@ -472,6 +472,10 @@ class _AssistantScreenState extends State<AssistantScreen> {
       final h = await Native.getHistory();
       final prompts = await Native.getSavedPrompts();
       final s = await Native.getSettings();
+      // Odômetro total e custo/km: o relatório e a IA contam os km rodados de verdade
+      DayReport.odometer = await Native.odometerLog();
+      DayReport.perKmSetting = VehicleCostConfig.fromJson(s.costConfigJson).perKm;
+      DayReport.pauseMinutes = s.pauseMinutes;
       // Motor de IA escolhido (Gemini, GPT, Qwen ou outro compatível OpenAI)
       GeminiAssistantService.instance.configure(s);
       if (mounted) {
@@ -494,6 +498,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
     if (!mounted) return;
     if (ok) {
       await _loadData();
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Prompt salvo com sucesso: "$p"'),
@@ -532,6 +537,34 @@ class _AssistantScreenState extends State<AssistantScreen> {
   static bool _isTodayEarningsPrompt(String q) {
     final l = q.toLowerCase();
     return l.contains('hoje') && (l.contains('quanto fiz') || l.contains('bruto'));
+  }
+
+  /// Anota a leitura do odômetro do turno (zerado no começo do turno). Devolve a resposta local se a mensagem era só
+  /// a leitura; com pergunta junto, devolve null e a mensagem segue para a IA (que já recebe a leitura no relatório).
+  Future<String?> _registerOdometer(String text) async {
+    final km = DayReport.odometerShiftFrom(text);
+    if (km == null || km <= 0) return null;
+    final today = DayReport.build(_history).odoLast;
+    try {
+      DayReport.odometer = await Native.addOdometer(km);
+    } catch (e) {
+      return '⚠️ Não consegui anotar o odômetro: $e';
+    }
+    final rest = text.replaceFirst(DayReport.odoShiftRe, '').replaceAll(RegExp(r'[\s.,;!]+'), ' ').trim();
+    final onlyReading = !text.contains('?') && rest.split(' ').where((w) => w.length > 2).length <= 2;
+    if (!onlyReading) return null;
+    String n(double v) => v.toStringAsFixed(v % 1 == 0 ? 0 : 1).replaceAll('.', ',');
+    final b = StringBuffer('📍 Odômetro do turno: **${n(km)} km** às ${DayReport.hhmm(DateTime.now())}.');
+    if (today != null && km < today.km) {
+      b.write(' É menor que a leitura das ${DayReport.hhmm(today.at)} (${n(today.km)} km): entendi que você zerou para '
+          'um novo turno, e os km do turno anterior continuam contando no dia.');
+    }
+    final r = DayReport.build(_history);
+    if (r.odoKm != null) {
+      b.write('\n\nHoje: ${r.odometerText}.');
+      if (r.odoCost != null) b.write('\n**Lucro pelo odômetro: ${DayReport.brl(r.totalEarnings - r.odoCost! - r.tolls)}**');
+    }
+    return b.toString();
   }
 
   static double? _odometerFrom(String q) {
@@ -635,6 +668,21 @@ class _AssistantScreenState extends State<AssistantScreen> {
     });
 
     _scrollToBottom();
+
+    // "odômetro 120": anota a leitura do odômetro parcial do turno; se era só isso, responde aqui mesmo
+    if (currentAttachPath == null) {
+      final odoReply = await _registerOdometer(promptText);
+      if (odoReply != null) {
+        if (mounted) {
+          setState(() {
+            _messages.add(_ChatMessage(isUser: false, text: odoReply, time: DateTime.now()));
+            _loading = false;
+          });
+          _scrollToBottom();
+        }
+        return;
+      }
+    }
 
     // Processa a inteligência: se Gemini configurado usa o modelo generativo com visão multimodal; senão fallback local:
     if (GeminiAssistantService.instance.isConfigured) {

@@ -45,7 +45,7 @@ void main() {
     });
   });
 
-  testWidgets('HomeScreen renders OCR Scan Card and opens analysis modal',
+  testWidgets('HomeScreen sem o cartão Analisar print (desativado)',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3.0;
@@ -64,23 +64,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Cartão da grade do Início que lê um print da galeria
-    expect(find.text('Analisar print'), findsOneWidget);
+    // O cartão "Analisar print" (print da galeria) está desativado no código (_galleryPrintEnabled = false)
+    expect(find.text('Analisar print'), findsNothing);
     // Os ajustes saíram do Início (agora ficam na aba Ajustes)
     expect(find.text('Backup e Restauração de Dados'), findsNothing);
     expect(find.text('Salvar Prints das Ofertas'), findsNothing);
-
-    await tester.tap(find.text('Analisar print'));
-    await tester.pumpAndSettle();
-
-    // Verifica que o modal abre com os dados analisados do print
-    expect(find.text('Print Lido com Sucesso (inDrive)'), findsOneWidget);
-    expect(find.text('22.3km - 36min'), findsOneWidget);
-
-    // Fecha o modal
-    await tester.tap(find.text('FECHAR'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Print Lido com Sucesso (inDrive)'), findsNothing);
   });
 }

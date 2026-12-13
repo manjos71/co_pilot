@@ -45,6 +45,7 @@ class _InDriveCampaignPageState extends State<InDriveCampaignPage> {
   bool _on = false;
   String _start = '';
   String _end = '';
+  int _adjust = 0; // corridas que o Amigão não viu
   final _rides = TextEditingController();
   final _bonus = TextEditingController();
   Timer? _debounce;
@@ -88,6 +89,7 @@ class _InDriveCampaignPageState extends State<InDriveCampaignPage> {
       _start = (c != null && !over) ? c.start : _iso(now);
       _end = (c != null && !over) ? c.end : _iso(now.add(const Duration(days: 1)));
       _rides.text = '${(c != null && !over) ? c.rides : 9}';
+      _adjust = (c != null && !over) ? c.adjust : 0;
       _bonus.text = (c != null && !over ? c.bonus : 36).toStringAsFixed(2).replaceAll('.', ',').replaceAll(',00', '');
       _loading = false;
     });
@@ -96,7 +98,8 @@ class _InDriveCampaignPageState extends State<InDriveCampaignPage> {
   InDriveCampaignConfig? _config() {
     final r = int.tryParse(_rides.text.trim()) ?? 0;
     if (r <= 0) return null;
-    return InDriveCampaignConfig(start: _start, end: _end, rides: r, bonus: parseBrlAmount(_bonus.text) ?? 0);
+    return InDriveCampaignConfig(
+        start: _start, end: _end, rides: r, bonus: parseBrlAmount(_bonus.text) ?? 0, adjust: _adjust);
   }
 
   Future<void> _save() async {
@@ -166,6 +169,8 @@ class _InDriveCampaignPageState extends State<InDriveCampaignPage> {
           if (_status?.active == true && _status?.config != null) ...[
             const SizedBox(height: 12),
             _progressCard(_status!),
+            const SizedBox(height: 8),
+            _adjustRow(),
           ],
           const SizedBox(height: 16),
           Container(
@@ -211,6 +216,39 @@ class _InDriveCampaignPageState extends State<InDriveCampaignPage> {
       ],
     );
   }
+
+  void _setAdjust(int v) {
+    setState(() => _adjust = v);
+    _save();
+  }
+
+  /// Corridas que a campanha do inDrive contou e o Amigão não viu (como na campanha da 99).
+  Widget _adjustRow() => Container(
+        padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+        decoration: Glass.card(radius: Radii.md),
+        child: Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Corridas que o Amigão não viu', style: AppText.body),
+              Text('Some à contagem se o inDrive mostra mais concluídas',
+                  style: AppText.caption.copyWith(color: Neon.textDim)),
+            ]),
+          ),
+          IconButton(
+            tooltip: 'Menos uma',
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            onPressed: _adjust <= -20 ? null : () => _setAdjust(_adjust - 1),
+            icon: const Icon(Icons.remove_rounded),
+          ),
+          SizedBox(width: 28, child: Text('$_adjust', textAlign: TextAlign.center, style: AppText.headline)),
+          IconButton(
+            tooltip: 'Mais uma',
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            onPressed: () => _setAdjust(_adjust + 1),
+            icon: const Icon(Icons.add_rounded),
+          ),
+        ]),
+      );
 
   Widget _progressCard(InDriveCampaignStatus s) {
     final c = s.config!;

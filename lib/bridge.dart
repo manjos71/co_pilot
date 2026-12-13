@@ -108,6 +108,11 @@ class AppSettings {
     this.unwantedLocationEffect = 'purple_bg',
     this.inDriveMaxPickupMin = 10,
     this.inDriveFeePct = 12.81,
+    this.showInDriveWallet = true,
+    this.pauseMinutes = 20,
+    this.goalAmount = 0,
+    this.goalStart = 0,
+    this.goalEnd = 0,
     this.inDrivePickupExcessEffect = 'brown_bg',
     this.syncMethod = 'bluetooth',
     this.peerSyncIp,
@@ -184,6 +189,13 @@ class AppSettings {
   final int inDriveMaxPickupMin; // minutos máximos até o embarque no inDrive
   /// Taxa de serviço padrão do inDrive (% da tarifa, com impostos). Varia por região; a oferta pode trazer outra.
   final double inDriveFeePct;
+  final bool showInDriveWallet; // linha da carteira do inDrive no Início
+  final int pauseMinutes; // relatório: sem corrida por esse tempo ou mais = pausa
+
+  /// Meta de ganho do turno: valor e período (início e prazo, ms desde a época); 0 = sem meta.
+  final double goalAmount;
+  final int goalStart;
+  final int goalEnd;
   final String inDrivePickupExcessEffect; // 'brown_bg' ou 'brown_border'
   final String syncMethod; // 'bluetooth' ou 'wifi'
   final String? peerSyncIp; // IP opcional do outro aparelho no Wi-Fi Local (ex: 192.168.15.103)
@@ -266,6 +278,11 @@ class AppSettings {
     String? unwantedLocationEffect,
     int? inDriveMaxPickupMin,
     double? inDriveFeePct,
+    bool? showInDriveWallet,
+    int? pauseMinutes,
+    double? goalAmount,
+    int? goalStart,
+    int? goalEnd,
     String? inDrivePickupExcessEffect,
     String? syncMethod,
     String? peerSyncIp,
@@ -322,6 +339,11 @@ class AppSettings {
       unwantedLocationEffect: unwantedLocationEffect ?? this.unwantedLocationEffect,
       inDriveMaxPickupMin: inDriveMaxPickupMin ?? this.inDriveMaxPickupMin,
       inDriveFeePct: inDriveFeePct ?? this.inDriveFeePct,
+      showInDriveWallet: showInDriveWallet ?? this.showInDriveWallet,
+      pauseMinutes: pauseMinutes ?? this.pauseMinutes,
+      goalAmount: goalAmount ?? this.goalAmount,
+      goalStart: goalStart ?? this.goalStart,
+      goalEnd: goalEnd ?? this.goalEnd,
       inDrivePickupExcessEffect: inDrivePickupExcessEffect ?? this.inDrivePickupExcessEffect,
       syncMethod: syncMethod ?? this.syncMethod,
       peerSyncIp: peerSyncIp ?? this.peerSyncIp,
@@ -380,6 +402,11 @@ class AppSettings {
         'unwantedLocationEffect': unwantedLocationEffect,
         'inDriveMaxPickupMin': inDriveMaxPickupMin,
         'inDriveFeePct': inDriveFeePct,
+        'showInDriveWallet': showInDriveWallet,
+        'pauseMinutes': pauseMinutes,
+        'goalAmount': goalAmount,
+        'goalStart': goalStart,
+        'goalEnd': goalEnd,
         'inDrivePickupExcessEffect': inDrivePickupExcessEffect,
         'syncMethod': syncMethod,
         'peerSyncIp': peerSyncIp,
@@ -411,7 +438,7 @@ class AppSettings {
       notifTripsTablet: (m['notifTripsTablet'] as bool?) ?? true,
       notifTripsPhone: (m['notifTripsPhone'] as bool?) ?? true,
       notifTripsBoth: (m['notifTripsBoth'] as bool?) ?? true,
-      hourDelta: ((m['hourDelta'] as num?)?.toDouble() ?? 0.0).clamp(-15.0, 15.0),
+      hourDelta: ((m['hourDelta'] as num?)?.toDouble() ?? 0.0).clamp(-15.0, 25.0),
       saveScreenshots: (m['saveScreenshots'] as bool?) ?? true,
       saveVideos: (m['saveVideos'] as bool?) ?? true,
       securityCamera: (m['securityCamera'] as bool?) ?? false,
@@ -441,6 +468,11 @@ class AppSettings {
       unwantedLocationEffect: (m['unwantedLocationEffect'] as String?) ?? 'purple_bg',
       inDriveMaxPickupMin: ((m['inDriveMaxPickupMin'] as num?)?.toInt() ?? 10).clamp(1, 60),
       inDriveFeePct: ((m['inDriveFeePct'] as num?)?.toDouble() ?? 12.81).clamp(0.0, 50.0),
+      showInDriveWallet: (m['showInDriveWallet'] as bool?) ?? true,
+      pauseMinutes: ((m['pauseMinutes'] as num?)?.toInt() ?? 20).clamp(5, 120),
+      goalAmount: (m['goalAmount'] as num?)?.toDouble() ?? 0,
+      goalStart: (m['goalStart'] as num?)?.toInt() ?? 0,
+      goalEnd: (m['goalEnd'] as num?)?.toInt() ?? 0,
       inDrivePickupExcessEffect: (m['inDrivePickupExcessEffect'] as String?) ?? 'brown_bg',
       syncMethod: (m['syncMethod'] as String?) ?? 'bluetooth',
       peerSyncIp: m['peerSyncIp'] as String?,
@@ -1270,6 +1302,28 @@ class Native {
     return r == null ? null : FuelLogStatus.fromMap(r);
   }
 
+  /// Leituras do odômetro parcial do turno (informadas no Assistente), da mais antiga à mais nova.
+  static Future<List<OdometerReading>> odometerLog() async {
+    try {
+      final r = await _channel.invokeMethod<List<dynamic>>('odometerLog');
+      return [for (final e in r ?? const []) OdometerReading.fromMap(e as Map)];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// [at]: hora da leitura (ex.: fim de um turno que já acabou); sem ela, agora.
+  static Future<List<OdometerReading>> addOdometer(double km, {DateTime? at}) async {
+    final r = await _channel.invokeMethod<List<dynamic>>(
+        'addOdometer', {'km': km, if (at != null) 'at': at.millisecondsSinceEpoch});
+    return [for (final e in r ?? const []) OdometerReading.fromMap(e as Map)];
+  }
+
+  static Future<List<OdometerReading>> deleteOdometer(int id, {bool deleted = true}) async {
+    final r = await _channel.invokeMethod<List<dynamic>>('deleteOdometer', {'id': id, 'deleted': deleted});
+    return [for (final e in r ?? const []) OdometerReading.fromMap(e as Map)];
+  }
+
   /// Campanha da 99 por fases: configuração e, se é hoje, o andamento.
   static Future<Campaign99Status?> campaign99() async {
     try {
@@ -1301,6 +1355,22 @@ class Native {
     final r = await _channel.invokeMethod<Map<dynamic, dynamic>>(
         'setInDriveCampaign', {'config': c == null ? null : jsonEncode(c.toJson())});
     return r == null ? null : InDriveCampaignStatus.fromMap(r);
+  }
+
+  /// Missões da Uber (a atual e as próximas já escolhidas).
+  static Future<UberMissionsStatus?> uberMissions() async {
+    try {
+      final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('uberMissions');
+      return r == null ? null : UberMissionsStatus.fromMap(r);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<UberMissionsStatus?> setUberMissions(List<UberMission> missions) async {
+    final r = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'setUberMissions', {'missions': jsonEncode([for (final m in missions) m.toJson()])});
+    return r == null ? null : UberMissionsStatus.fromMap(r);
   }
 
   static Future<Map<String, dynamic>> historyPushStatus() async {
@@ -1433,6 +1503,16 @@ class FuelLogStatus {
       byFuel: bf,
     );
   }
+}
+
+/// Leitura do odômetro parcial do turno (zerado no começo do turno): km rodados e quando foi informada.
+class OdometerReading {
+  const OdometerReading(this.id, this.km);
+  final int id; // momento da leitura (ms)
+  final double km;
+  DateTime get at => DateTime.fromMillisecondsSinceEpoch(id);
+  factory OdometerReading.fromMap(Map<dynamic, dynamic> m) =>
+      OdometerReading((m['id'] as num).toInt(), (m['km'] as num).toDouble());
 }
 
 /// Fase da campanha: corridas concluídas pedidas e % sobre o valor original de cada uma.
@@ -1585,13 +1665,17 @@ class Campaign99Status {
 
 /// Campanha do inDrive: [rides] corridas concluídas de [start] a [end] ("yyyy-MM-dd") rendem [bonus] na carteira.
 class InDriveCampaignConfig {
-  const InDriveCampaignConfig({required this.start, required this.end, required this.rides, required this.bonus});
+  const InDriveCampaignConfig(
+      {required this.start, required this.end, required this.rides, required this.bonus, this.adjust = 0});
   final String start;
   final String end;
   final int rides;
   final double bonus;
 
-  Map<String, dynamic> toJson() => {'start': start, 'end': end, 'rides': rides, 'bonus': bonus};
+  /// Corridas que o Amigão não viu (ou contou a mais), somadas à contagem.
+  final int adjust;
+
+  Map<String, dynamic> toJson() => {'start': start, 'end': end, 'rides': rides, 'bonus': bonus, 'adjust': adjust};
 
   static InDriveCampaignConfig? fromJsonString(String? raw) {
     if (raw == null || raw.isEmpty) return null;
@@ -1602,12 +1686,141 @@ class InDriveCampaignConfig {
         end: (m['end'] as String?) ?? '',
         rides: (m['rides'] as num?)?.toInt() ?? 0,
         bonus: (m['bonus'] as num?)?.toDouble() ?? 0,
+        adjust: (m['adjust'] as num?)?.toInt() ?? 0,
       );
       return c.start.isEmpty || c.end.isEmpty || c.rides <= 0 ? null : c;
     } catch (_) {
       return null;
     }
   }
+}
+
+/// Fase de uma missão da Uber: [rides] viagens a mais que a fase anterior rendem [bonus].
+class UberMissionPhase {
+  const UberMissionPhase(this.rides, this.bonus);
+  final int rides;
+  final double bonus;
+}
+
+/// Onde a missão está: fase atual (0 = primeira), viagens nela / meta dela, bônus já ganho.
+typedef UberMissionProgress = ({int done, int phase, int inPhase, int target, double earned, bool complete});
+
+/// Missão da Uber: de [start] a [end] (data e hora), viagens concluídas rendem bônus por fase, na hora em que a fase
+/// é batida. Ex.: 32 viagens → R\$ 61, depois +4 viagens → +R\$ 11.
+class UberMission {
+  const UberMission(
+      {required this.id, required this.start, required this.end, required this.phases, this.adjust = 0});
+  final int id;
+  final DateTime start;
+  final DateTime end;
+  final List<UberMissionPhase> phases;
+
+  /// Viagens que o Amigão não viu (ou contou a mais), somadas à contagem.
+  final int adjust;
+
+  UberMission copyWith({int? adjust}) =>
+      UberMission(id: id, start: start, end: end, phases: phases, adjust: adjust ?? this.adjust);
+
+  int get totalRides => phases.fold(0, (a, p) => a + p.rides);
+  double get totalBonus => phases.fold(0.0, (a, p) => a + p.bonus);
+  bool activeAt(DateTime now) => !now.isBefore(start) && now.isBefore(end);
+
+  UberMissionProgress progress(int done) {
+    var before = 0;
+    var earned = 0.0;
+    for (var i = 0; i < phases.length; i++) {
+      final p = phases[i];
+      if (done < before + p.rides) {
+        return (done: done, phase: i, inPhase: done - before, target: p.rides, earned: earned, complete: false);
+      }
+      earned += p.bonus;
+      before += p.rides;
+    }
+    final last = phases.last;
+    return (done: done, phase: phases.length - 1, inPhase: last.rides, target: last.rides, earned: earned, complete: true);
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'start': start.millisecondsSinceEpoch,
+        'end': end.millisecondsSinceEpoch,
+        'phases': [for (final p in phases) {'rides': p.rides, 'bonus': p.bonus}],
+        'adjust': adjust,
+      };
+
+  static UberMission? fromJsonString(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      final start = (m['start'] as num?)?.toInt() ?? 0;
+      final end = (m['end'] as num?)?.toInt() ?? 0;
+      final phases = [
+        for (final p in (m['phases'] as List? ?? const []))
+          UberMissionPhase(((p as Map)['rides'] as num?)?.toInt() ?? 0, (p['bonus'] as num?)?.toDouble() ?? 0),
+      ].where((p) => p.rides > 0).toList();
+      if (start <= 0 || end <= start || phases.isEmpty) return null;
+      return UberMission(
+        id: (m['id'] as num?)?.toInt() ?? start,
+        start: DateTime.fromMillisecondsSinceEpoch(start),
+        end: DateTime.fromMillisecondsSinceEpoch(end),
+        phases: phases,
+        adjust: (m['adjust'] as num?)?.toInt() ?? 0,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// Uma missão e os "time" dos cards que contam nela, na ordem em que terminaram.
+class UberMissionEntry {
+  const UberMissionEntry(this.mission, this.rideTimes);
+  final UberMission mission;
+  final List<int> rideTimes;
+  int get done => (rideTimes.length + mission.adjust).clamp(0, 1 << 30);
+  UberMissionProgress get progress => mission.progress(done);
+}
+
+class UberMissionsStatus {
+  const UberMissionsStatus({required this.missions, this.currentId});
+
+  /// Missões que ainda não acabaram, pela ordem de início.
+  final List<UberMissionEntry> missions;
+  final int? currentId;
+
+  UberMissionEntry? get current {
+    for (final e in missions) {
+      if (e.mission.id == currentId) return e;
+    }
+    return null;
+  }
+
+  /// "Missão Uber: viagem 5/32 para R$ 61" do card [time], ou null se ele não conta.
+  String? tagFor(int time) {
+    final e = current;
+    if (e == null) return null;
+    final i = e.rideTimes.indexOf(time);
+    // Com viagens somadas à mão, a posição de cada card anda junto
+    final n = i + 1 + e.mission.adjust;
+    if (i < 0 || n < 1 || n > e.mission.totalRides) return null;
+    final p = e.mission.progress(n);
+    String brl(double v) => v % 1 == 0 ? v.toInt().toString() : v.toStringAsFixed(2).replaceAll('.', ',');
+    // A viagem que fecha a fase fica na fase que ela fechou
+    final ph = p.inPhase == 0 && p.phase > 0 ? p.phase - 1 : (p.complete ? e.mission.phases.length - 1 : p.phase);
+    final before = e.mission.phases.take(ph).fold(0, (a, x) => a + x.rides);
+    final f = e.mission.phases[ph];
+    return 'Missão Uber${ph > 0 ? ' (fase ${ph + 1})' : ''}: viagem ${n - before}/${f.rides} '
+        'para ${ph > 0 ? '+' : ''}R\$ ${brl(f.bonus)}';
+  }
+
+  factory UberMissionsStatus.fromMap(Map<dynamic, dynamic> m) => UberMissionsStatus(
+        currentId: (m['currentId'] as num?)?.toInt(),
+        missions: [
+          for (final x in (m['missions'] as List? ?? const []))
+            if (UberMission.fromJsonString((x as Map)['config'] as String?) case final u?)
+              UberMissionEntry(u, [for (final v in (x['rideTimes'] as List? ?? const [])) (v as num).toInt()]),
+        ],
+      );
 }
 
 class InDriveCampaignStatus {
@@ -1626,9 +1839,10 @@ class InDriveCampaignStatus {
     final c = config;
     if (c == null) return null;
     final i = rideTimes.indexOf(time);
-    if (i < 0) return null;
+    final n = i + 1 + c.adjust; // com corridas somadas à mão, a posição de cada card anda junto
+    if (i < 0 || n < 1) return null;
     final b = c.bonus % 1 == 0 ? c.bonus.toInt().toString() : c.bonus.toStringAsFixed(2).replaceAll('.', ',');
-    return 'Campanha inDrive: corrida ${i + 1}/${c.rides} para bônus R\$ $b';
+    return 'Campanha inDrive: corrida $n/${c.rides} para bônus R\$ $b';
   }
 
   factory InDriveCampaignStatus.fromMap(Map<dynamic, dynamic> m) => InDriveCampaignStatus(

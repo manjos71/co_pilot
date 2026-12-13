@@ -11,6 +11,19 @@ import 'indrive_wallet_sheet.dart' show parseBrlAmount, walletBrl;
 /// "12,5" (uma casa, vírgula).
 String kmlText(double v) => v.toStringAsFixed(1).replaceAll('.', ',');
 
+/// Custo por km com a média atual (preço do último abastecimento ÷ média acumulada) e a tendência em relação a antes
+/// do último abastecimento: 1 = subiu, -1 = caiu, 0 = igual ou sem abastecimento anterior. [es] = uma energia só.
+({double perKm, int trend})? fuelCostTrend(List<FuelEntry> es) {
+  if (es.isEmpty) return null;
+  double cost(FuelEntry e) => e.average > 0 ? e.price / e.average : 0;
+  final now = cost(es.last);
+  if (now <= 0) return null;
+  if (es.length < 2) return (perKm: now, trend: 0);
+  final before = cost(es[es.length - 2]);
+  final d = now - before;
+  return (perKm: now, trend: before <= 0 || d.abs() < 0.001 ? 0 : (d > 0 ? 1 : -1));
+}
+
 String _dm(DateTime d) => '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
 
 String _fmtField(double v) => v % 1 == 0 ? v.toStringAsFixed(0) : v.toStringAsFixed(2).replaceAll('.', ',');

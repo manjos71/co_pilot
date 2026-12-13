@@ -522,10 +522,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 valueIndicatorTextStyle: TextStyle(color: Neon.onAccent, fontWeight: FontWeight.bold),
               ),
               child: Slider(
-                value: _s.hourDelta.clamp(-15.0, 15.0),
+                value: _s.hourDelta.clamp(-15.0, 25.0),
                 min: -15.0,
-                max: 15.0,
-                divisions: 30, // Divisão de 1 em vez de 5!
+                max: 25.0, // para mais vai até +R$ 25 (para menos, -R$ 15)
+                divisions: 40, // de R$ 1 em R$ 1
                 label: _s.hourDelta == 0
                     ? '0'
                     : (_s.hourDelta > 0 ? '+${_s.hourDelta.round()}' : '${_s.hourDelta.round()}'),
@@ -533,21 +533,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onChangeEnd: (val) => _updateSettings(_s.copyWith(hourDelta: val.roundToDouble())),
               ),
             ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text('-R\$ 15', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
-                Flexible(
-                  child: Text(
-                    'Padrão (0)',
-                    textAlign: TextAlign.center,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: Neon.white70, fontSize: 9.5, fontWeight: FontWeight.bold),
-                  ),
+            // O zero fica a 15/40 da régua (de -15 a +25): o "Padrão (0)" acompanha
+            Stack(children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('-R\$ 15', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
+                  Text('+R\$ 25', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              Align(
+                alignment: const FractionalOffset(15 / 40, 0),
+                child: Text(
+                  'Padrão (0)',
+                  style: TextStyle(color: Neon.white70, fontSize: 9.5, fontWeight: FontWeight.bold),
                 ),
-                Text('+R\$ 15', style: TextStyle(color: Neon.textDim, fontSize: 9.5, fontWeight: FontWeight.bold)),
-              ],
-            ),
+              ),
+            ]),
           ],
         ),
       );
@@ -1558,6 +1560,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Text(pct(_s.inDriveFeePct),
                   style: TextStyle(color: Neon.lime, fontSize: 14, fontWeight: FontWeight.w900)),
             ],
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            value: _s.showInDriveWallet,
+            activeThumbColor: Neon.lime,
+            onChanged: (v) => _updateSettings(_s.copyWith(showInDriveWallet: v)),
+            title: Text('Exibir carteira inDrive',
+                style: TextStyle(color: Neon.white, fontSize: 13, fontWeight: FontWeight.w700)),
+            subtitle: Text('Mostra o saldo da carteira no Início, abaixo do abastecimento. Padrão: exibir.',
+                style: TextStyle(color: Neon.textDim, fontSize: 11.5)),
           ),
           const SizedBox(height: 6),
           Text(

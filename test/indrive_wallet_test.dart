@@ -33,11 +33,12 @@ void main() {
 
   // Canal nativo falso: guarda o que a tela mandou salvar
   Map<String, dynamic> wallet = {};
+  var showWallet = true;
   final calls = <MethodCall>[];
-  final now = DateTime.now().millisecondsSinceEpoch;
   List<Map<String, dynamic>> history = [];
 
   setUp(() {
+    showWallet = true;
     calls.clear();
     history = [];
     wallet = {'configured': false, 'balance': 0.0, 'projected': 0.0};
@@ -58,7 +59,7 @@ void main() {
           case 'isAccessibilityEnabled':
             return true;
           case 'getSettings':
-            return <String, dynamic>{};
+            return <String, dynamic>{'showInDriveWallet': showWallet};
           case 'getHistory':
             return history;
           default:
@@ -124,22 +125,16 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
   }
 
-  testWidgets('Início: linha só aparece com corrida do inDrive hoje', (tester) async {
+  testWidgets('Início: com "Exibir carteira inDrive" ligado, a linha aparece mesmo sem corrida do inDrive hoje',
+      (tester) async {
     wallet = {'configured': true, 'balance': 5.0, 'projected': 5.0};
-    await pumpHome(tester);
-    expect(find.text('Carteira inDrive'), findsNothing); // sem inDrive hoje: não polui
-    await tester.pumpWidget(const SizedBox());
-
-    history = [
-      {'time': now - 60000, 'source': 'inDrive', 'price': 30.0},
-    ];
     await pumpHome(tester);
     expect(find.text('Carteira inDrive'), findsOneWidget);
     expect(find.text('R\$ 5,00'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Início: saldo negativo aparece mesmo sem corrida hoje', (tester) async {
+  testWidgets('Início: saldo negativo aparece em vermelho', (tester) async {
     wallet = {'configured': true, 'balance': -7.81, 'projected': -7.81};
     await pumpHome(tester);
     expect(find.text('Carteira inDrive'), findsOneWidget);
@@ -147,10 +142,15 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Início: sem carteira configurada, nada aparece', (tester) async {
-    history = [
-      {'time': now - 60000, 'source': 'inDrive', 'price': 30.0},
-    ];
+  testWidgets('Início: sem saldo informado, a linha convida a informar', (tester) async {
+    await pumpHome(tester);
+    expect(find.text('Carteira inDrive · informar saldo'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Início: com a opção desligada em Ajustes, a linha some', (tester) async {
+    showWallet = false;
+    wallet = {'configured': true, 'balance': 5.0, 'projected': 5.0};
     await pumpHome(tester);
     expect(find.textContaining('Carteira inDrive'), findsNothing);
     await tester.pumpWidget(const SizedBox());
