@@ -41,6 +41,14 @@ object InDriveCampaign {
         return Calendar.getInstance().apply { time = d; add(Calendar.DAY_OF_MONTH, 1) }.timeInMillis
     }
 
+    /** [ms] é o início de um dia em ponto (00:00:00,000 local): o id do crédito do bônus ([creditAt]). */
+    fun isDayStart(ms: Long): Boolean {
+        if (ms <= 0L) return false
+        val c = Calendar.getInstance().apply { timeInMillis = ms }
+        return c.get(Calendar.HOUR_OF_DAY) == 0 && c.get(Calendar.MINUTE) == 0 && c.get(Calendar.SECOND) == 0 &&
+            c.get(Calendar.MILLISECOND) == 0
+    }
+
     private fun t(o: JSONObject, k: String) = if (o.has(k) && !o.isNull(k)) o.optLong(k, 0L) else 0L
 
     /** Corridas do inDrive concluídas no período, na ordem em que terminaram ("time" de cada card). */

@@ -47,7 +47,33 @@ class DayReport {
     final recs = history.where((o) => o.time >= start && o.time < end && !o.isBonus).toList()
       ..sort((a, b) => a.time.compareTo(b.time));
     final bonus = history.where((o) => o.time >= start && o.time < end && o.isBonus).toList();
-    return DayReport._(DateTime(d.year, d.month, d.day), recs, n, bonus);
+    return DayReport._(DateTime(d.year, d.month, d.day), recs, n, bonus)
+      .._odoCarry = _lastEnd(history.where((o) => o.time < start && !o.isBonus))
+      .._previousDay = () => build(history, day: DateTime(d.year, d.month, d.day - 1), now: n);
+  }
+
+  /// Fim (ms) da última corrida executada em [records]; 0 sem nenhuma.
+  static int _lastEnd(Iterable<OfferRecord> records) {
+    var last = 0;
+    for (final o in records) {
+      if (o.tripStartedAt == null && o.tripEndedAt == null) continue;
+      final e = o.tripEndedAt ?? o.canceledAt ?? 0;
+      if (e > last) last = e;
+    }
+    return last;
+  }
+
+  /// Até quando foi o trabalho do dia anterior (ms), se passou da meia-noite: as leituras do odômetro até ali são dele.
+  int _odoCarry = 0;
+
+  DayReport Function()? _previousDay;
+
+  /// De onde a 1ª sessão do dia continua o odômetro: o fim da última sessão do dia anterior, quando o trabalho dele
+  /// passou da meia-noite (o odômetro não foi zerado). Null = a 1ª começa em 0.
+  double? get odoInitial {
+    if (from != null || _odoCarry <= day.millisecondsSinceEpoch || _previousDay == null) return null;
+    final ss = _previousDay!().odoSessions;
+    return ss.isEmpty ? null : ss.last.end?.km;
   }
 
   /// Relatório de um período qualquer (ex.: turno que vira a noite: de ontem às 18h até agora).
@@ -300,20 +326,50 @@ class DayReport {
 
   // ----------------------------------------------- odômetro do turno: km rodados de verdade (com os km sem passageiro)
 
-  DateTime get _windowStart => from ?? day;
-  DateTime get _windowEnd => to ?? day.add(const Duration(days: 1));
+  /// No relatório do dia, a janela do odômetro segue o trabalho, não a meia-noite (20/12: o fim da sessão que
+  /// acabou às 00:06 sumia do dia e aparecia no dia seguinte).
+  DateTime get _windowStart {
+    if (from != null) return from!;
+    final carried = DateTime.fromMillisecondsSinceEpoch(_odoCarry).add(const Duration(minutes: 1));
+    return carried.isAfter(day) ? carried : day;
+  }
+
+  DateTime get _windowEnd {
+    if (to != null) return to!;
+    final midnight = day.add(const Duration(days: 1));
+    final own = DateTime.fromMillisecondsSinceEpoch(_lastEnd(records)).add(const Duration(minutes: 1));
+    return own.isAfter(midnight) ? own : midnight;
+  }
 
   /// Leituras do odômetro do turno dentro do período.
   List<OdometerReading> get odoReadings =>
       [for (final r in odometer) if (!r.at.isBefore(_windowStart) && r.at.isBefore(_windowEnd)) r];
 
-  /// Última leitura do período.
-  OdometerReading? get odoLast => odoReadings.isEmpty ? null : odoReadings.last;
+  /// Última leitura de FIM do período (a de início não diz quanto já rodou).
+  OdometerReading? get odoLast {
+    final ends = [for (final r in odoReadings) if (!r.isStart) r];
+    return ends.isEmpty ? null : ends.last;
+  }
 
-  /// Km rodados no período pelo odômetro do turno: a leitura já é o total desde que foi zerado. Leitura menor que a
-  /// anterior = o motorista zerou de novo (outro turno no mesmo dia): soma o que o turno anterior tinha rodado.
+  /// Odômetro de cada sessão (trechos entre pausas), com os km de cada grupo de sessões ([sessionOdometer]).
+  List<SessionOdo> get odoSessions => sessionOdometer(sessions, odoReadings, initial: odoInitial);
+
+  /// Km rodados no período pelo odômetro: a soma dos km das sessões. Sem sessões (sem corrida), as leituras de fim
+  /// como antes: cada uma é o total desde que foi zerado; leitura menor que a anterior = zerou de novo.
   double? get odoKm {
-    final rs = odoReadings;
+    final ss = odoSessions;
+    if (ss.isNotEmpty) {
+      var k = 0.0;
+      var any = false;
+      for (final s in ss) {
+        if (s.km != null && s.groupEnd) {
+          k += s.km!;
+          any = true;
+        }
+      }
+      return any && k > 0 ? k : null;
+    }
+    final rs = [for (final r in odoReadings) if (!r.isStart) r];
     if (rs.isEmpty) return null;
     var done = 0.0, cur = 0.0;
     for (final r in rs) {
@@ -322,6 +378,68 @@ class DayReport {
     }
     final k = done + cur;
     return k > 0 ? k : null;
+  }
+
+  /// Odômetro por sessão. Regras (pedido de 17/12):
+  /// - A 1ª sessão começa em 0 (ou em [initial], ver [odoInitial]), a menos que tenha leitura de início.
+  /// - Sessão sem início continua de onde o odômetro parou (o último fim informado).
+  /// - Um fim fecha todas as sessões abertas desde o último ponto conhecido: os km (fim − ponto) valem para o grupo
+  ///   (ex.: 1ª sessão sem fim + fim só na 2ª → os km são das duas juntas).
+  /// - Início informado recomeça a conta ali (as sessões abertas antes, sem fim, ficam sem km).
+  /// - Fim menor que o ponto de partida = o odômetro foi zerado: os km são o próprio fim.
+  /// Leitura de fim vale para a última sessão que começou antes dela; a de início, para a 1ª que termina depois. Pura.
+  static List<SessionOdo> sessionOdometer(List<DaySession> sessions, List<OdometerReading> readings, {double? initial}) {
+    if (sessions.isEmpty) return const [];
+    const tol = Duration(minutes: 1);
+    final starts = <int, OdometerReading>{}, ends = <int, OdometerReading>{};
+    for (final r in readings) {
+      if (r.isStart) {
+        var i = sessions.indexWhere((s) => !s.end.add(tol).isBefore(r.at));
+        if (i < 0) i = sessions.length - 1;
+        starts[i] = r; // a mais recente vale
+      } else {
+        var i = sessions.lastIndexWhere((s) => !s.start.subtract(tol).isAfter(r.at));
+        if (i < 0) i = 0;
+        ends[i] = r;
+      }
+    }
+    final out = <SessionOdo>[];
+    double? anchor;
+    var pending = <int>[];
+    final km = <int, double>{};
+    final groupOf = <int, List<int>>{};
+    for (var i = 0; i < sessions.length; i++) {
+      final st = starts[i], en = ends[i];
+      if (st != null) {
+        anchor = st.km;
+        pending = [];
+      } else if (i == 0) {
+        anchor = initial ?? 0;
+      }
+      pending.add(i);
+      if (en != null && anchor != null) {
+        final k = en.km >= anchor ? en.km - anchor : en.km;
+        final group = List<int>.of(pending);
+        for (final j in group) {
+          km[j] = k;
+          groupOf[j] = group;
+        }
+        anchor = en.km;
+        pending = [];
+      }
+    }
+    for (var i = 0; i < sessions.length; i++) {
+      final g = groupOf[i] ?? const <int>[];
+      out.add(SessionOdo(
+        index: i,
+        session: sessions[i],
+        start: starts[i],
+        end: ends[i],
+        km: km[i],
+        group: g,
+      ));
+    }
+    return out;
   }
 
   double get completedKm => completed.fold(0.0, (a, o) => a + o.totalKm);
@@ -519,7 +637,7 @@ class DayReport {
           '${r.fold(0.0, (a, o) => a + o.netPrice).toStringAsFixed(2)};${bonusOf(p).toStringAsFixed(2)};${cancelFeeOf(p).toStringAsFixed(2)};'
           '${(r.fold(0.0, (a, o) => a + o.netPrice) + extrasOf(p)).toStringAsFixed(2)};${r.fold(0.0, (a, o) => a + o.totalKm).toStringAsFixed(1)};${_pct(r.length, acc)};'
           '${r.fold(0.0, (a, o) => a + (o.operatingCost ?? 0)).toStringAsFixed(2)};'
-          '${r.fold(0.0, (a, o) => a + o.price).toStringAsFixed(2)};${r.fold(0.0, (a, o) => a + o.feeValue).toStringAsFixed(2)}');
+          '${r.fold(0.0, (a, o) => a + o.price).toStringAsFixed(2)};${r.fold(0.0, (a, o) => a + o.feeOwn).toStringAsFixed(2)}');
     }
     b.writeln('\n[CORRIDAS ACEITAS] plataforma;valor_pago_ao_motorista;tarifa;taxa_%;aceite;inicio;fim;km;min_previstos;situacao;embarque;destino;custo_operacional;taxa_deslocamento_paga');
     for (final o in accepted) {
@@ -574,7 +692,8 @@ class DayReport {
     for (final p in platforms) {
       final r = completed.where((o) => o.source.toLowerCase() == p.toLowerCase()).toList();
       if (r.isEmpty && extrasOf(p) == 0) continue;
-      final fee = r.fold(0.0, (a, o) => a + o.feeValue);
+      // Taxa que saiu do motorista (a paga pelo bônus do inDrive não conta: ele fica com o valor inteiro)
+      final fee = r.fold(0.0, (a, o) => a + o.feeOwn);
       b.writeln('$p: ${r.length} corrida(s) — ${brl(r.fold(0.0, (a, o) => a + o.netPrice))}'
           '${fee > 0.005 ? ' (tarifas ${brl(r.fold(0.0, (a, o) => a + o.price))} − taxa ${brl(fee)})' : ''}'
           '${extrasOf(p) > 0 ? ' + ${extrasText(p)}' : ''}');
@@ -689,6 +808,25 @@ class DayReport {
       ],
     );
   }
+}
+
+/// Odômetro de uma sessão: leituras de início e de fim e os km do grupo em que ela entrou.
+class SessionOdo {
+  const SessionOdo({required this.index, required this.session, this.start, this.end, this.km, this.group = const []});
+  final int index;
+  final DaySession session;
+  final OdometerReading? start;
+  final OdometerReading? end;
+
+  /// Km do grupo de sessões fechado pelo mesmo fim (null = ainda sem fim).
+  final double? km;
+
+  /// Sessões que dividem esses km (ex.: [0, 1] quando o fim só foi informado na 2ª). Vazio = sem km.
+  final List<int> group;
+
+  /// Esta é a sessão que fecha o grupo (conta os km uma vez só no total).
+  bool get groupEnd => group.isNotEmpty && group.last == index;
+  bool get shared => group.length > 1;
 }
 
 /// Trecho de trabalho entre duas pausas (ou entre o início/fim da jornada e uma pausa).

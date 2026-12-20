@@ -159,18 +159,21 @@ class RideMarkersTest {
         assertNotNull(RideMarkers.match(test("Uber", Stage.FIM, 1), listOf(Line("Como foi a viagem?", 0.8f))))
     }
 
-    /** inDrive 09/12: aceite pela tela da corrida ("Cancelar viagem" no topo); início pelo toque em "Estou aqui". */
+    /** inDrive: aceite pela tela da corrida ("Cancelar viagem" no topo); início pelo toque em "A viagem começou". */
     @Test fun inDriveAceiteInicioEFim() {
         val aceita = listOf("Barra de legendas do app inDrive.", "Cancelar viagem", "Mapa do Google", "3:47", "Navegar", "Karen")
         assertNotNull(RideMarkers.match(test("inDrive", Stage.ACEITE, 1), aceita.map { Line(it, 0.1f) }))
         assertNotNull(RideMarkers.match(test("inDrive", Stage.ACEITE, 0), listOf(Line("Oferecendo sua tarifa", 0.5f))))
-        assertNotNull(RideMarkers.match(test("inDrive", Stage.INICIO, 0), listOf(Line("Estou aqui", 0.95f))))
+        assertNotNull(RideMarkers.match(test("inDrive", Stage.INICIO, 0), listOf(Line("A viagem começou", 0.95f))))
+        // "Estou aqui" é a chegada ao embarque: não marca o início
+        assertNull(RideMarkers.match(test("inDrive", Stage.INICIO, 0), listOf(Line("Estou aqui", 0.95f))))
         assertNotNull(RideMarkers.match(test("inDrive", Stage.INICIO, 1), lines("Aperte o cinto e vamos partir")))
-        assertNotNull(RideMarkers.match(test("inDrive", Stage.FIM, 0), listOf(Line("Viagem concluída", 0.95f))))
+        assertNotNull(RideMarkers.match(test("inDrive", Stage.FIM, 0), listOf(Line("Avalie seu passageiro", 0.9f))))
+        // "Viagem concluída" por toque chegava como o botão seguinte e encerrava no embarque (10/12 13:21)
+        assertNull(RideMarkers.match(test("inDrive", Stage.FIM, 0), listOf(Line("Viagem concluída", 0.95f))))
         // 12:56: avaliação sem o título — "Excelente / Comentários / Enviar"
         val fim2 = test("inDrive", Stage.FIM, 1)
-        assertNotNull(RideMarkers.match(fim2, lines("Excelente", "Comentários", "Enviar", "X")))
-        assertNotNull(RideMarkers.match(fim2, lines("Avalie seu passageiro")))
+        assertNotNull(RideMarkers.match(fim2, listOf("Excelente", "Comentários", "Enviar", "X").map { Line(it, 0.9f) }))
         assertNull(RideMarkers.match(fim2, lines("Enviar")))
     }
 
@@ -200,9 +203,11 @@ class RideMarkersTest {
         assertEquals("Encerrar ou Finalizar viagem ou Encerrar priority ou Coletar pagamento ou Encerrar Comfort",
             c.tests("Uber", Stage.FIM)[0].expr)
         assertEquals("Avalie seu passageiro ou Comentários + Enviar", c.tests("inDrive", Stage.FIM)[1].expr)
-        // Os marcadores de 09/12 com o ajuste de 11/12 ficam iguais ao novo padrão
-        val c2 = RideMarkers.parse(RideMarkers.migrate1112(novo)!!)
-        for (p in RideMarkers.PLATFORMS) for (st in Stage.values()) assertEquals("$p $st", d.tests(p, st), c2.tests(p, st))
+        // Os marcadores de 09/12 com os ajustes de 11/12 e 14/12 ficam iguais ao padrão (menos o inDrive, que o padrão
+        // passou a ter como o motorista usa e este exemplo ainda tem como era)
+        // Os ajustes seguintes (11/12, 14/12 e 17/12) levam ao padrão de hoje
+        val c2 = RideMarkers.parse(RideMarkers.migrate1712(RideMarkers.migrate1412(RideMarkers.migrate1112(novo)!!)!!)!!)
+        for (p in RideMarkers.PLATFORMS.filter { it != "inDrive" }) for (st in Stage.values()) assertEquals("$p $st", d.tests(p, st), c2.tests(p, st))
         // Aplicar de novo não muda nada; sem marcadores salvos, nada a fazer
         assertNull(RideMarkers.migrate1570(novo))
         assertNull(RideMarkers.migrate1570(null))
@@ -230,7 +235,7 @@ class RideMarkersTest {
                     t("Avaliar como anônimo", "inferior", "toque"))))
             .put("Uber", uber)
         val novo = RideMarkers.migrate1112(salvo.toString())!!
-        val c = RideMarkers.parse(novo)
+        val c = RideMarkers.parse(RideMarkers.migrate1712(RideMarkers.migrate1412(novo)!!)!!)
         for (st in Stage.values()) assertEquals("99 $st", d.tests("99", st), c.tests("99", st))
         assertTrue(c.tests("99", Stage.INICIO)[0].expr.startsWith("Iniciar corrida ou Iniciar com PIN ou Digite o PIN ou Iniciar Pop"))
         assertEquals(uber.toString(), JSONObject(novo).getJSONObject("Uber").toString())
@@ -308,6 +313,15 @@ class RideMarkersTest {
         flash.observe(true, 6_000L)
         flash.observe(true, 7_000L)
         assertEquals(7_000L, flash.observe(false, 8_000L, known = true))
+        // Um quadro só, mas a tela seguinte só existe depois do fim (cobrança, avaliação): vale (14/12 09:52)
+        val once = RideMarkers.GoneTracker()
+        once.observe(true, 0L)
+        assertNull(once.observe(false, 1_000L, known = false, strong = false))
+        assertEquals(0L, once.observe(false, 3_000L, known = true, strong = true))
+        // strong sem estado conhecido não confirma sozinho
+        val noKnown = RideMarkers.GoneTracker()
+        noKnown.observe(true, 0L)
+        assertNull(noKnown.observe(false, 1_000L, known = false, strong = true))
         // Sumiu há mais de 3 min: não dá para afirmar
         val old = RideMarkers.GoneTracker(3 * 60_000L)
         old.observe(true, 0L)

@@ -59,7 +59,7 @@ object FuelLog {
             val newer = r.optLong("updatedAt", 0L) > mine.optLong("updatedAt", 0L)
             val tieDeleted = r.optLong("updatedAt", 0L) == mine.optLong("updatedAt", 0L) && r.optBoolean("deleted", false)
             if (newer || tieDeleted) {
-                for (k in listOf("km", "amount", "price", "fuel", "updatedAt")) if (r.has(k)) mine.put(k, r.get(k))
+                for (k in listOf("km", "amount", "price", "fuel", "kind", "updatedAt")) if (r.has(k)) mine.put(k, r.get(k))
                 if (r.optBoolean("deleted", false)) mine.put("deleted", true) else mine.remove("deleted")
             }
         }
@@ -81,6 +81,48 @@ object FuelLog {
         val es = entries(log).filter { fuelOf(it) == fuel }
         val l = es.sumOf { liters(it) }
         return if (es.isEmpty() || l <= 0) null else round2(es.sumOf { it.optDouble("km", 0.0) } / l)
+    }
+
+    /** Abastecimento válido mais novo de [fuel] (pela data), ou null. */
+    fun latest(log: JSONArray, fuel: String): JSONObject? = entries(log).lastOrNull { fuelOf(it) == fuel }
+
+    /**
+     * Custos do veículo seguindo os abastecimentos (pedido de 19/12), de [before] para [after]:
+     *  - rendimento de cada energia = a média dela no registro (a do Início);
+     *  - preço por unidade = o do abastecimento mais novo, só quando chega um mais novo ou ele é corrigido. Apagar
+     *    não mexe no preço, e o preço digitado nas configurações depois do último abastecimento vale até o próximo
+     *    (é ele que a gaveta de abastecimento já traz preenchido).
+     * A energia em uso também vai para "fuelPrice"/"kmPerLiter" (o custo por km do nativo, [VehicleCost]). Retorna o
+     * JSON novo; null sem mudança ou sem custos configurados (nada é criado do zero).
+     */
+    fun costWithFuel(costJson: String?, before: JSONArray, after: JSONArray): String? {
+        if (costJson.isNullOrBlank()) return null
+        val o = try { JSONObject(costJson) } catch (_: Exception) { return null }
+        val inUse = o.optString("fuelInUse", "").ifBlank { "gasolina" }
+        val prices = o.optJSONObject("fuelPrices") ?: JSONObject().apply {
+            // Versão antiga: um preço e um rendimento só, da energia em uso
+            o.optDouble("fuelPrice", 0.0).takeIf { it > 0 }?.let { put(inUse, it) }
+        }
+        val eff = o.optJSONObject("fuelEfficiency") ?: JSONObject().apply {
+            o.optDouble("kmPerLiter", 0.0).takeIf { it > 0 }?.let { put(inUse, it) }
+        }
+        var changed = false
+        for (f in entries(after).map { fuelOf(it) }.toSet()) {
+            average(after, f)?.let { avg ->
+                if (eff.optDouble(f, -1.0) != avg) { eff.put(f, avg); changed = true }
+            }
+            val newest = latest(after, f) ?: continue
+            val old = latest(before, f)
+            val price = newest.optDouble("price", 0.0)
+            val newer = old == null || newest.optLong("id") > old.optLong("id") ||
+                (newest.optLong("id") == old.optLong("id") && price != old.optDouble("price", 0.0))
+            if (newer && price > 0 && prices.optDouble(f, -1.0) != price) { prices.put(f, price); changed = true }
+        }
+        if (!changed) return null
+        o.put("fuelPrices", prices).put("fuelEfficiency", eff)
+        if (prices.has(inUse)) o.put("fuelPrice", prices.optDouble(inUse))
+        if (eff.has(inUse)) o.put("kmPerLiter", eff.optDouble(inUse))
+        return o.toString()
     }
 
     /** Para o app: cada abastecimento com unidades, rendimento e a média acumulada da energia dele até ali. */

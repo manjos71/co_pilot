@@ -79,7 +79,9 @@ object HistoryPush {
                 st.setHistoryPushAt(snapshot)
                 return
             }
-            val r = try { LinkManager.pushHistory(app, cards, deleted) } catch (_: Exception) { null }
+            // Ganhos guardados no "Limpar histórico" vão junto com as exclusões (o mês do outro aparelho não perde nada)
+            val archive = if (deleted.length() > 0) st.earningsArchiveSince(since) else org.json.JSONArray()
+            val r = try { LinkManager.pushHistory(app, cards, deleted, archive) } catch (_: Exception) { null }
             val what = "${cards.length()} card(s)" + if (deleted.length() > 0) " e ${deleted.length()} exclusão(ões)" else ""
             if (r?.success == true) {
                 st.setHistoryPushAt(snapshot)

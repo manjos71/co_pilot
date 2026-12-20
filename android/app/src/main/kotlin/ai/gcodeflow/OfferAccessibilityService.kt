@@ -45,6 +45,38 @@ class OfferAccessibilityService : AccessibilityService() {
     private val lastPrices = ConcurrentHashMap<String, Double>()
     private val lastOffers = ConcurrentHashMap<String, Offer>()
     private val lastEvaluations = ConcurrentHashMap<String, Evaluation>()
+
+    /** Refaz a tarja da oferta em tela com outra avaliação (rua de risco aprendida depois dos Correios). */
+    private val reshowRisk = ConcurrentHashMap<String, (Evaluation) -> Unit>()
+
+    /** Oferta (assinatura) → regra de risco aprendida pelos Correios, que vale para ela mesmo sem a regra comum bater. */
+    private val riskForced = ConcurrentHashMap<String, Pair<String, String>>()
+
+    private fun logRiskLearned(source: String, offer: Offer, plans: List<RiskLearn.Plan>) {
+        for (p in plans) {
+            DiagLog.log("RISCO", "$source R$ ${offer.price}: a rua \"${p.rule.optString("street")}\" não constava no mapa ${p.mapName}; " +
+                "o bairro dos Correios (${p.bairro}, ${p.rule.optString("city")}) é do mapa → rua pendente de aprovação; tarja roxa por ora")
+        }
+    }
+
+    /**
+     * A consulta dos Correios (depois de a tarja subir) incluiu ruas no mapa de risco: o card do histórico e a tarja em tela
+     * (se ainda for esta oferta) passam a roxo, a regra aplicada. Thread de E/S.
+     */
+    private fun onRiskLearned(source: String, offer: Offer, sig: String, plans: List<RiskLearn.Plan>) {
+        val pk = source.lowercase().trim()
+        logRiskLearned(source, offer, plans)
+        val desc = store.riskPendingDescription(plans.first())
+        riskForced[pk] = sig to desc
+        store.markRiskOnCard(source, offer.pickupAddress, offer.dropoffAddress, desc, System.currentTimeMillis())
+        mainHandler.post {
+            if (lastSignatures[pk] != sig) return@post
+            val ev = DecisionEngine.evaluate(offer, store.settings(), forceRisk = desc)
+            lastEvaluations[pk] = ev
+            reshowRisk[pk]?.invoke(ev)
+            if (::notificationController.isInitialized) notificationController.show(offer, ev, accepted = false)
+        }
+    }
     private val lastOfferTimes = ConcurrentHashMap<String, Long>()
     // Última vez que QUALQUER leitura encontrou uma oferta na plataforma (inclusive repetidas/deduplicadas)
     private val lastOfferSeenAt = ConcurrentHashMap<String, Long>()
@@ -76,6 +108,8 @@ class OfferAccessibilityService : AccessibilityService() {
     @Volatile private var markersCfg: RideMarkers.Config = RideMarkers.DEFAULTS
     private val markerEdge = RideMarkers.Edge(MARKER_HOLD_MS)
     private val markerGone = ConcurrentHashMap<String, RideMarkers.GoneTracker>()
+    /** Último texto reconhecido de cada marcador "some da tela" (chave como em markerGone). */
+    private val markerGoneText = java.util.concurrent.ConcurrentHashMap<String, String>()
     /** Último aceite marcado, por plataforma (início marcado no mesmo aviso = início no aceite). */
     private val lastAcceptMarkerAt = ConcurrentHashMap<String, Long>()
     /** Último marcador de toque por "plataforma|etapa" (o toque inferido pelo botão que sumiu não repete o clique). */
@@ -417,11 +451,21 @@ class OfferAccessibilityService : AccessibilityService() {
         DiagLog.init(this)
         try { store.migrateRideMarkers1570() } catch (_: Exception) {}
         try { store.migrateRideMarkers1112() } catch (_: Exception) {}
+        try { store.migrateRideMarkers1412() } catch (_: Exception) {}
+        try { store.migrateRideMarkers1712() } catch (_: Exception) {}
+        try { store.migrateFuelCost1912() } catch (_: Exception) {}
         try { store.fixHistory1012() } catch (_: Exception) {}
         try { store.fixHistory1012b() } catch (_: Exception) {}
         try { store.fixHistory1012c() } catch (_: Exception) {}
         try { store.fixHistory1112() } catch (_: Exception) {}
         try { store.fixHistory1112b() } catch (_: Exception) {}
+        try { store.fixHistory1412() } catch (_: Exception) {}
+        try { store.fixHistory1412b() } catch (_: Exception) {}
+        try { store.fixHistory1412c() } catch (_: Exception) {}
+        try { store.fixHistory1512() } catch (_: Exception) {}
+        try { store.fixHistory1512b() } catch (_: Exception) {}
+        ioExecutor.execute { try { store.seedRiskPending() } catch (_: Exception) {} }
+        ioExecutor.execute { try { store.fixMarkerViaFromLog() } catch (_: Exception) {} }
         // Ligação permanente com o outro aparelho (mapas/GPS enviados do tablet ao celular e vice-versa)
         LinkManager.start(this)
         // Conferência ao ligar: sincronização completa (o que mudou enquanto um dos aparelhos estava desligado ou
@@ -951,6 +995,7 @@ class OfferAccessibilityService : AccessibilityService() {
                 logUberTripScreen(texts)
                 checkUberAssignedScreen(texts)
                 fillUberUnreadLegs(texts)
+                startUberByDestination(texts, now)
                 OfferParser.uberDayEarnings(texts)?.let { v ->
                     if (v != lastUberEarnings) {
                         lastUberEarnings = v
@@ -982,7 +1027,7 @@ class OfferAccessibilityService : AccessibilityService() {
             // Aceite, início e fim: marcadores configurados no Semáforo
             evaluateScreenMarkers(source, markerLines, texts, fuzzy = false, at = now)
             // Tela de corrida (a caminho, embarque, em viagem): ofertas encadeadas, cancelamento e tarja da oferta aceita
-            if (isTripInProgressScreen(texts, source) || isTripActiveScreen(texts, source)) noteTripScreen(source)
+            if (isOngoingTripScreen(texts, source)) noteTripScreen(source)
 
             val count = (nullScansCount[platformKey] ?: 0) + 1
             nullScansCount[platformKey] = count
@@ -1566,9 +1611,19 @@ class OfferAccessibilityService : AccessibilityService() {
         lastScanAt = now
         if (platformKey == "uber") discardUberTapOnNewOffer(offer.price)
 
-        // Campanha da 99 de hoje (Multiplica 99): o bônus desta corrida entra no R$/km e no R$/h do semáforo
-        val campaignBonus = if (platformKey == "99") try { store.campaign99OfferBonus(offer) } catch (_: Exception) { null } else null
-        val evaluation = DecisionEngine.evaluate(offer, settings, extra = campaignBonus?.second ?: 0.0)
+        // Campanha da 99 (Multiplica 99): o bônus da oferta fica só no selo da tarja ([OverlayController]); não entra no
+        // R$/km nem no R$/h do semáforo, porque o acréscimo só é pago se a fase for cumprida (15/12: a fase 3 não foi)
+        // Rua fora do mapa de risco, num bairro do mapa pelos Correios (já guardado, sem internet): entra no mapa e esta
+        // oferta já nasce roxa ([RiskLearn]). Sem o dado guardado, a consulta vem depois e a tarja é refeita (abaixo)
+        val riskNow = try { store.riskFromCache(offer.pickupAddress, offer.dropoffAddress) } catch (_: Exception) { emptyList() }
+        if (riskNow.isNotEmpty()) {
+            logRiskLearned(source, offer, riskNow)
+            riskForced[platformKey] = sig to store.riskPendingDescription(riskNow.first())
+        }
+        // A mesma oferta lida de novo (a tarja expirou e voltou) continua roxa, mesmo se o bairro que a plataforma cita
+        // difere do dos Correios (a regra comum barraria como "coincidência de nome")
+        val evaluation = DecisionEngine.evaluate(offer, store.settings(),
+            forceRisk = riskForced[platformKey]?.takeIf { it.first == sig }?.second)
         lastEvaluations[platformKey] = evaluation
         val tEval = android.os.SystemClock.elapsedRealtime()
 
@@ -1585,13 +1640,16 @@ class OfferAccessibilityService : AccessibilityService() {
         // 5. Salva histórico ANTES das decisões da tarja (painel visível etc.): toda oferta lida é registrada
         ioExecutor.execute {
             val result = store.addHistory(offer, evaluation, reservation)
+            // P3: oferta nova do inDrive com um lance à espera → o motorista voltou à lista; o lance não veio
+            if (platformKey == "indrive" && inDriveBidPending) checkBids(now, now, offer.pickupAddress)
             // Notificação da oferta LIDA (silenciosa): fica só a última de cada plataforma
             if (::notificationController.isInitialized) {
                 mainHandler.post { notificationController.show(offer, evaluation, accepted = false) }
             }
             DiagLog.log("$source-OFERTA", "histórico: $result (R$ ${offer.price}, ${evaluation.totalKm}km, ${evaluation.totalMin}min)")
             // Bairro dos Correios (o mesmo do topo da tarja) também no card
-            CepBairro.saveToCard(this, store, source, offer.pickupAddress, offer.dropoffAddress) { what ->
+            CepBairro.saveToCard(this, store, source, offer.pickupAddress, offer.dropoffAddress,
+                onRisk = { plans -> onRiskLearned(source, offer, sig, plans) }) { what ->
                 DiagLog.log("BAIRRO", "$source R$ ${offer.price}: Correios → $what (gravado no card)")
             }
         }
@@ -1621,13 +1679,19 @@ class OfferAccessibilityService : AccessibilityService() {
 
         // 4. SOBE A TARJA IMEDIATAMENTE (0ms) no thread principal
         DiagLog.log("TARJA", if (settings.overlayEnabled) "$source R$ ${offer.price}: exibida" else "$source R$ ${offer.price}: NÃO exibida (tarja desativada)")
+        // Aviso falado: oferta com parada (uma vez por oferta; a tela é relida várias vezes)
+        val stops = maxOf(offer.stopCount, offer.stopAddresses.size)
+        if (settings.voiceAlerts && stops > 0) {
+            VoiceAlerts.speak(this, "oferta|${offer.signature()}", VoiceAlerts.offerText(stops))
+        }
         if (settings.overlayEnabled) {
-            overlay.show(
+            val shownAt = System.currentTimeMillis()
+            fun showTarja(ev: Evaluation, seconds: Int) = overlay.show(
                 source = source,
                 offer = offer,
-                e = evaluation,
+                e = ev,
                 windowBounds = windowBounds,
-                durationSeconds = settings.overlayDurationSeconds,
+                durationSeconds = seconds,
                 preferAccessibilityOverlay = tablet,
             ) {
                 // Motorista tocou na tarja para fechar: bloqueia reabertura desta oferta por 15s!
@@ -1638,7 +1702,13 @@ class OfferAccessibilityService : AccessibilityService() {
                 dismissedUntil[platformKey] = dismissTime + dismissDuration
                 android.util.Log.i("Amigão", "Tarja de $source destruída ao toque do motorista. Bloqueando reabertura por ${dismissDuration}ms.")
             }
-        }
+            showTarja(evaluation, settings.overlayDurationSeconds)
+            // Os Correios mostraram que a rua é de área de risco: a mesma tarja volta roxa, pelo tempo que faltava
+            reshowRisk[platformKey] = { ev ->
+                val left = settings.overlayDurationSeconds - ((System.currentTimeMillis() - shownAt) / 1000L).toInt()
+                if (overlay.isShowing(source) && left > 0) showTarja(ev, maxOf(left, 3))
+            }
+        } else reshowRisk.remove(platformKey)
 
 
         // Print só da oferta COM a tarja por cima (200 ms para a tarja estar desenhada), nas três plataformas
@@ -1669,6 +1739,9 @@ class OfferAccessibilityService : AccessibilityService() {
         if (bounds == null || bounds.isEmpty) {
             return
         }
+        // Amigão aberto por cima da 99 no celular: os limites dela ficam até 5 s em cache e a imagem seria a do próprio
+        // app (14/12 10:23: o "Corrida aceita" de um card do histórico virou o aceite de uma oferta de 17 min antes)
+        if (!tabletModeActive && ownAppCovers(bounds)) return
         if (isScanning99Ocr) {
             hasPending99Scan = true
             return
@@ -1728,7 +1801,12 @@ class OfferAccessibilityService : AccessibilityService() {
                                                 }
                                             }
 
-                                            if (ocrTexts.isNotEmpty()) {
+                                            // Tela do próprio Amigão na imagem (aberto entre a leitura dos limites e a captura):
+                                            // nada nela é da 99 — nem oferta, nem topo da navegação, nem aviso, nem marcador
+                                            val recents = ocrTexts.isNotEmpty() && OfferParser.isRecentsScreen(ocrTexts)
+                                            val ownScreen = recents || (ocrTexts.isNotEmpty() && OfferParser.isAmigaoScreen(ocrTexts))
+                                            if (ownScreen) DiagLog.log("99-OCR", "DESCARTADA (${if (recents) "tela de apps recentes" else "tela do próprio Amigão"}) | ${ocrTexts.take(12)}")
+                                            if (ocrTexts.isNotEmpty() && !ownScreen) {
                                                 val allBoxes = visionText.textBlocks.flatMap { it.lines }.mapNotNull { ln ->
                                                     val b = ln.boundingBox ?: return@mapNotNull null
                                                     OfferParser.OcrWord(ln.text.trim(), b.left, b.top, b.right, b.bottom)
@@ -1756,6 +1834,11 @@ class OfferAccessibilityService : AccessibilityService() {
                                                         DiagLog.log("99-OCR", "99 offline (Conectar): leitura reduzida a 1 a cada 8 s")
                                                     }
                                                     offline99Until = System.currentTimeMillis() + 8_000L
+                                                    // Offline: o toque guardado para a "próxima corrida" não tem mais corrida
+                                                    // (14/12 10:06: ficou guardado e 17 min depois virou um aceite falso)
+                                                    if (!is99Offline) ioExecutor.execute {
+                                                        try { store.discardChainedTap99("a 99 ficou offline") } catch (_: Exception) {}
+                                                    }
                                                     is99Offline = true
                                                     IdleWatcher.setOnline("99", false)
                                                 } else {
@@ -1765,10 +1848,17 @@ class OfferAccessibilityService : AccessibilityService() {
                                                         is99Offline = false
                                                         DiagLog.log("99-OCR", "99 online (Buscando): leitura normal")
                                                     }
-                                                    if (ocrTexts.any { it.contains("buscando", ignoreCase = true) }) IdleWatcher.setOnline("99", true)
+                                                    if (ocrTexts.any { it.contains("buscando", ignoreCase = true) }) {
+                                                        IdleWatcher.setOnline("99", true)
+                                                        // Sem oferta na tela: a última lida foi dispensada ([Store.offerDismissed99])
+                                                        // P6 (17/12): com a oferta ou o "Carregando…" ainda no quadro, é a
+                                                        // transição do aceite, não a volta à busca
+                                                        if (parsedOffer == null && !RideMarkers.offerStillOnScreen99(ocrTexts)) last99BuscandoAt = System.currentTimeMillis()
+                                                    }
                                                 }
                                                 if (parsedOffer == null) fillStopFromNavHeader("99", ocrTexts)
                                                 if (parsedOffer == null && OfferParser.lastRejectReason?.startsWith("99: tela de navegação") == true) track99Navigation()
+                                                if (parsedOffer == null) RideMarkers.endScreen99(ocrTexts)?.let { end99ByScreen(it) }
                                                 if (parsedOffer == null) {
                                                     // Tela final da 99: "Valor da corrida | +R$8,40" e depois "Isenção da Taxa99 | +R$10,6" (acréscimo)
                                                     val joinedFinal = ocrTexts.joinToString(" | ")
@@ -1794,7 +1884,7 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     if (parsedOffer != null) {
                                                         RecentPrints.save(this@OfferAccessibilityService, softwareBitmap, "99", "oferta",
                                                             sig = RecentPrints.offerSig(parsedOffer), minGapMs = 3_000L)
-                                                    } else if (!offline99 && !OfferParser.isAmigaoScreen(ocrTexts)) {
+                                                    } else if (!offline99) {
                                                         RecentPrints.moneySig(ocrTexts)?.let { sig ->
                                                             RecentPrints.save(this@OfferAccessibilityService, softwareBitmap, "99", "tela", sig = sig, minGapMs = 5_000L)
                                                         }
@@ -1821,20 +1911,21 @@ class OfferAccessibilityService : AccessibilityService() {
                                                     }
                                                     record99RideHistory(OfferParser.rideHistory99(ocrTexts))
                                                     OfferParser.dayEarnings99(ocrLower)?.let { record99Rewards(it) }
+                                                    OfferParser.lastRideValue99(ocrTexts)?.let { record99LastRide(it) }
                                                     OfferParser.cancelFee99(ocrLower)?.let { (at, v) -> record99CancelFee(at, v, false) }
                                                         ?: OfferParser.cancelScreenFee99(ocrLower)?.let { (v, by) -> record99CancelFee(System.currentTimeMillis(), v, true, by) }
                                                     if (isArrivedScreen(ocrTexts)) {
                                                         mainHandler.post { handleArrivedScreen("99") }
                                                     }
                                                     // Aceite, início e fim: marcadores do Semáforo. Só com a 99 na tela — a imagem
-                                                    // sem recorte é de outro app, e o histórico do Amigão tem "CORRIDA ACEITA" nos cards
-                                                    if (bounds != null && !bounds.isEmpty && !OfferParser.isAmigaoScreen(ocrTexts)) {
+                                                    // sem recorte é de outro app (a tela do Amigão já saiu acima)
+                                                    if (bounds != null && !bounds.isEmpty) {
                                                         val markerLines = allBoxes.map { b ->
                                                             RideMarkers.Line(b.text, ((b.top + b.bottom) / 2f) / bitmapHeight.coerceAtLeast(1))
                                                         }
                                                         evaluateScreenMarkers("99", markerLines, ocrTexts, fuzzy = true)
                                                     }
-                                                    if (isTripInProgressScreen(ocrTexts, "99") || isTripActiveScreen(ocrTexts)) {
+                                                    if (isOngoingTripScreen(ocrTexts, "99")) {
                                                         mainHandler.post { noteTripScreen("99") }
                                                     } else {
                                                         val count = (nullScansCount["99"] ?: 0) + 1
@@ -2182,6 +2273,34 @@ class OfferAccessibilityService : AccessibilityService() {
     }
 
     private val uberMeetRe = Regex("""^encontro com\s+(.{1,40})$""", RegexOption.IGNORE_CASE)
+    private val uberDestRe = Regex("""^destino de\s+(.{1,40})$""", RegexOption.IGNORE_CASE)
+    @Volatile private var lastUberDestName: String? = null
+    @Volatile private var lastUberDestCheckAt = 0L
+
+    /**
+     * P1 (17/12): a tela "Destino de <nome>" só existe com a viagem começada. Corrida aceita ainda sem início → começa na
+     * 1ª leitura dela ([Store.uberDestStart]); nunca cria card. Milene, 15:30: o toque em "Iniciar UberX" não foi lido.
+     */
+    private fun startUberByDestination(texts: List<String>, now: Long) {
+        val name = texts.firstNotNullOfOrNull { uberDestRe.find(it.trim())?.groupValues?.get(1)?.trim() }?.takeIf { it.isNotEmpty() } ?: return
+        // A mesma tela parada é relida o tempo todo: confere de novo só a cada 20 s (a leitura do histórico custa)
+        if (name == lastUberDestName && now - lastUberDestCheckAt < 20_000L) return
+        lastUberDestName = name
+        lastUberDestCheckAt = now
+        ioExecutor.execute {
+            try {
+                val (t, closed) = store.startUberByDestination(name, now) ?: return@execute
+                lastNavConfirmKey.remove("uber")
+                if (closed != null) DiagLog.log("FIM", "Uber: corrida anterior (${Store.formatDateTime(closed)}) encerrada — " +
+                    "a seguinte começou (tela \"Destino de $name\")")
+                DiagLog.log("MARCADOR", "Uber Início: tela \"Destino de $name\" com a corrida aceita (${Store.formatDateTime(t)}) " +
+                    "sem início → início às ${Store.formatDateTime(now)}")
+                remindStops(t)
+            } catch (e: Exception) {
+                android.util.Log.w("amigão", "Erro no início pela tela Destino de: ${e.message}")
+            }
+        }
+    }
     private val uberPriceRe = Regex("""^R\$\s*\d{1,4}[.,]\d{2}$""")
     @Volatile private var lastUberAssignedCheckAt = 0L
 
@@ -2253,7 +2372,10 @@ class OfferAccessibilityService : AccessibilityService() {
                     }
                     RideMarkers.Kind.SOME -> {
                         if (partial) return@forEachIndexed
-                        val present = RideMarkers.match(test, lines, fuzzy) != null
+                        val seen = RideMarkers.match(test, lines, fuzzy)
+                        val present = seen != null
+                        // Texto do botão reconhecido enquanto está na tela: vai para o card quando ele some
+                        if (seen != null) markerGoneText[key] = seen.joinToString(" + ")
                         // 99: o botão só sumiu de verdade se a tela seguinte é um estado conhecido — depois do
                         // "Finalizar corrida", a tela pós-fim; depois do "Iniciar corrida", a viagem começada (não o
                         // chat, a ligação ou a espera no embarque, que só cobrem o botão)
@@ -2263,13 +2385,16 @@ class OfferAccessibilityService : AccessibilityService() {
                             stage == RideMarkers.Stage.INICIO -> RideMarkers.after99Start(texts)
                             else -> null
                         }
-                        val seenAt = markerGone.getOrPut(key) { RideMarkers.GoneTracker() }.observe(present, at, known)
+                        // Cobrança em dinheiro ou avaliação: só existem depois do fim — o botão visto num quadro só vale
+                        val strong = pk == "99" && stage == RideMarkers.Stage.FIM && !present && RideMarkers.after99End(texts)
+                        val seenAt = markerGone.getOrPut(key) { RideMarkers.GoneTracker() }.observe(present, at, known, strong)
                             ?: return@forEachIndexed
                         if (fired) return@forEachIndexed
                         fired = true
                         val t = ArrayList(texts)
                         mainHandler.post {
-                            fireMarker(source, stage, i, test, seenAt, listOf("sumiu (visto até ${Store.formatDateTime(seenAt)})"), t)
+                            fireMarker(source, stage, i, test, seenAt, listOf("sumiu (visto até ${Store.formatDateTime(seenAt)})"), t,
+                                recognized = markerGoneText[key] ?: "")
                         }
                     }
                     RideMarkers.Kind.TOQUE -> {}
@@ -2316,8 +2441,8 @@ class OfferAccessibilityService : AccessibilityService() {
 
     /** Um teste marcou a etapa: executa a ação dela (as ações não remarcam o que já está marcado). Main thread. */
     private fun fireMarker(source: String, stage: RideMarkers.Stage, idx: Int, test: RideMarkers.Test, at: Long,
-                           matched: List<String>, texts: List<String>) {
-        val via = "marcador ${idx + 1}º"
+                           matched: List<String>, texts: List<String>, recognized: String? = null) {
+        val via = RideMarkers.via(idx, recognized ?: matched.joinToString(" + "))
         val what = "${idx + 1}º teste \"${test.expr}\""
         DiagLog.log("MARCADOR", "$source ${stage.label}: $what (${test.zone.label}, ${test.kind.label}) → " +
             "\"${matched.joinToString(" + ").take(100)}\" às ${Store.formatDateTime(at)}")
@@ -2325,7 +2450,7 @@ class OfferAccessibilityService : AccessibilityService() {
             when (stage) {
                 RideMarkers.Stage.ACEITE -> acceptByMarker(source, at, test, texts, via, what, matched)
                 RideMarkers.Stage.INICIO -> startByMarker(source, at, test, texts, via, what)
-                RideMarkers.Stage.FIM -> endByMarker(source, at, test, what)
+                RideMarkers.Stage.FIM -> endByMarker(source, at, test, what, via)
             }
         } catch (e: Exception) {
             android.util.Log.w("amigão", "Erro no marcador $source ${stage.label}: ${e.message}")
@@ -2347,7 +2472,7 @@ class OfferAccessibilityService : AccessibilityService() {
             }
             else -> {
                 noteTripScreen(source, accepted = true)
-                acceptOfferByMarker(source, at, via, what)
+                acceptOfferByMarker(source, at, via, what, texts)
             }
         }
     }
@@ -2361,17 +2486,47 @@ class OfferAccessibilityService : AccessibilityService() {
      * 3. corrida aceita em andamento: a tela é dela, nada a marcar;
      * 4. card guardado (encadeada cujo aviso de aceite não foi lido) ou, sem ele, card criado (valor pela tela final).
      */
-    private fun acceptOfferByMarker(source: String, now: Long, via: String, what: String) {
+    private fun acceptOfferByMarker(source: String, now: Long, via: String, what: String, texts: List<String> = emptyList()) {
         val pk = source.lowercase().trim()
         val offerTime = lastOfferTimes[pk] ?: 0L
-        val price = lastPrices[pk]?.takeIf { it > 0.0 && offerTime > 0L && now - offerTime < 120_000L }
+        // A 99 voltou a "Buscando" depois da última oferta lida: ela foi dispensada e o aceite é de outra, não lida
+        // (15/12 06:22: o aceite caiu na de R$ 20,70; a aceita, de R$ 9,00, não tinha sido lida)
+        val buscandoAt = last99BuscandoAt
+        val dismissed = pk == "99" && Store.offerDismissed99(offerTime, buscandoAt, now)
+        val price = lastPrices[pk]?.takeIf { it > 0.0 && offerTime > 0L && now - offerTime < 120_000L && !dismissed }
         val offerOnScreen = now - (lastOfferSeenAt[pk] ?: 0L) < 20_000L
         val tapAt = maxOf(lastUserClickAt[pk] ?: 0L, if (pk == "99") lastTouch99At else 0L)
         val acceptedAt = if (price != null && tapAt >= offerTime && now - tapAt < 20_000L) tapAt else now
         val reservation = lastOfferIsReservation[pk] == true
+        // "Chegue antes de HH:MM" já visto antes da oferta lida: é o aviso da corrida em andamento (15/12 10:30)
+        val arrive = if (pk == "99") texts.firstNotNullOfOrNull { Store.arriveBy(it) } else null
+        val seenArrive = arriveSeen[pk]
+        if (arrive != null && (seenArrive == null || seenArrive.first != arrive || now - seenArrive.second > 30 * 60_000L)) {
+            arriveSeen[pk] = arrive to now
+        }
+        val staleBanner = Store.staleArriveBanner(seenArrive, arrive, offerTime, now)
+        // 1ª vez que ESTE aviso apareceu (até 30 min): o da própria corrida aberta já estava na tela antes do início dela
+        val arriveFirstSeen = if (arrive != null && seenArrive != null && seenArrive.first == arrive &&
+            now - seenArrive.second <= 30 * 60_000L) seenArrive.second else now
         ioExecutor.execute {
             try {
+                // P4 (17/12): "Chegue antes de" da corrida SEGUINTE com a anterior iniciada e sem fim → a anterior acabou
+                if (pk == "99" && arrive != null) store.end99BeforeNext(now, Store.arriveByMs(arrive, now), arriveFirstSeen,
+                    "corrida seguinte (\"Chegue antes de $arrive\")")?.let { t ->
+                    lastTapEndAt["99"] = now
+                    lastTripEndedHandledAt["99"] = now
+                    scheduleSyncAfterEnd()
+                    runPendingStart("99", now)
+                    DiagLog.log("FIM", "99: \"Chegue antes de $arrive\" da corrida seguinte → corrida ${Store.formatDateTime(t)} " +
+                        "CONCLUÍDA às ${Store.formatDateTime(now)}")
+                }
                 val active = store.hasActiveAcceptedTrip(source, now)
+                if (active && staleBanner) {
+                    DiagLog.log("MARCADOR", "$source Aceite: aviso \"Chegue antes de $arrive\" já visto às " +
+                        "${Store.formatDateTime(seenArrive!!.second)}, antes da oferta lida às ${Store.formatDateTime(offerTime)} " +
+                        "(R$ ${lastPrices[pk]}) — é da corrida em andamento, nada a marcar")
+                    return@execute
+                }
                 val tapped = if (pk == "99") store.chainedTap99() else null
                 val tappedAt = tapped?.optLong("tapAt", 0L) ?: 0L
                 if (tapped != null && now - tappedAt < 30_000L) {
@@ -2381,6 +2536,19 @@ class OfferAccessibilityService : AccessibilityService() {
                     return@execute
                 }
                 val offerTouched = tapAt >= offerTime
+                // A tela "Corrida aceita" ainda mostra os endereços do card aceito: na lista de solicitações da 99 o
+                // motorista pode voltar a uma oferta lida antes, e a última lida não é a aceita (14/12 14:24)
+                if (texts.isNotEmpty() && (!active || offerOnScreen) && (tapped == null || offerTouched)) {
+                    val item = store.markAcceptedByScreen(source, texts, now, via)
+                    if (item != null) {
+                        val o = store.historyItemJson(item)
+                        if (o?.optBoolean("reservation", false) == true) store.markReservation(item) else notifyAcceptedRide(pk, source, item)
+                        DiagLog.log("MARCADOR", "$source Aceite: oferta R$ ${o?.optDouble("price")} (lida às " +
+                            "${Store.formatDateTime(item)}) aceita às ${Store.formatDateTime(now)} pelos endereços da tela" +
+                            (if (price != null && o != null && kotlin.math.abs(o.optDouble("price", 0.0) - price) >= 0.15) " — não a última lida (R$ $price)" else ""))
+                        return@execute
+                    }
+                }
                 if (price != null && (!active || offerOnScreen) && (tapped == null || offerTouched)) {
                     val item = store.markAccepted(source, price, acceptedAt, via, windowMs = 120_000L + (now - acceptedAt))
                     if (item != null) {
@@ -2406,7 +2574,9 @@ class OfferAccessibilityService : AccessibilityService() {
                 DiagLog.log("MARCADOR", "$source Aceite: " + when {
                     tapped != null -> "card tocado às ${Store.formatDateTime(tappedAt)} (R$ ${tapped.optDouble("price", 0.0)}) aceito"
                     chained -> "encadeada sem oferta lida (corrida atual com passageiro a bordo) → card vazio criado"
-                    else -> "sem oferta lida → card criado (valor pela tela final)"
+                    else -> "sem oferta lida → card criado (valor pela tela final)" + if (dismissed)
+                        " — a de R$ ${lastPrices[pk]} lida às ${Store.formatDateTime(offerTime)} foi dispensada (a 99 voltou a " +
+                            "\"Buscando\" às ${Store.formatDateTime(buscandoAt)})" else ""
                 })
                 if (empty) showFillCard(t)
             } catch (e: Exception) {
@@ -2490,6 +2660,12 @@ class OfferAccessibilityService : AccessibilityService() {
                 }
                 if (pk == "uber") confirmUberTap(if (strong) UberTapTracker.Signal.START_STRONG else UberTapTracker.Signal.START_WEAK,
                     what, passenger)
+                // Toque em "Iniciar" processado depois da tela "Destino de" (fila ocupada), mas feito antes: vale o toque
+                if (pk == "uber" && strong) store.preferTapStart(source, at, via)?.let { t ->
+                    DiagLog.log("MARCADOR", "$source Início: toque às ${Store.formatDateTime(at)}, antes da tela \"Destino de\" → " +
+                        "início da corrida ${Store.formatDateTime(t)} ajustado ao toque")
+                    return@execute
+                }
                 // inDrive: "Aperte o cinto" logo depois de um "Viagem concluída" → aquele toque foi o início
                 if (pk == "indrive" && !strong) store.reopenFalseEndAsStart(source, at)?.let { t ->
                     DiagLog.log("FIM", "$source: \"Viagem concluída\" seguido de \"${test.expr}\" → era o início; corrida " +
@@ -2499,6 +2675,8 @@ class OfferAccessibilityService : AccessibilityService() {
                 val r = store.markTripStartedChained(source, at, via, strong, passenger)
                 if (r.closedPrevious != null) DiagLog.log("FIM", "$source: corrida anterior (${Store.formatDateTime(r.closedPrevious)}) encerrada — a seguinte começou ($what)")
                 val started = r.started
+                // Começou: o topo da navegação lido antes do registro (o destino) vale agora para o destino do card
+                if (started != null || r.created) lastNavConfirmKey.remove(pk)
                 when {
                     r.created -> DiagLog.log("MARCADOR", "$source Início: " + if (strong && passenger != null)
                         "PIN de $passenger sem corrida aceita → card criado (encadeada sem oferta lida)"
@@ -2506,6 +2684,7 @@ class OfferAccessibilityService : AccessibilityService() {
                     started != null -> {
                         pendingStart.remove(pk)
                         DiagLog.log("MARCADOR", "$source Início registrado às ${Store.formatDateTime(at)}")
+                        remindStops(started)
                     }
                     !strong && acceptedJustNow && store.hasOpenStartedTrip(source, at) -> {
                         pendingStart[pk] = PendingStart(at, via, what)
@@ -2524,12 +2703,12 @@ class OfferAccessibilityService : AccessibilityService() {
      * Fim marcado. 99 "some": o botão de finalizar sumiu — fim no último instante em que estava na tela. Toque (ou outro
      * "some"): botão de encerrar da plataforma — só corrida já iniciada. Tela: pedido de avaliação / agradecimento.
      */
-    private fun endByMarker(source: String, at: Long, test: RideMarkers.Test, what: String) {
+    private fun endByMarker(source: String, at: Long, test: RideMarkers.Test, what: String, via: String) {
         val pk = source.lowercase().trim()
         when {
-            pk == "99" && test.kind == RideMarkers.Kind.SOME -> handle99Finalized(at, what)
-            test.kind != RideMarkers.Kind.TELA -> handleTripEndedScreen(source, byTap = true, what = what, at = at)
-            else -> handleTripEndedScreen(source, what = what)
+            pk == "99" && test.kind == RideMarkers.Kind.SOME -> handle99Finalized(at, what, via)
+            test.kind != RideMarkers.Kind.TELA -> handleTripEndedScreen(source, byTap = true, what = what, at = at, via = via)
+            else -> handleTripEndedScreen(source, what = what, via = via)
         }
     }
 
@@ -2541,8 +2720,20 @@ class OfferAccessibilityService : AccessibilityService() {
         val startAt = maxOf(endAt, p.at)
         // Início adiado é da tela da corrida que acabou de terminar reaparecendo: nunca cria card vazio
         val r = store.markTripStartedChained(source, startAt, p.via, strong = false, passenger = null, allowCreate = false)
+        r.started?.let { remindStops(it) }
         DiagLog.log("MARCADOR", "$source Início adiado (${p.what} às ${Store.formatDateTime(p.at)}): " +
             if (r.started != null) "corrida encadeada iniciada no fim da anterior (${Store.formatDateTime(startAt)})" else "nenhuma corrida aceita a iniciar")
+    }
+
+    /** Início da corrida aceita com parada: lembra, por voz, de perguntar ao passageiro o endereço da parada. */
+    private fun remindStops(cardTime: Long) {
+        try {
+            if (!store.settings().voiceAlerts) return
+            val card = store.historyItemJson(cardTime) ?: return
+            val stops = maxOf(card.optInt("stopCount", 0), card.optJSONArray("stopAddresses")?.length() ?: 0)
+            if (stops <= 0) return
+            VoiceAlerts.speak(this, "inicio|$cardTime", VoiceAlerts.startText(stops))
+        } catch (_: Exception) {}
     }
 
     /**
@@ -2675,6 +2866,18 @@ class OfferAccessibilityService : AccessibilityService() {
      * pop-up pode estar na outra metade.
      */
     private fun fillCardCovers(): Boolean = FillCardActivity.visible && !tabletModeActive
+
+    /** Janela do próprio Amigão (o app aberto; a tarja não é janela de app) sobre metade ou mais de [area]. */
+    private fun ownAppCovers(area: Rect): Boolean = try {
+        val half = area.width().toLong() * area.height() / 2
+        windows.any { w ->
+            if (w.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) return@any false
+            val pkg = w.root?.packageName?.toString() ?: return@any false
+            if (!isOurApp(pkg)) return@any false
+            val r = Rect().also { w.getBoundsInScreen(it) }
+            r.intersect(area) && r.width().toLong() * r.height() >= half
+        }
+    } catch (_: Exception) { false }
 
     private fun captureForFillCard(source: String, kind: String, retry: Boolean, done: () -> Unit) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || FillCardActivity.visible) { done(); return }
@@ -2928,11 +3131,25 @@ class OfferAccessibilityService : AccessibilityService() {
             DiagLog.log("CANCELAMENTO", "$source: ignorado — oferta lida há ${(now - offerAt) / 1000}s (o aviso é do pedido): \"${lowerText.trim().take(100)}\"")
             return
         }
+        // 99 (a tela inteira lida): "passageiro" solto na tela ("Cobrar do passageiro", "aguarde passageiro") com o
+        // "corrida cancelada" de uma oferta não é autor — só a frase do cancelamento ("Passageiro cancelou a corrida.")
+        val passengerAuthor = if (platformKey == "99") OfferParser.passengerCanceled(lowerText)
+            else Regex("""passageir|usuári|usuari|cliente""").containsMatchIn(lowerText)
         val by = when {
             lowerText.contains("você cancelou") || lowerText.contains("voce cancelou") -> "motorista"
-            Regex("""passageir|usuári|usuari|cliente""").containsMatchIn(lowerText) -> "passageiro"
+            passengerAuthor -> "passageiro"
             now - (lastCancelClickAt[platformKey] ?: 0L) < 120_000L -> "motorista"
             else -> "desconhecido"
+        }
+        // 99: o "corrida cancelada" sem autor (com "OK" no centro da tela) é a OFERTA que deixou de existir, nunca a
+        // corrida aceita (o motorista, 14/12). A corrida cancelada diz quem cancelou: "Passageiro cancelou a corrida.",
+        // "Você cancelou a corrida" — ou o motorista tocou em cancelar há pouco
+        if (by == "desconhecido" && platformKey == "99") {
+            if (now - (lastGenericCancelLogAt[platformKey] ?: 0L) > 30_000L) {
+                lastGenericCancelLogAt[platformKey] = now
+                DiagLog.log("CANCELAMENTO", "$source: ignorado — aviso sem autor é de oferta que deixou de existir: \"${lowerText.trim().take(100)}\"")
+            }
+            return
         }
         // Aviso SEM AUTOR ("ok, corrida cancelada") só vale para a corrida aceita há até 3 min; depois, é de pedido
         // novo e a corrida em andamento segue intacta (11/12 08:43 e 08:54, 99: canceladas por engano)
@@ -3027,6 +3244,17 @@ class OfferAccessibilityService : AccessibilityService() {
     private fun isTripEndedScreen(texts: List<String>, source: String = ""): Boolean =
         texts.any { OfferParser.isPassengerRatingRequest(it) }
 
+    /**
+     * Tela que mantém a corrida "em andamento" (ofertas viram encadeadas). O resumo do cancelamento não conta: o da 99
+     * ("Passageiro cancelou. TF não afetada … até o local de embarque", 14/12 10:05:49) religava a corrida cancelada 1 s
+     * depois do aviso, e o toque numa oferta 16 s depois ficou guardado como encadeado — às 10:23 virou um aceite falso.
+     * O "OK, corrida cancelada" sem autor fica (é de oferta e aparece por minutos com a corrida andando, 09/12 10:34).
+     */
+    private fun isOngoingTripScreen(texts: List<String>, source: String): Boolean {
+        if (source == "99" && OfferParser.isCancelSummary(texts)) return false
+        return isTripInProgressScreen(texts, source) || isTripActiveScreen(texts, source)
+    }
+
     /** Passageiro a bordo: botões/estados que só existem DEPOIS do início da viagem. */
     private fun isTripInProgressScreen(texts: List<String>, source: String = ""): Boolean {
         if (isReservaScreen(texts) || (hasOfferCard(texts) && hasAcceptButton(texts))) return false
@@ -3107,6 +3335,8 @@ class OfferAccessibilityService : AccessibilityService() {
      * mantendo o que já foi enviado ao GPS).
      */
     private val lastNavHeaderAddress = ConcurrentHashMap<String, String>()
+    /** Último endereço do topo da navegação levado ao card ("endereço|vale para o embarque"). */
+    private val lastNavConfirmKey = ConcurrentHashMap<String, String>()
     private val lastFinishTapAt = ConcurrentHashMap<String, Long>()
     private val lastTapEndAt = ConcurrentHashMap<String, Long>()
     private val lastRatingEndAt = ConcurrentHashMap<String, Long>()
@@ -3124,19 +3354,30 @@ class OfferAccessibilityService : AccessibilityService() {
         val explicit = texts.firstNotNullOfOrNull { OfferParser.extractStopAddress(it) }
         val address = (explicit?.second ?: OfferParser.extractNavHeaderAddress(texts) ?: return)
             .replace(Regex("""^perto\s+de\s+""", RegexOption.IGNORE_CASE), "")
-        if (lastNavHeaderAddress[platformKey] == address) return // mesma etapa, já tratada
-        lastNavHeaderAddress[platformKey] = address
-        // Topo da navegação confirma embarque (antes do início) / destino (depois): corrige o card e o celular
+        // Topo da navegação confirma embarque (antes do início) / destino (depois): corrige o card e o celular.
+        // 99: o embarque só numa tela com certeza anterior ao início (ida ou espera) — na viagem começada o topo é o
+        // destino, e o card ainda sem início trocava o embarque por ele (14/12 07:48:33; 11/12 08:37:24)
         if (explicit == null && OfferParser.isStrongAddress(address)) {
-            ioExecutor.execute {
-                try {
-                    store.confirmNavAddress(source, address)?.let { (t, k) ->
-                        DiagLog.log("ENDERECO", "$source: ${if (k == "pickupAddress") "embarque" else "destino"} corrigido pela navegação → $address")
-                        if (DeviceRole.of(this).sendsRides) store.history().firstOrNull { (it["time"] as? Long) == t }?.let { RideRelay.sendRide(this, it) }
-                    }
-                } catch (_: Exception) {}
+            val pickupOk = platformKey != "99" || RideMarkers.before99Start(texts)
+            val prev = lastNavConfirmKey[platformKey]
+            val confirmKey = "$address|$pickupOk"
+            // Uma vez por endereço; de novo só se agora também vale para o embarque (o contrário não acrescenta nada)
+            if (prev != confirmKey && prev != "$address|true") {
+                lastNavConfirmKey[platformKey] = confirmKey
+                ioExecutor.execute {
+                    try {
+                        store.confirmNavAddress(source, address, pickupOk = pickupOk)?.let { (t, k) ->
+                            if (k != "acceptMoved") {
+                                DiagLog.log("ENDERECO", "$source: ${if (k == "pickupAddress") "embarque" else "destino"} corrigido pela navegação → $address")
+                            }
+                            if (DeviceRole.of(this).sendsRides) store.history().firstOrNull { (it["time"] as? Long) == t }?.let { RideRelay.sendRide(this, it) }
+                        }
+                    } catch (_: Exception) {}
+                }
             }
         }
+        if (lastNavHeaderAddress[platformKey] == address) return // mesma etapa, já tratada
+        lastNavHeaderAddress[platformKey] = address
         val found = (explicit?.first) to address
         ioExecutor.execute {
             try {
@@ -3267,6 +3508,7 @@ class OfferAccessibilityService : AccessibilityService() {
      */
     private fun handleInDriveAccepted(now: Long, texts: List<String> = emptyList()) {
         val pending = pendingInDriveRide?.takeIf { now - it.at < 10 * 60_000L }
+        val bidScreen = texts.any { RideMarkers.normalize(it).contains("oferecendo sua tarifa") }
         // Valor COMBINADO exibido na tela da corrida aceita ("R$ 20 · Dinheiro"); senão, última contra-oferta
         val screenPrice = parseInDriveAgreedPrice(texts)
         val bid = screenPrice ?: lastPrices["indrive"]
@@ -3304,6 +3546,7 @@ class OfferAccessibilityService : AccessibilityService() {
                     screenAddrs.drop(1).lastOrNull(), screenPrice, now)
                 if (active != null) {
                     bidsNotTaken(active)
+                    if (rideScreen) store.markRideScreen(active, now)
                     OfferParser.inDriveRidePassenger(texts)?.let { store.setPassengerIfBlank(active, it) }
                     if (screenAddrs.size > 2) store.setStops(active, screenAddrs.subList(1, screenAddrs.size - 1))
                     DiagLog.log("inDrive-ACEITE", "tela de corrida aceita reapareceu: mesma corrida (${Store.formatDateTime(active)}), sem novo card")
@@ -3387,6 +3630,10 @@ class OfferAccessibilityService : AccessibilityService() {
                     store.setStops(item, if (screenAddrs.size > 2) screenAddrs.subList(1, screenAddrs.size - 1) else emptyList())
                 }
                 bidsNotTaken(item)
+                // P3 (17/12): aceite pela tela "Oferecendo sua tarifa" é um LANCE à espera do passageiro; a tela da corrida
+                // ("Cancelar viagem") confirma. Lance que não veio é marcado depois ([Store.expireBidsIn])
+                if (rideScreen) store.markRideScreen(item, now)
+                else if (bidScreen && store.markBidPending(item, now)) scheduleBidCheck()
                 // Nome do passageiro da tela da corrida ("Karen 4.96 (112)"): aparece no Histórico para achar o card
                 OfferParser.inDriveRidePassenger(texts)?.let { store.setPassengerIfBlank(item, it) }
                 lastOffers.remove("indrive") // notificação usa os dados do histórico (valor combinado)
@@ -3396,6 +3643,25 @@ class OfferAccessibilityService : AccessibilityService() {
                 android.util.Log.w("amigão", "Erro ao registrar aceite inDrive: ${e.message}")
             }
         }
+    }
+
+    /** Pode haver lance do inDrive à espera da tela da corrida ([Store.expireBidsIn]); começa true para conferir após reiniciar. */
+    @Volatile private var inDriveBidPending = true
+
+    private fun scheduleBidCheck() {
+        inDriveBidPending = true
+        mainHandler.postDelayed({ ioExecutor.execute { checkBids(System.currentTimeMillis()) } }, Store.BID_TIMEOUT_MS + 5_000L)
+    }
+
+    /** Marca os lances do inDrive que não vieram: nova oferta lida ([newOfferAt], [pickup]) ou 30 min sem a tela da corrida. */
+    private fun checkBids(now: Long, newOfferAt: Long? = null, pickup: String? = null) {
+        try {
+            val (out, left) = store.expireBids(now, newOfferAt, pickup)
+            inDriveBidPending = left
+            if (out.isNotEmpty()) DiagLog.log("inDrive-ACEITE", "contraproposta(s) que não vieram (" +
+                (if (newOfferAt != null) "nova oferta lida às ${Store.formatDateTime(newOfferAt)}" else "sem a tela da corrida em 30 min") +
+                "): ${out.joinToString { Store.formatDateTime(it) }}")
+        } catch (_: Exception) {}
     }
 
     private val inDriveAgreedPriceRe = Regex(
@@ -3603,6 +3869,27 @@ class OfferAccessibilityService : AccessibilityService() {
         }
     }
 
+    private var last99LastRideKey = ""
+    private var last99LastRideAt = 0L
+
+    /** "Valor da última corrida" do painel da 99 → valor do card da corrida que acabou de terminar ([Store.applyLastRideValue99]). */
+    private fun record99LastRide(value: Double) {
+        val now = System.currentTimeMillis()
+        val key = "%.2f".format(value)
+        if (key == last99LastRideKey && now - last99LastRideAt < 30_000L) return
+        last99LastRideKey = key
+        last99LastRideAt = now
+        ioExecutor.execute {
+            try {
+                store.applyLastRideValue99(value, now)?.let { o ->
+                    scheduleSyncAfterEnd()
+                    DiagLog.log("GANHOS", "99: valor da última corrida no painel R$ ${"%.2f".format(value)} → card das " +
+                        "${Store.formatDateTime(o.optLong("time"))} (era R$ ${"%.2f".format(o.optDouble("listedPrice"))})")
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
     private var last99CancelFeeAt = 0L
     /**
      * Taxa de deslocamento paga pela 99 em cancelamento julgado justo (tela do cancelamento ou "Detalhes") → no card
@@ -3660,8 +3947,18 @@ class OfferAccessibilityService : AccessibilityService() {
         markerGone.forEach { (k, t) -> if (k.startsWith(prefix)) t.reset() }
     }
 
+    /**
+     * P4 (17/12): tela que só vem depois do fim da 99 ([RideMarkers.endScreen99]) → encerra a corrida INICIADA que ficou
+     * aberta (como o toque em encerrar: só iniciada; a avaliação logo depois é da mesma corrida).
+     */
+    private fun end99ByScreen(what: String) {
+        val now = System.currentTimeMillis()
+        if (now - (lastTripEndedHandledAt["99"] ?: 0L) < 60_000L) return
+        mainHandler.post { handleTripEndedScreen("99", byTap = true, what = "tela pós-fim: $what", at = now, via = "tela: $what") }
+    }
+
     /** 99: o botão "Finalizar corrida"/"Cobrar pagamento" sumiu (marcador "some da tela") — fim no último instante visto. */
-    private fun handle99Finalized(seenAt: Long, what: String = "\"Finalizar corrida\" deslizado") {
+    private fun handle99Finalized(seenAt: Long, what: String = "\"Finalizar corrida\" deslizado", via: String? = null) {
         val now = System.currentTimeMillis()
         // A avaliação que vier em seguida é desta mesma corrida (não pode fechar a encadeada)
         lastTapEndAt["99"] = now
@@ -3671,13 +3968,13 @@ class OfferAccessibilityService : AccessibilityService() {
         nav99Since = 0L
         ioExecutor.execute {
             try {
-                val r = store.markFinalized99(seenAt, navSince)
+                val r = store.markFinalized99(seenAt, navSince, via)
                 scheduleSyncAfterEnd()
                 if (r == "realizada" || r == "inferida") runPendingStart("99", seenAt)
                 DiagLog.log("FIM", "99: $what (${Store.formatDateTime(seenAt)}) → " + when (r) {
                     "realizada" -> "corrida CONCLUÍDA"
                     "inferida" -> "corrida aceita sem início visto → CONCLUÍDA (início inferido)"
-                    "repetida" -> "mesma corrida finalizada de novo (fim anterior há até 5 min) → fim atualizado, nenhum card criado"
+                    "repetida" -> "mesma corrida já encerrada (fim gravado há até 5 min, ou visto antes do fim gravado) → fim atualizado, nenhum card criado"
                     else -> "sem corrida aceita (oferta não lida) → card criado, aceite/início inferidos em ${Store.formatDateTime(if (navSince > 0L) navSince else seenAt)}, valor pela tela final"
                 })
             } catch (e: Exception) {
@@ -3690,7 +3987,7 @@ class OfferAccessibilityService : AccessibilityService() {
      * FIM marcado. [byTap]: botão de encerrar da plataforma (só corrida já iniciada); senão pedido de avaliação. A avaliação
      * logo depois do "Encerrar" é da mesma corrida — não fecha a encadeada. [what]: o marcador; [at]: instante do fim.
      */
-    private fun handleTripEndedScreen(source: String, byTap: Boolean = false, what: String? = null, at: Long = System.currentTimeMillis()) {
+    private fun handleTripEndedScreen(source: String, byTap: Boolean = false, what: String? = null, at: Long = System.currentTimeMillis(), via: String? = null) {
         val platformKey = source.lowercase().trim()
         val now = System.currentTimeMillis()
         lastTripScreenAt.remove(platformKey)
@@ -3713,13 +4010,24 @@ class OfferAccessibilityService : AccessibilityService() {
         val endAt = minOf(at, now)
         ioExecutor.execute {
             try {
-                val ok = store.markTripEnded(source, endAt, onlyStarted = byTap)
+                var ok = store.markTripEnded(source, endAt, onlyStarted = byTap, via = via)
+                // P2 (17/12): na Uber o toque em "Encerrar"/"Coletar pagamento" prova a corrida. Sem início visto, encerra a
+                // aceita mais recente (até 2 h, não cancelada) com início inferido — 15:40, Milene em dinheiro, ficou aberta
+                var inferred = false
+                if (!ok && byTap && platformKey == "uber") {
+                    ok = store.markTripEnded(source, endAt, onlyStarted = false, via = via, undoCancel = false)
+                    inferred = ok
+                }
                 if (ok && !byTap) lastRatingEndAt[platformKey] = now
                 if (ok) {
                     scheduleSyncAfterEnd()
                     runPendingStart(source, endAt)
                 }
-                DiagLog.log("FIM", "$source: ${what ?: if (byTap) "toque em Encerrar" else "pedido de avaliação do passageiro"} → ${if (ok) "corrida CONCLUÍDA" else "nenhuma corrida ${if (byTap) "iniciada" else "aceita em andamento"} para encerrar"}")
+                DiagLog.log("FIM", "$source: ${what ?: if (byTap) "toque em Encerrar" else "pedido de avaliação do passageiro"} → ${when {
+                    inferred -> "corrida aceita sem início visto → CONCLUÍDA (início inferido)"
+                    ok -> "corrida CONCLUÍDA"
+                    else -> "nenhuma corrida ${if (byTap) "iniciada" else "aceita em andamento"} para encerrar"
+                }}")
             } catch (e: Exception) {
                 android.util.Log.w("amigão", "Erro ao registrar fim de corrida $source: ${e.message}")
             }
@@ -4110,6 +4418,12 @@ class OfferAccessibilityService : AccessibilityService() {
 
     private var touchWatcher: TouchWatcher? = null
     @Volatile private var lastTouch99At = 0L
+
+    /** Último frame da 99 em "Buscando" sem oferta ([Store.offerDismissed99]). */
+    @Volatile private var last99BuscandoAt = 0L
+
+    /** Aviso "Chegue antes de HH:MM" por plataforma: (horário, 1ª vez visto) ([Store.staleArriveBanner]). */
+    private val arriveSeen = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
 
     /**
      * Toque na tela (instante, sem posição) com card da 99 visível. Com corrida em andamento, o card tocado fica

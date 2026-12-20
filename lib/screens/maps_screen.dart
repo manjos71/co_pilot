@@ -7,7 +7,9 @@ import 'package:latlong2/latlong.dart';
 
 import '../bridge.dart';
 import '../theme.dart';
+import '../widgets/app_sheet.dart';
 import '../widgets/ui_states.dart';
+import 'risk_pending_sheet.dart';
 
 /// Regra de endereço indesejado baseada em:
 /// - Logradouro (rua, avenida, travessa, bairro)
@@ -21,7 +23,17 @@ class AddressRule {
     this.number,
     this.matchType = 'contains',
     this.neighborhood,
+    this.auto = false,
+    this.autoAt = 0,
+    this.ignored = false,
   });
+
+  /// Ignorada: a rua continua na lista do mapa (não é excluída nem sugerida de novo), mas não deixa a tarja roxa.
+  bool ignored;
+
+  /// Rua incluída sozinha pelo Amigão (bairro dos Correios é do mapa, 'autoAt' = quando): mantida ao salvar o mapa.
+  bool auto;
+  int autoAt;
 
   String street;
   String? city;
@@ -94,6 +106,9 @@ class AddressRule {
         'number': number,
         'matchType': matchType,
         if (neighborhood != null && neighborhood!.trim().isNotEmpty) 'neighborhood': neighborhood!.trim(),
+        if (auto) 'auto': true,
+        if (auto && autoAt > 0) 'autoAt': autoAt,
+        if (ignored) 'ignored': true,
       };
 
   factory AddressRule.fromMap(Map<dynamic, dynamic> m) {
@@ -104,6 +119,9 @@ class AddressRule {
       number: (m['number'] as num?)?.toInt(),
       matchType: (m['matchType'] as String?) ?? 'contains',
       neighborhood: m['neighborhood'] as String?,
+      auto: m['auto'] == true,
+      autoAt: (m['autoAt'] as num?)?.toInt() ?? 0,
+      ignored: m['ignored'] == true,
     );
   }
 
@@ -188,6 +206,7 @@ class ZoneMap {
     List<AddressRule>? rules,
     List<LatLng>? polygonPoints,
     this.updatedAt = 0,
+    this.contourAt = 0,
     List<String>? neighborhoods,
     List<String>? fakeNeighborhoods,
   })  : rules = rules ?? [],
@@ -211,6 +230,14 @@ class ZoneMap {
   /// Última edição deste mapa (ms): na sincronização, a versão editada por último vence.
   int updatedAt;
 
+  /// Última vez que o contorno foi desenhado ou mudado (ms). 20/12: o contorno vale por esta data, não pela do mapa —
+  /// quem recebe um arquivo de mapas e depois aprova uma rua sugerida continua recebendo o contorno novo da origem.
+  int contourAt;
+
+  /// Só os pontos do contorno: o que muda o [contourAt].
+  String get contourSignature =>
+      jsonEncode([for (final p in polygonPoints) [p.latitude, p.longitude]]);
+
   List<String> get addresses => rules.map((r) => r.toStorageString()).toList();
 
   Map<String, dynamic> _content() => {
@@ -231,6 +258,7 @@ class ZoneMap {
   Map<String, dynamic> toMap() => {
         ..._content(),
         if (updatedAt > 0) 'updatedAt': updatedAt,
+        if (contourAt > 0) 'contourAt': contourAt,
       };
 
   factory ZoneMap.fromMap(Map<dynamic, dynamic> m) {
@@ -266,6 +294,7 @@ class ZoneMap {
       rules: parsedRules,
       polygonPoints: points,
       updatedAt: (m['updatedAt'] as num?)?.toInt() ?? 0,
+      contourAt: (m['contourAt'] as num?)?.toInt() ?? 0,
       neighborhoods: [for (final n in (m['neighborhoods'] as List<dynamic>? ?? const [])) '$n'],
       fakeNeighborhoods: [for (final n in (m['fakeNeighborhoods'] as List<dynamic>? ?? const [])) '$n'],
     );
@@ -353,11 +382,15 @@ class MapsScreen extends StatefulWidget {
 class _MapsScreenState extends State<MapsScreen> {
   AppSettings _settings = const AppSettings();
   List<ZoneMap> _maps = [];
+
+  /// Ruas sugeridas pelo bairro dos Correios esperando aprovação (Ajustes não muda: lido do nativo).
+  int _riskPending = 0;
   int _selectedMapIndex = 0;
   bool _loaded = false;
   bool _isDrawingMode = true;
   bool _isAiScanning = false;
   Map<String, String> _savedSig = {};
+  Map<String, String> _savedContour = {};
   String? _loadedMapsJson;
   Timer? _syncWatch;
   bool _isFullscreen = false;
@@ -405,7 +438,151 @@ class _MapsScreenState extends State<MapsScreen> {
   /// Ordem de criação (id "map_<ms>"): a mesma nos dois aparelhos.
   static int _createdAt(ZoneMap m) => int.tryParse(m.id.replaceFirst('map_', '')) ?? 0;
 
+  Future<void> _loadRiskPending() async {
+    try {
+      final n = (await Native.riskPending()).length;
+      if (mounted) setState(() => _riskPending = n);
+    } catch (_) {}
+  }
+
+  Future<void> _openRiskPending() async {
+    final before = _riskPending;
+    final left = await showRiskPendingSheet(context);
+    if (!mounted) return;
+    setState(() => _riskPending = left);
+    if (left != before) await _load(); // aprovadas/ignoradas entraram no mapa
+  }
+
+  /// Ignorar como roxo sem excluir: a rua fica na lista do mapa e pode ser reativada.
+  /// Linha de um logradouro do mapa. Toque: configurar; toque longo: configurar, ignorar ou excluir. O único botão à
+  /// vista é o de excluir, com 48 px e sempre dentro da tela (20/12: no celular os três botões em fila passavam da
+  /// largura e o "Excluir" quase sumia na lateral).
+  Widget _ruleTile(ZoneMap map, AddressRule rule) {
+    final hasCondition = rule.operator != null && rule.number != null;
+    final accent = hasCondition ? Neon.cyan : Neon.lilac;
+    Widget badge(String text, Color color) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+          decoration: ShapeDecoration(
+            color: color.withValues(alpha: 0.15),
+            shape: Radii.shape(Radii.xs, side: BorderSide(color: color)),
+          ),
+          child: Text(text, style: AppText.caption.copyWith(color: color, fontWeight: FontWeight.w700)),
+        );
+    final status = rule.ignored
+        ? Text('Ignorada: fica na lista, mas não deixa a tarja roxa',
+            style: AppText.caption.copyWith(color: Neon.textDim, fontStyle: FontStyle.italic))
+        : hasCondition
+            ? Text('Bloqueado se nº ${rule.operator} ${rule.number}',
+                style: AppText.caption.copyWith(color: Neon.cyan, fontWeight: FontWeight.w700))
+            : Text('Bloqueado em toda a rua (todos os números)', style: AppText.caption.copyWith(color: Neon.textDim));
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Pressable(
+        onTap: () => _openRuleConfigDialog(rule),
+        onLongPress: () => _ruleActions(map, rule),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 56),
+          padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+          decoration: Glass.card(radius: Radii.md, tint: hasCondition ? Neon.cyan : null),
+          child: Row(children: [
+            Opacity(
+              opacity: rule.ignored ? 0.5 : 1,
+              child: Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(color: accent.withValues(alpha: 0.2), shape: BoxShape.circle),
+                child: Icon(hasCondition ? Icons.filter_alt_outlined : Icons.block, size: 16, color: accent),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Opacity(
+                opacity: rule.ignored ? 0.6 : 1,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      Text(rule.street, style: AppText.body.copyWith(fontWeight: FontWeight.w700)),
+                      if (rule.neighborhood != null && rule.neighborhood!.trim().isNotEmpty)
+                        badge('& ${rule.neighborhood!.trim()}', Neon.cyan),
+                      if (rule.city != null && rule.city!.isNotEmpty) badge('& ${rule.city}', Neon.okGreen),
+                      if (rule.matchType == 'exact') badge('Exato', Neon.lilac),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  status,
+                ]),
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton(
+              tooltip: 'Excluir ${rule.street}',
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              onPressed: () => _deleteRule(map, rule),
+              icon: Icon(Icons.delete_outline_rounded, color: Neon.red),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  /// Toque longo na rua: as ações dela numa gaveta.
+  Future<void> _ruleActions(ZoneMap map, AddressRule rule) async {
+    final v = await showActionSheet<String>(
+      context,
+      title: rule.street,
+      subtitle: rule.ignored ? 'Ignorada: fica na lista, mas não deixa a tarja roxa' : null,
+      actions: [
+        const SheetAction(value: 'config', label: 'Configurar números e bairro', icon: Icons.tune_rounded),
+        SheetAction(
+          value: 'ignore',
+          label: rule.ignored ? 'Reativar como roxo' : 'Ignorar (fica na lista, sem roxo)',
+          icon: rule.ignored ? Icons.visibility_rounded : Icons.visibility_off_outlined,
+        ),
+        const SheetAction(value: 'delete', label: 'Excluir do mapa', icon: Icons.delete_outline_rounded, destructive: true),
+      ],
+    );
+    if (!mounted || v == null) return;
+    switch (v) {
+      case 'config':
+        _openRuleConfigDialog(rule);
+      case 'ignore':
+        _toggleIgnored(rule);
+      case 'delete':
+        _deleteRule(map, rule);
+    }
+  }
+
+  /// Exclui a rua do mapa na hora, com "Desfazer" (toque sem querer no celular).
+  void _deleteRule(ZoneMap map, AddressRule rule) {
+    final at = map.rules.indexOf(rule);
+    if (at < 0) return;
+    setState(() => map.rules.removeAt(at));
+    _saveMaps();
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(
+      content: Text('${rule.street} excluída do mapa'),
+      action: SnackBarAction(
+        label: 'Desfazer',
+        onPressed: () {
+          if (!mounted || map.rules.contains(rule)) return;
+          setState(() => map.rules.insert(at.clamp(0, map.rules.length), rule));
+          _saveMaps();
+        },
+      ),
+    ));
+  }
+
+  void _toggleIgnored(AddressRule rule) {
+    setState(() => rule.ignored = !rule.ignored);
+    _saveMaps();
+  }
+
   Future<void> _load() async {
+    unawaited(_loadRiskPending());
     try {
       final s = await Native.getSettings();
       _settings = s;
@@ -473,6 +650,7 @@ class _MapsScreenState extends State<MapsScreen> {
       }
 
       _savedSig = {for (final m in loadedMaps) m.id: m.signature};
+      _savedContour = {for (final m in loadedMaps) m.id: m.contourSignature};
 
       if (mounted) {
         final selectedId = _selectedMapIndex < _maps.length ? _maps[_selectedMapIndex].id : null;
@@ -508,6 +686,12 @@ class _MapsScreenState extends State<MapsScreen> {
         m.updatedAt = now;
         _savedSig[m.id] = sig;
       }
+      // Contorno mudou (ponto marcado, arrastado, desfeito ou limpo): data própria, que vale na junção dos mapas
+      final contour = m.contourSignature;
+      if ((_savedContour[m.id] ?? '[]') != contour) {
+        m.contourAt = now;
+        _savedContour[m.id] = contour;
+      }
     }
 
     final zoneMapsJson = jsonEncode(_maps.map((m) => m.toMap()).toList());
@@ -522,66 +706,36 @@ class _MapsScreenState extends State<MapsScreen> {
     if (mounted) setState(() => _settings = updatedSettings);
   }
 
+  /// Mapa novo totalmente em branco (20/12): sem contorno e sem ruas. O motorista marca o contorno tocando no mapa e
+  /// pede as ruas à IA. Antes nascia com um contorno de 6 pontos ao lado do mapa atual e já com as ruas dele.
   void _addNewMap() {
     final nextNumber = _maps.length + 1;
 
-    // Centro baseado no mapa anterior ou padrão
-    final baseCenter = _maps.isNotEmpty && _maps[_selectedMapIndex].polygonPoints.isNotEmpty
+    // A câmera fica onde está o mapa atual (ou no padrão), para o motorista marcar o contorno perto dele
+    final center = _maps.isNotEmpty && _maps[_selectedMapIndex].polygonPoints.isNotEmpty
         ? _calculateCentroid(_maps[_selectedMapIndex].polygonPoints)
         : _defaultCenter;
-
-    // Deslocamento leve para diferenciar visualmente cada novo mapa criado
-    final offsetStep = ((_maps.length) % 4) * 0.0035;
-    final cLat = baseCenter.latitude + (nextNumber.isEven ? offsetStep : -offsetStep);
-    final cLng = baseCenter.longitude + (nextNumber.isEven ? -offsetStep : offsetStep);
-
-    // Contorno inicial de 6 pontos movíveis (estilo Google Earth)
-    final initialPoints = [
-      LatLng(cLat + 0.0045, cLng - 0.0035),
-      LatLng(cLat + 0.0055, cLng + 0.0015),
-      LatLng(cLat + 0.0020, cLng + 0.0045),
-      LatLng(cLat - 0.0035, cLng + 0.0035),
-      LatLng(cLat - 0.0050, cLng - 0.0015),
-      LatLng(cLat - 0.0020, cLng - 0.0040),
-    ];
 
     final newMap = ZoneMap(
       id: 'map_${DateTime.now().millisecondsSinceEpoch}',
       name: 'Mapa $nextNumber',
       enabled: true,
       rules: [],
-      polygonPoints: initialPoints,
+      polygonPoints: [],
     );
-
-    // Popula imediatamente as regras de endereços dentro do contorno!
-    _populateAddressesForPoints(newMap);
 
     setState(() {
       _maps.add(newMap);
       _selectedMapIndex = _maps.length - 1;
+      _isDrawingMode = true;
     });
     _saveMaps();
-
-    // Move a câmera para o novo contorno
-    _mapController.move(LatLng(cLat, cLng), 15.0);
-
-    // Consulta vias reais do contorno em segundo plano
-    _streetsInContour(initialPoints).then((found) {
-      if (mounted && found != null && found.rules.isNotEmpty) {
-        setState(() {
-          newMap.rules.clear();
-          newMap.rules.addAll(found.rules);
-          if (found.neighborhoods.isNotEmpty) newMap.neighborhoods..clear()..addAll(found.neighborhoods);
-        });
-        _saveMaps();
-      }
-    });
+    _mapController.move(center, 15.0);
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('"${newMap.name}" criado! Arraste os pontos para ajustar o contorno e toque em IA para ler as ruas.'),
-        backgroundColor: const Color(0xFF15803D),
-        duration: const Duration(seconds: 4),
+        content: Text('"${newMap.name}" criado em branco. Toque no mapa para marcar o contorno e depois em IA para ler as ruas.'),
+        duration: const Duration(seconds: 5),
       ),
     );
   }
@@ -784,17 +938,13 @@ class _MapsScreenState extends State<MapsScreen> {
   }
 
   Future<void> _runInternalAiScan(ZoneMap currentMap) async {
-    // Se não tiver pelo menos 3 pontos, cria um contorno inicial ao redor do centro
+    // Sem contorno a IA não tem onde ler: o motorista marca primeiro (antes criava um contorno padrão sozinho, e o mapa
+    // novo deixava de ficar em branco)
     if (currentMap.polygonPoints.length < 3) {
-      const center = _defaultCenter;
-      currentMap.polygonPoints.addAll([
-        LatLng(center.latitude + 0.0045, center.longitude - 0.0035),
-        LatLng(center.latitude + 0.0055, center.longitude + 0.0015),
-        LatLng(center.latitude + 0.0020, center.longitude + 0.0045),
-        LatLng(center.latitude - 0.0035, center.longitude + 0.0035),
-        LatLng(center.latitude - 0.0050, center.longitude - 0.0015),
-        LatLng(center.latitude - 0.0020, center.longitude - 0.0040),
-      ]);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Marque o contorno primeiro: toque no mapa em pelo menos 3 pontos em volta da área.'),
+      ));
+      return;
     }
 
     setState(() => _isAiScanning = true);
@@ -858,6 +1008,29 @@ class _MapsScreenState extends State<MapsScreen> {
   static String _streetKey(String s) => AddressRule._normalize(s).replaceAll(RegExp(r'\s+'), ' ');
 
   /// Bairros do mapa e nomes fictícios da plataforma: uma linha só, acima das ruas, valendo para todas elas.
+  Widget _riskPendingBanner() {
+    final n = _riskPending;
+    return Pressable(
+      onTap: _openRiskPending,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 48),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: Glass.card(radius: Radii.md, tint: Neon.purple),
+        child: Row(
+          children: [
+            Icon(Icons.shield_rounded, color: Neon.purple, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(n == 1 ? '1 rua aguardando aprovação' : '$n ruas aguardando aprovação',
+                  style: AppText.headline),
+            ),
+            Icon(Icons.chevron_right_rounded, color: Neon.textDim),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _neighborhoodsBar(ZoneMap m) {
     Widget line(String label, List<String> values, String empty, Color color, IconData icon, bool fake) => InkWell(
           borderRadius: BorderRadius.circular(8),
@@ -970,6 +1143,7 @@ class _MapsScreenState extends State<MapsScreen> {
     bool isBlocked = false;
 
     for (final rule in currentMap.rules) {
+      if (rule.ignored) continue;
       final normQuery = AddressRule._normalize(query);
       final normStreet = AddressRule._normalize(rule.street);
       if (normStreet.length >= 3 && normQuery.contains(normStreet)) {
@@ -1607,7 +1781,7 @@ class _MapsScreenState extends State<MapsScreen> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Você pode incluir endereços mesmo sem criar contorno no mapa! Cada regra combina o nome do logradouro, & município (opcional) e condição de número (< ou > que). Ofertas identificadas sobem com Tarja Roxa.',
+                  'Você pode incluir endereços mesmo sem criar contorno no mapa! Cada regra combina o nome do logradouro, & município (opcional) e condição de número (< ou > que). Ofertas identificadas sobem com Tarja Roxa. Toque na rua para configurar; toque longo para ignorar.',
                   style: TextStyle(color: Neon.textDim, fontSize: 12),
                 ),
                 const SizedBox(height: 12),
@@ -1631,6 +1805,10 @@ class _MapsScreenState extends State<MapsScreen> {
                 ),
                 const SizedBox(height: 14),
 
+                if (_riskPending > 0) ...[
+                  _riskPendingBanner(),
+                  const SizedBox(height: 12),
+                ],
                 _neighborhoodsBar(currentMap),
                 const SizedBox(height: 12),
 
@@ -1647,257 +1825,7 @@ class _MapsScreenState extends State<MapsScreen> {
                     ),
                   )
                 else
-                  Column(
-                    children: currentMap.rules.map((rule) {
-                      final hasCondition = rule.operator != null && rule.number != null;
-                      return LayoutBuilder(
-                        builder: (context, constraints) {
-                          final isCompact = constraints.maxWidth < 460;
-                          if (isCompact) {
-                            // Modo Retrato / Estreito: Títulos e badges ocupam largura total, botões de ação abaixo!
-                            return Container(
-                              margin: const EdgeInsets.only(bottom: 8),
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                              decoration: BoxDecoration(
-                                color: Neon.surface,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: hasCondition ? Neon.cyan.withValues(alpha: 0.5) : Neon.white12,
-                                ),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Container(
-                                        padding: const EdgeInsets.all(6),
-                                        decoration: BoxDecoration(
-                                          color: hasCondition
-                                              ? Neon.cyan.withValues(alpha: 0.2)
-                                              : Neon.purpleDeep.withValues(alpha: 0.25),
-                                          shape: BoxShape.circle,
-                                        ),
-                                        child: Icon(
-                                          hasCondition ? Icons.filter_alt_outlined : Icons.block,
-                                          size: 16,
-                                          color: hasCondition ? Neon.cyan : Neon.lilac,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Wrap(
-                                              crossAxisAlignment: WrapCrossAlignment.center,
-                                              spacing: 6,
-                                              runSpacing: 4,
-                                              children: [
-                                                Text(
-                                                  rule.street,
-                                                  style: TextStyle(color: Neon.white, fontSize: 14, fontWeight: FontWeight.w700),
-                                                ),
-                                                if (rule.neighborhood != null && rule.neighborhood!.trim().isNotEmpty)
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                                              decoration: BoxDecoration(
-                                                color: Neon.cyan.withValues(alpha: 0.15),
-                                                borderRadius: BorderRadius.circular(4),
-                                                border: Border.all(color: Neon.cyan),
-                                              ),
-                                              child: Text(
-                                                '& ${rule.neighborhood!.trim()}',
-                                                style: TextStyle(color: Neon.cyan, fontSize: 10.5, fontWeight: FontWeight.bold),
-                                              ),
-                                            ),
-                                          if (rule.city != null && rule.city!.isNotEmpty)
-                                                  Container(
-                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                                                    decoration: BoxDecoration(
-                                                      color: const Color(0xFF15803D).withValues(alpha: 0.25),
-                                                      borderRadius: BorderRadius.circular(4),
-                                                      border: Border.all(color: Neon.okGreen),
-                                                    ),
-                                                    child: Text(
-                                                      '& ${rule.city}',
-                                                      style: TextStyle(color: Neon.okGreen, fontSize: 10.5, fontWeight: FontWeight.bold),
-                                                    ),
-                                                  ),
-                                                if (rule.matchType == 'exact')
-                                                  Container(
-                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                                                    decoration: BoxDecoration(
-                                                      color: Neon.purpleDeep.withValues(alpha: 0.25),
-                                                      borderRadius: BorderRadius.circular(4),
-                                                      border: Border.all(color: Neon.lilac),
-                                                    ),
-                                                    child: Text(
-                                                      'Exato',
-                                                      style: TextStyle(color: Neon.lilac, fontSize: 10.5, fontWeight: FontWeight.bold),
-                                                    ),
-                                                  ),
-                                              ],
-                                            ),
-                                            const SizedBox(height: 3),
-                                            if (!hasCondition)
-                                              Text(
-                                                'Bloqueado em toda a rua (todos os números)',
-                                                style: TextStyle(color: Neon.textDim, fontSize: 11),
-                                              )
-                                            else
-                                              Text(
-                                                'Bloqueado se nº ${rule.operator} ${rule.number}',
-                                                style: TextStyle(color: Neon.cyan, fontSize: 11, fontWeight: FontWeight.bold),
-                                              ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Divider(color: Neon.white10, height: 1),
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.end,
-                                    children: [
-                                      TextButton.icon(
-                                        onPressed: () => _openRuleConfigDialog(rule),
-                                        icon: Icon(Icons.tune, size: 16, color: Neon.lilac),
-                                        label: Text('CONFIGURAR', style: TextStyle(color: Neon.lilac, fontSize: 11.5, fontWeight: FontWeight.bold)),
-                                      ),
-                                      const SizedBox(width: 4),
-                                      TextButton.icon(
-                                        onPressed: () {
-                                          setState(() => currentMap.rules.remove(rule));
-                                          _saveMaps();
-                                        },
-                                        icon: Icon(Icons.delete_outline, size: 16, color: Neon.red),
-                                        label: Text('EXCLUIR', style: TextStyle(color: Neon.red, fontSize: 11.5, fontWeight: FontWeight.bold)),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            );
-                          }
-
-                          // Modo Paisagem / Tela Larga (>= 460): layout horizontal como na Imagem 1
-                          return Container(
-                            margin: const EdgeInsets.only(bottom: 8),
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                            decoration: BoxDecoration(
-                              color: Neon.surface,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: hasCondition ? Neon.cyan.withValues(alpha: 0.5) : Neon.white12,
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.all(6),
-                                  decoration: BoxDecoration(
-                                    color: hasCondition
-                                        ? Neon.cyan.withValues(alpha: 0.2)
-                                        : Neon.purpleDeep.withValues(alpha: 0.25),
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: Icon(
-                                    hasCondition ? Icons.filter_alt_outlined : Icons.block,
-                                    size: 16,
-                                    color: hasCondition ? Neon.cyan : Neon.lilac,
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Wrap(
-                                        crossAxisAlignment: WrapCrossAlignment.center,
-                                        spacing: 6,
-                                        runSpacing: 4,
-                                        children: [
-                                          Text(
-                                            rule.street,
-                                            style: TextStyle(color: Neon.white, fontSize: 13.5, fontWeight: FontWeight.w700),
-                                          ),
-                                          if (rule.neighborhood != null && rule.neighborhood!.trim().isNotEmpty)
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                                              decoration: BoxDecoration(
-                                                color: Neon.cyan.withValues(alpha: 0.15),
-                                                borderRadius: BorderRadius.circular(4),
-                                                border: Border.all(color: Neon.cyan),
-                                              ),
-                                              child: Text(
-                                                '& ${rule.neighborhood!.trim()}',
-                                                style: TextStyle(color: Neon.cyan, fontSize: 10.5, fontWeight: FontWeight.bold),
-                                              ),
-                                            ),
-                                          if (rule.city != null && rule.city!.isNotEmpty)
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xFF15803D).withValues(alpha: 0.25),
-                                                borderRadius: BorderRadius.circular(4),
-                                                border: Border.all(color: Neon.okGreen),
-                                              ),
-                                              child: Text(
-                                                '& ${rule.city}',
-                                                style: TextStyle(color: Neon.okGreen, fontSize: 10.5, fontWeight: FontWeight.bold),
-                                              ),
-                                            ),
-                                          if (rule.matchType == 'exact')
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                                              decoration: BoxDecoration(
-                                                color: Neon.purpleDeep.withValues(alpha: 0.25),
-                                                borderRadius: BorderRadius.circular(4),
-                                                border: Border.all(color: Neon.lilac),
-                                              ),
-                                              child: Text(
-                                                'Exato',
-                                                style: TextStyle(color: Neon.lilac, fontSize: 10.5, fontWeight: FontWeight.bold),
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 2),
-                                      if (!hasCondition)
-                                        Text(
-                                          'Bloqueado em toda a rua (todos os números)',
-                                          style: TextStyle(color: Neon.textDim, fontSize: 11),
-                                        )
-                                      else
-                                        Text(
-                                          'Bloqueado se nº ${rule.operator} ${rule.number}',
-                                          style: TextStyle(color: Neon.cyan, fontSize: 11, fontWeight: FontWeight.bold),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                                IconButton(
-                                  icon: Icon(Icons.tune, size: 18, color: Neon.lilac),
-                                  tooltip: 'Configurar logradouro e números',
-                                  onPressed: () => _openRuleConfigDialog(rule),
-                                ),
-                                IconButton(
-                                  icon: Icon(Icons.delete_outline, size: 18, color: Neon.red),
-                                  tooltip: 'Remover logradouro',
-                                  onPressed: () {
-                                    setState(() => currentMap.rules.remove(rule));
-                                    _saveMaps();
-                                  },
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      );
-                    }).toList(),
-                  ),
+                  Column(children: [for (final rule in currentMap.rules) _ruleTile(currentMap, rule)]),
                 const SizedBox(height: 18),
 
                 // --- SIMULADOR DE TESTE DE ENDEREÇO ---
@@ -2182,77 +2110,68 @@ class _MapsScreenState extends State<MapsScreen> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Alternador de Modo Desenhar
-                  InkWell(
-                    onTap: () => setState(() => _isDrawingMode = !_isDrawingMode),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: _isDrawingMode ? const Color(0xFF15803D) : Colors.transparent,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(_isDrawingMode ? Icons.edit : Icons.pan_tool, color: Neon.white, size: 16),
-                          const SizedBox(width: 4),
-                          Text(
-                            _isDrawingMode ? 'Desenhar: ON' : 'Mover',
-                            style: TextStyle(color: Neon.white, fontSize: 11, fontWeight: FontWeight.bold),
-                          ),
-                        ],
+                  // Alternador de Modo Desenhar (em tela estreita, só o ícone: a barra precisa caber em 320 px)
+                  Tooltip(
+                    message: _isDrawingMode ? 'Desenhar: toque no mapa marca ponto' : 'Mover: toque no mapa não marca',
+                    child: InkWell(
+                      onTap: () => setState(() => _isDrawingMode = !_isDrawingMode),
+                      borderRadius: BorderRadius.circular(Radii.sm),
+                      child: Container(
+                        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: _isDrawingMode ? Neon.okGreen : Colors.transparent,
+                          borderRadius: BorderRadius.circular(Radii.sm),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(_isDrawingMode ? Icons.edit : Icons.pan_tool, color: Neon.white, size: 18),
+                            if (MediaQuery.sizeOf(context).width >= 400) ...[
+                              const SizedBox(width: 4),
+                              Text(_isDrawingMode ? 'Desenhar' : 'Mover',
+                                  style: AppText.caption.copyWith(color: Neon.white, fontWeight: FontWeight.w700)),
+                            ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 6),
 
-                  // Desfazer Último Ponto
+                  // Desfazer último ponto e limpar contorno
                   if (currentMap.polygonPoints.isNotEmpty) ...[
-                    IconButton(
-                      icon: Icon(Icons.undo, color: Neon.white70, size: 18),
+                    const SizedBox(width: 8),
+                    _mapToolButton(
+                      icon: Icons.undo,
+                      color: Neon.white70,
                       tooltip: 'Desfazer último ponto',
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
                       onPressed: () {
                         setState(() => currentMap.polygonPoints.removeLast());
                         _saveMaps();
                       },
                     ),
-                    IconButton(
-                      icon: Icon(Icons.delete_outline, color: Neon.red, size: 18),
+                    const SizedBox(width: 8),
+                    _mapToolButton(
+                      icon: Icons.delete_outline,
+                      color: Neon.red,
                       tooltip: 'Limpar contorno',
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                      onPressed: () {
-                        setState(() => currentMap.polygonPoints.clear());
-                        _saveMaps();
-                      },
+                      onPressed: () => _clearContour(currentMap),
                     ),
                   ],
-
-                  // Centralizar
-                  IconButton(
-                    icon: Icon(Icons.my_location, color: Neon.cyan, size: 18),
+                  const SizedBox(width: 8),
+                  _mapToolButton(
+                    icon: Icons.my_location,
+                    color: Neon.cyan,
                     tooltip: 'Centralizar contorno',
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                    onPressed: () {
-                      _mapController.move(mapCenter, 15.0);
-                    },
+                    onPressed: () => _mapController.move(mapCenter, 15.0),
                   ),
-
-                  // Alternar Tela Cheia
-                  IconButton(
-                    icon: Icon(
-                      isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-                      color: Neon.lilac,
-                      size: 20,
-                    ),
+                  const SizedBox(width: 8),
+                  _mapToolButton(
+                    icon: isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                    color: Neon.lilac,
                     tooltip: isFullscreen ? 'Voltar à janela' : 'Tela cheia',
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                    onPressed: () {
-                      setState(() => _isFullscreen = !isFullscreen);
-                    },
+                    onPressed: () => setState(() => _isFullscreen = !isFullscreen),
                   ),
                 ],
               ),
@@ -2261,6 +2180,36 @@ class _MapsScreenState extends State<MapsScreen> {
         ],
       ),
     );
+  }
+
+  /// Botão da barra do mapa: 44 × 44 (antes 30 × 30, lado a lado — "Limpar contorno" a um toque errado de distância).
+  Widget _mapToolButton({required IconData icon, required Color color, required String tooltip, required VoidCallback onPressed}) =>
+      IconButton(
+        icon: Icon(icon, color: color, size: 20),
+        tooltip: tooltip,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+        onPressed: onPressed,
+      );
+
+  /// Limpa o contorno com "Desfazer" (20/12: limpar não tinha volta e o contorno ia assim ao outro aparelho).
+  void _clearContour(ZoneMap map) {
+    final before = List<LatLng>.of(map.polygonPoints);
+    setState(() => map.polygonPoints.clear());
+    _saveMaps();
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(
+      content: Text('Contorno de "${map.name}" apagado'),
+      action: SnackBarAction(
+        label: 'Desfazer',
+        onPressed: () {
+          if (!mounted || map.polygonPoints.isNotEmpty) return;
+          setState(() => map.polygonPoints.addAll(before));
+          _saveMaps();
+        },
+      ),
+    ));
   }
 
   Widget _mapTabChip({

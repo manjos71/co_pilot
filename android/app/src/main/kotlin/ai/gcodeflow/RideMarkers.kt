@@ -101,9 +101,23 @@ object RideMarkers {
     private const val PIN_99 = "Digite o PIN"
     /** 99: tela de avaliação logo depois do fim ("Como foi sua corrida com Isac?", "Avaliar como anônimo"). */
     private const val RATE_99 = "Avaliar como anônimo ou Como foi sua corrida"
+    /**
+     * 99: telas que só existem depois do fim — pedido de avaliação e, nas corridas em dinheiro, a cobrança ("Cobrar do
+     * passageiro", "O passageiro pagou"; 14/12 09:52, a avaliação não veio porque a corrida seguinte já estava aceita).
+     */
+    private const val END_SCREEN_99 = "$RATE_99 ou Cobrar do passageiro ou O passageiro pagou ou Ótima corrida ou Deixe um elogio"
+
+    /** 99 (17/12): telas de avaliação que também só vêm depois do fim ("Ótima corrida!", "Deixe um elogio"). */
+    private val RATE_MORE_99 = listOf("Ótima corrida", "Deixe um elogio")
     private val END_99_ALTS = listOf("Finalizar corrida", "Cobrar pagamento") + CATEGORIES_99.map { "Finalizar $it" }
 
     /**
+     * REGRA DO PADRÃO (14/12, definida pelo motorista): o padrão é o que ele usa e funciona, com tudo o que está a mais e
+     * ainda não foi lido (não atrapalha); nunca se tira do padrão algo que funciona. Só ficaram de fora do inDrive os
+     * três testes que ele trocou por marcarem errado: "Estou aqui" (chegada, não início), "Viagem concluída" por toque
+     * (chegava como o botão seguinte e encerrava no embarque, 10/12 13:21) e "Comentários + Enviar" (já coberto pelo
+     * "Comentários").
+     *
      * Padrão = marcadores ajustados pelo motorista na prática (09/12), com: 99 início quando o botão da espera SOME
      * (11/12; "Cheguei no embarque" e "Iniciar com PIN" aparecem na chegada e marcavam o início cedo), 99 fim quando o
      * botão SOME (aparece antes do fim real e volta a aparecer — fechava a corrida errada) ou pela tela de avaliação,
@@ -119,7 +133,7 @@ object RideMarkers {
             ),
             Stage.FIM to listOf(
                 t(END_99_ALTS.joinToString(" ou "), Zone.INFERIOR, Kind.SOME),
-                t(RATE_99),
+                t(END_SCREEN_99),
             ),
         ),
         "Uber" to mapOf(
@@ -135,8 +149,8 @@ object RideMarkers {
         ),
         "inDrive" to mapOf(
             Stage.ACEITE to listOf(t("Oferecendo sua tarifa", Zone.CENTRO), t("Cancelar viagem", Zone.SUPERIOR)),
-            Stage.INICIO to listOf(t("Estou aqui", Zone.INFERIOR, Kind.TOQUE), t("Aperte o cinto")),
-            Stage.FIM to listOf(t("Viagem concluída", Zone.INFERIOR, Kind.TOQUE), t("Avalie seu passageiro ou Comentários + Enviar")),
+            Stage.INICIO to listOf(t("A viagem começou", Zone.INFERIOR, Kind.TOQUE), t("Aperte o cinto")),
+            Stage.FIM to listOf(t("Avalie seu passageiro", Zone.INFERIOR), t("Comentários", Zone.INFERIOR)),
         ),
     ))
 
@@ -221,10 +235,82 @@ object RideMarkers {
             if (e.isBlank() || normalize(e).contains("contate o passageiro")) set(t, PIN_99, Zone.QUALQUER, Kind.TELA)
         }
         test("99", Stage.FIM, 1)?.let { t ->
-            if (has(t.optString("expr", ""), "Avaliar como anônimo")) set(t, RATE_99, Zone.QUALQUER, Kind.TELA)
+            // Só o "Avaliar como anônimo" antigo; quem já tem "Como foi sua corrida" (e as telas da cobrança, 14/12) fica como está
+            val e = t.optString("expr", "")
+            if (has(e, "Avaliar como anônimo") && !has(e, "Como foi sua corrida")) set(t, RATE_99, Zone.QUALQUER, Kind.TELA)
         }
         return if (changed) o.toString() else null
     }
+
+    /**
+     * Ajuste da 99 combinado em 14/12, só ACRESCENTA (nada que funciona sai): o 2º fim ganha as telas da cobrança em
+     * dinheiro ("Cobrar do passageiro", "O passageiro pagou"). Só no teste que tem "Avaliar como anônimo". Retorna o
+     * JSON novo, ou null se nada mudou. Pura, para teste.
+     */
+    fun migrate1412(json: String?): String? {
+        if (json.isNullOrBlank()) return null // sem marcadores salvos: vale o padrão (já atualizado)
+        val o = try { JSONObject(json) } catch (_: Exception) { return null }
+        val t = o.optJSONObject("99")?.optJSONArray(Stage.FIM.key)?.optJSONObject(1) ?: return null
+        fun alts(e: String) = e.trim().split(orRe).map { it.trim() }.filter { it.isNotEmpty() }
+        val cur = alts(t.optString("expr", ""))
+        if (cur.none { normalize(it) == normalize("Avaliar como anônimo") }) return null
+        val missing = listOf("Cobrar do passageiro", "O passageiro pagou").filterNot { a -> cur.any { normalize(it) == normalize(a) } }
+        if (missing.isEmpty()) return null
+        t.put("expr", (cur + missing).joinToString(" ou "))
+        return o.toString()
+    }
+
+    /**
+     * Ajuste da 99 autorizado em 17/12 (P5), só ACRESCENTA: o 2º fim ganha "Ótima corrida" e "Deixe um elogio" (08:02 de
+     * 17/12: a corrida de R$ 12,53 terminou sem o "Finalizar corrida" lido; essas telas vieram às 08:02:03). Só no teste
+     * que já tem a avaliação ("Avaliar como anônimo" ou "Como foi sua corrida"). Retorna o JSON novo, ou null se nada
+     * mudou. Pura, para teste.
+     */
+    fun migrate1712(json: String?): String? {
+        if (json.isNullOrBlank()) return null // sem marcadores salvos: vale o padrão (já atualizado)
+        val o = try { JSONObject(json) } catch (_: Exception) { return null }
+        val t = o.optJSONObject("99")?.optJSONArray(Stage.FIM.key)?.optJSONObject(1) ?: return null
+        fun alts(e: String) = e.trim().split(orRe).map { it.trim() }.filter { it.isNotEmpty() }
+        val cur = alts(t.optString("expr", ""))
+        fun has(a: String) = cur.any { normalize(it) == normalize(a) }
+        if (!has("Avaliar como anônimo") && !has("Como foi sua corrida")) return null
+        val missing = RATE_MORE_99.filterNot { has(it) }
+        if (missing.isEmpty()) return null
+        t.put("expr", (cur + missing).joinToString(" ou "))
+        return o.toString()
+    }
+
+    /**
+     * 99 (17/12, P4): telas que só vêm DEPOIS do fim e que encerram a corrida INICIADA que ficou aberta — a pesquisa
+     * "Gostou das informações no mapa desta corrida?" (16/12 15:25:00, 8 s depois do fim; 17/12 06:50:43, com o fim
+     * perdido) e o valor final "Valor da corrida | +R$ 12,53" (só com o "+", que o marcador não distingue: o histórico de
+     * corridas da 99 também mostra o valor). Retorna o que foi reconhecido, ou null. Pura, para teste.
+     */
+    fun endScreen99(texts: List<String>): String? {
+        val lines = texts.map { it.trim() }
+        val j = normalize(lines.joinToString(" | "))
+        if (j.contains("gostou das informacoes no mapa")) return "pesquisa \"Gostou das informações no mapa\""
+        val v = lines.indexOfFirst { normalize(it).contains("valor da corrida") }
+        if (v >= 0 && lines.drop(v).take(4).any { plusMoneyRe.containsMatchIn(it) }) return "\"Valor da corrida\" +R$"
+        return null
+    }
+
+    private val plusMoneyRe = Regex("""^\+\s*R\$\s*\d""")
+
+    /**
+     * 99 (17/12, P6): o quadro com "Buscando" ainda mostra a oferta (valor e R$/km, nº de corridas, tarifa, perfil) ou o
+     * "Carregando…" do aceite? Então é a transição do aceite, não a volta à busca (14:05:18: "R$7.50 … Carregando.. …
+     * Buscando" fez a oferta de R$ 7,50 parecer dispensada). Pura, para teste.
+     */
+    fun offerStillOnScreen99(texts: List<String>): Boolean {
+        val j = texts.joinToString(" | ").lowercase()
+        if (j.contains("carregando")) return true
+        if (!offerPriceRe.containsMatchIn(j)) return false
+        return j.contains("/km") || offerTripsRe.containsMatchIn(j) || j.contains("tarifa base") || j.contains("perfil ")
+    }
+
+    private val offerPriceRe = Regex("""r\$\s*\d{1,3}[.,]\d{2}""")
+    private val offerTripsRe = Regex("""\d\s*corridas""")
 
     val DEFAULT_JSON: String = DEFAULTS.toJson()
 
@@ -363,6 +449,48 @@ object RideMarkers {
         "aguardando passageiro", "cheguei no", "chegue antes", "cancel", "buscando", "conectar", "solicita",
     )
 
+    /**
+     * 99: a tela é com certeza de ANTES do início — a ida ("Chegue antes de", com o "Cheque" do OCR; "Cheguei no
+     * embarque") ou a espera no embarque ("Iniciar corrida", PIN, contagem da espera). Só nela o topo da navegação é o
+     * embarque: a navegação sem nada disso pode ser a viagem já começada, com o DESTINO no topo (14/12 07:48:33, o
+     * destino virou o embarque 30 ms antes do início ser registrado). Pura, para teste.
+     */
+    fun before99Start(texts: List<String>): Boolean {
+        val j = texts.joinToString(" | ").lowercase()
+        return BEFORE_START_99.any { j.contains(it) }
+    }
+
+    private val BEFORE_START_99 = listOf(
+        "chegue antes", "cheque antes", "cheguei no embarque", "iniciar corrida", "iniciar com pin", "digite o pin",
+        "aguarde", "passaremos a cobrar", "taxa de espera", "aguardando passageiro",
+    )
+
+    /**
+     * 99: telas que só existem DEPOIS do fim — a cobrança em dinheiro ("Cobrar do passageiro", "O passageiro pagou",
+     * "Receba em dinheiro ou Pix") e o pedido de avaliação ("Como foi sua corrida com…", "Avaliar como anônimo",
+     * "Ótima corrida!"). Com uma delas, o botão de fim visto num quadro só já vale ([GoneTracker.observe] strong; 14/12
+     * 09:52). "Seus ganhos" sozinho não serve (está nos detalhes de corridas antigas e nas regras de campanha), nem
+     * "Agradecemos" (resposta a qualquer pesquisa). Pura, para teste.
+     */
+    /**
+     * Como a etapa foi vista, gravado no card: o marcador e o texto que ele reconheceu ('marcador 1º: "Cobrar
+     * pagamento"'). Sem texto, só o marcador. Pura, para teste.
+     */
+    fun via(idx: Int, text: String?): String {
+        val t = text?.replace(Regex("\\s+"), " ")?.trim()?.take(40)
+        return if (t.isNullOrEmpty()) "marcador ${idx + 1}º" else "marcador ${idx + 1}º: \"$t\""
+    }
+
+    fun after99End(texts: List<String>): Boolean {
+        val j = texts.joinToString(" | ").lowercase()
+        return AFTER_END_99.any { j.contains(it) } || texts.any { OfferParser.isPassengerRatingRequest(it) }
+    }
+
+    private val AFTER_END_99 = listOf(
+        "cobrar do passageiro", "o passageiro pagou", "receba em dinheiro", "ótima corrida", "otima corrida",
+        "avaliar como anônimo", "avaliar como anonimo", "deixe um elogio",
+    )
+
     /** "Aparece na tela": marca só quando o texto surge (não visto nos últimos [holdMs]); a mesma tela parada não repete. */
     class Edge(private val holdMs: Long = 30_000L) {
         private val last = HashMap<String, Long>()
@@ -379,7 +507,10 @@ object RideMarkers {
      * confirma: [known] = a tela atual é um estado conhecido (true confirma, false espera); null = sem regra de estado,
      * confirma com 2 leituras seguidas sem o texto, a 1 s ou mais uma da outra. Visto há mais de [maxAgeMs]: esquece.
      * [minSeen]: leituras mínimas com o texto — um quadro solto não é o botão (11/12 08:44: o aviso "Corrida em
-     * dinheiro · Cobrar pagamento" piscou no aceite e encerrou a corrida que mal tinha começado).
+     * dinheiro · Cobrar pagamento" piscou no aceite e encerrou a corrida que mal tinha começado). [strong]: a tela
+     * conhecida só existe depois do que sumiu (99: cobrança em dinheiro, avaliação) — aí um quadro basta (14/12 09:52:
+     * "Cobrar pagamento" lido uma vez, 3 s antes de "Cobrar do passageiro"; o fim só veio 7 min depois, no início da
+     * corrida seguinte).
      */
     class GoneTracker(private val maxAgeMs: Long = 3 * 60_000L, private val minSeen: Int = 2) {
         private var seenAt = -1L
@@ -387,7 +518,7 @@ object RideMarkers {
         private var seenCount = 0
 
         @Synchronized
-        fun observe(present: Boolean, now: Long, known: Boolean? = null): Long? {
+        fun observe(present: Boolean, now: Long, known: Boolean? = null, strong: Boolean = false): Long? {
             if (present) { seenAt = now; seenCount++; firstAbsentAt = -1L; return null }
             val s = seenAt
             if (s < 0L) return null
@@ -399,7 +530,7 @@ object RideMarkers {
                 null -> now - firstAbsentAt >= 1_000L
             }
             if (!confirmed) return null
-            val enough = seenCount >= minSeen
+            val enough = seenCount >= minSeen || (strong && known == true)
             reset()
             return if (enough) s else null
         }

@@ -60,7 +60,9 @@ class Campaign99Test {
         assertEquals(1, p.phaseIdx)      // 8 na fase 1, 2 na fase 2
         assertEquals(2, p.inPhase)
         assertEquals(3, p.phaseRides)
-        assertEquals(8 * 0.7 + 2 * 2.0, p.bonus, 1e-9)
+        // Só a fase 1 foi cumprida: as 2 corridas da fase 2 ficam "a receber se cumprir", fora do bônus
+        assertEquals(8 * 0.7, p.bonus, 1e-9)
+        assertEquals(2 * 2.0, p.pendingBonus, 1e-9)
         assertEquals(20.0, p.nextPct!!, 0.0)
         // Próxima oferta R$ 15 (sem dinâmica) na fase 2: +R$ 3,00
         val (pct, b) = Campaign99.nextBonus(cfg, p, 15.0, 1.0)!!
@@ -109,6 +111,25 @@ class Campaign99Test {
         assertEquals(13 * 60, back.startMin); assertEquals(15 * 60, back.endMin)
         // Sem horário salvo (campanha antiga): o dia todo
         assertEquals(0, Campaign99.parse("{\"day\":\"2026-12-11\",\"phases\":[{\"rides\":2,\"pct\":5}]}")!!.startMin)
+    }
+
+    @Test
+    fun faseNaoCumpridaNaoRendeBonus() {
+        // 15/12 (Multiplica 99, fases 6/4/4 a 18/42/73%): 6 + 4 corridas cumpriram as fases 1 e 2; a fase 3 teve 2 de 4
+        // e não pagou nada. O bônus é só das fases 1 e 2; o das 2 corridas da fase 3 fica "se cumprir".
+        val c = cfg.copy(phases = listOf(Campaign99.Phase(6, 18.0), Campaign99.Phase(4, 42.0), Campaign99.Phase(4, 73.0)))
+        val arr = JSONArray()
+        for (i in 11 downTo 0) arr.put(ride(min(i * 15), 10.0))
+        val p = Campaign99.progress(c, arr, min(200))
+        assertEquals(12, p.done)
+        assertEquals(2, p.phaseIdx)
+        assertEquals(6 * 1.8 + 4 * 4.2, p.bonus, 1e-9)
+        assertEquals(2 * 7.3, p.pendingBonus, 1e-9)
+        // Cumprida a fase 3, ela entra no bônus
+        arr.put(ride(min(-30), 10.0)).put(ride(min(-45), 10.0))
+        val done = Campaign99.progress(c, arr, min(200))
+        assertEquals(6 * 1.8 + 4 * 4.2 + 4 * 7.3, done.bonus, 1e-9)
+        assertEquals(0.0, done.pendingBonus, 1e-9)
     }
 
     @Test

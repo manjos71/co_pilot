@@ -35,6 +35,9 @@ class MainActivity : FlutterActivity() {
         // Ajuste dos marcadores de 09/12 (uma vez): antes de a tela do Semáforo ler as configurações
         try { store.migrateRideMarkers1570() } catch (_: Exception) {}
         try { store.migrateRideMarkers1112() } catch (_: Exception) {}
+        try { store.migrateRideMarkers1412() } catch (_: Exception) {}
+        try { store.migrateRideMarkers1712() } catch (_: Exception) {}
+        try { store.migrateFuelCost1912() } catch (_: Exception) {}
         try { store.fixHistory1012() } catch (_: Exception) {}
         try { store.fixHistory1012b() } catch (_: Exception) {}
         try { store.fixHistory1012c() } catch (_: Exception) {}
@@ -305,8 +308,32 @@ class MainActivity : FlutterActivity() {
                 "odometerLog" -> result.success(store.odometerReadings())
                 "addOdometer" -> {
                     val km = call.argument<Double>("km")
-                    if (km == null || km <= 0.0) result.error("ARG", "km", null)
-                    else { store.addOdometer(km, call.argument<Number>("at")?.toLong()); result.success(store.odometerReadings()) }
+                    // "start": odômetro no início da sessão (pode ser 0); "end" (padrão): no fim
+                    val kind = call.argument<String>("kind")?.takeIf { it == "start" } ?: "end"
+                    if (km == null || km < 0.0 || (kind == "end" && km <= 0.0)) result.error("ARG", "km", null)
+                    else { store.addOdometer(km, call.argument<Number>("at")?.toLong(), kind); result.success(store.odometerReadings()) }
+                }
+                // Corrida em andamento no Início: hora de chegada do Waze (deste aparelho ou do outro)
+                "navEta" -> result.success(NavEta.current()?.toMap())
+                "navEtaAccess" -> result.success(NavEta.accessGranted(this))
+                "openNavEtaAccess" -> result.success(NavEta.openAccess(this))
+                "routeDistance" -> {
+                    // Km de carro entre o embarque e o destino do card (18/12): Geocoder + rota do OpenStreetMap
+                    val from = call.argument<String>("from").orEmpty()
+                    val to = call.argument<String>("to").orEmpty()
+                    Thread {
+                        val r: Map<String, Any> = try {
+                            val x = RouteDistance.compute(this, from, to)
+                            DiagLog.log("ROTA", "${x.km} km (~${x.min} min) de \"${x.from.label}\" até \"${x.to.label}\"")
+                            mapOf("ok" to true, "km" to x.km, "min" to x.min, "from" to x.from.label, "to" to x.to.label)
+                        } catch (e: RouteDistance.Failure) {
+                            DiagLog.log("ROTA", "sem rota (${e.code}): ${e.message}")
+                            mapOf("ok" to false, "code" to e.code, "message" to (e.message ?: ""))
+                        } catch (e: Exception) {
+                            mapOf("ok" to false, "code" to "error", "message" to "Não foi possível calcular a rota agora.")
+                        }
+                        runOnUiThread { result.success(r) }
+                    }.start()
                 }
                 "deleteOdometer" -> {
                     val id = call.argument<Number>("id")?.toLong()
@@ -331,6 +358,12 @@ class MainActivity : FlutterActivity() {
                     if (id == null) result.error("ARG", "id", null)
                     else { store.deleteFuelEntry(id, call.argument<Boolean>("deleted") ?: true); result.success(store.fuelLogStatus()) }
                 }
+                "riskPending" -> result.success(store.riskPending().map { e ->
+                    mapOf("id" to e.optString("id"), "street" to e.optString("street"), "city" to e.optString("city"),
+                        "bairro" to e.optString("bairro"), "mapName" to e.optString("mapName"), "example" to e.optString("example"),
+                        "seen" to e.optInt("seen", 1), "lastAt" to e.optLong("lastAt"))
+                })
+                "riskDecide" -> result.success(store.decideRisk(call.argument<String>("id") ?: "", call.argument<Boolean>("approve") == true))
                 "campaign99" -> result.success(store.campaign99Status())
                 "inDriveCampaign" -> result.success(store.inDriveCampaignStatus())
                 "uberMissions" -> result.success(store.uberMissionsStatus())
@@ -357,6 +390,11 @@ class MainActivity : FlutterActivity() {
                     val v = call.argument<Double>("amount")
                     if (v == null || v <= 0.0) result.error("ARG", "amount", null)
                     else { store.addInDriveRecharge(v); result.success(store.inDriveWalletStatus()) }
+                }
+                "setInDriveBonus" -> {
+                    val v = call.argument<Double>("amount")
+                    if (v == null || v < 0.0) result.error("ARG", "amount", null)
+                    else { store.setInDriveBonus(v); result.success(store.inDriveWalletStatus()) }
                 }
 
                 "rideMarkerDefaults" -> result.success(RideMarkers.DEFAULT_JSON)
@@ -434,6 +472,13 @@ class MainActivity : FlutterActivity() {
                     DiagLog.init(this)
                     DiagLog.log(call.argument<String>("tag") ?: "APP", (call.argument<String>("message") ?: "").replace("\n", " ⏎ "))
                     result.success(null)
+                }
+
+                "speakTest" -> {
+                    VoiceAlerts.speak(this, null, VoiceAlerts.offerText(1))
+                    VoiceAlerts.speak(this, null, VoiceAlerts.startText(1))
+                    VoiceAlerts.speak(this, null, RiskRecheck.spokenText(listOf(RiskRecheck.Leg("destino", "", "Rua Quarenta e Três"))))
+                    result.success(true)
                 }
 
                 "shareImage" -> {
@@ -605,6 +650,13 @@ class MainActivity : FlutterActivity() {
                     result.success(mapOf("success" to true))
                 }
 
+                "earningsArchive" -> {
+                    Thread {
+                        val h = try { store.earningsArchive() } catch (_: Exception) { emptyList() }
+                        runOnUiThread { result.success(h) }
+                    }.start()
+                }
+
                 "getHistory" -> {
                     // Leitura/conversão do histórico (até 200 itens) fora da main thread: travava a UI ~1,2s
                     Thread {
@@ -690,10 +742,10 @@ class MainActivity : FlutterActivity() {
                 }
 
                 "clearHistory" -> {
-                    val n = try { org.json.JSONArray(store.getHistoryRawJson()).length() } catch (_: Exception) { -1 }
-                    store.clearHistory()
-                    DiagLog.log("HISTORICO", "histórico APAGADO pelo botão da lixeira (confirmado): $n card(s)")
-                    result.success(null)
+                    val n = store.clearHistory()
+                    DiagLog.log("HISTORICO", "histórico APAGADO pelo \"Limpar histórico\" (confirmado): $n card(s), " +
+                        "marcados como excluídos para o outro aparelho apagar também")
+                    result.success(n)
                 }
 
                 "syncHistory" -> {

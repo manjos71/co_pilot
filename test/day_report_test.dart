@@ -348,6 +348,23 @@ void main() {
       expect(r.platformSummary(), contains('lucro R\$ -40,00'));
     });
 
+    test('sessão que vira a meia-noite: o fim dela é do dia em que começou, não do seguinte', () {
+      final h = [
+        ride('99', 30, at(23, 30), acc: at(23, 30), start: at(23, 35), end: at(24, 6)), // acaba 00:06 do dia 18
+        ride('99', 30, at(24, 40), acc: at(24, 40), start: at(24, 45), end: at(25, 0)), // dia 18
+      ];
+      DayReport.odometer = [OdometerReading(at(24, 6), 75.5)];
+      final ontem = DayReport.build(h, day: DateTime(2026, 11, 17), now: DateTime(2026, 11, 18, 6));
+      expect(ontem.odoSessions.last.end?.km, 75.5);
+      expect(ontem.odoKm, 75.5);
+      final hoje = DayReport.build(h, day: DateTime(2026, 11, 18), now: DateTime(2026, 11, 18, 6));
+      expect(hoje.odoSessions.single.end, isNull);
+      // A 1ª sessão do dia seguinte continua de onde o odômetro parou
+      expect(hoje.odoInitial, 75.5);
+      DayReport.odometer = [...DayReport.odometer, OdometerReading(at(25, 0), 90)];
+      expect(DayReport.build(h, day: DateTime(2026, 11, 18), now: DateTime(2026, 11, 18, 6)).odoKm, closeTo(14.5, 0.001));
+    });
+
     test('zerou de novo no mesmo dia (segundo turno): soma os dois turnos', () {
       DayReport.odometer = [
         OdometerReading(DateTime(2026, 11, 17, 11).millisecondsSinceEpoch, 120), // fim do 1º turno

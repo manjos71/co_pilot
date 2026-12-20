@@ -39,7 +39,7 @@ void main() {
     });
 
     test('acha pelo que tem dentro da subpágina', () {
-      expect(find('waze'), ['Modo de trabalho e GPS']);
+      expect(find('waze'), ['Modo de trabalho e GPS', 'Hora de chegada do Waze']);
       expect(find('camera'), ['Prints e vídeo do interior']);
       expect(find('drive'), ['Backup e restauração']);
     });

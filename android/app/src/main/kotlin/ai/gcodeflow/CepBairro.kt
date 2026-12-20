@@ -121,7 +121,7 @@ object CepBairro {
         "viaduto", "passagem")
 
     /** Mesmo logradouro: mesmo tipo (Rua ≠ Avenida: "Rua Guarulhos" não é a "Avenida Guarulhos") e mesmo nome. */
-    private fun sameStreet(a: String, b: String): Boolean {
+    fun sameStreet(a: String, b: String): Boolean {
         val x = norm(a).split(" "); val y = norm(b).split(" ")
         val tx = x.firstOrNull()?.takeIf { it in typeWords }; val ty = y.firstOrNull()?.takeIf { it in typeWords }
         if (tx != null && ty != null && tx != ty) return false
@@ -167,7 +167,7 @@ object CepBairro {
     }
 
     /** "Jardim São Luís (Zona Norte)" → "Jardim São Luís" (a zona vai depois, pelo CEP). */
-    private fun withoutZone(b: String) = b.replace(Regex("""\s*\((?:zona\s+\w+|centro)\)\s*$""", RegexOption.IGNORE_CASE), "").trim()
+    fun withoutZone(b: String) = b.replace(Regex("""\s*\((?:zona\s+\w+|centro)\)\s*$""", RegexOption.IGNORE_CASE), "").trim()
 
     /** O bairro dos Correios já aparece no endereço da plataforma? ("Jd Tranquilidade" ≈ "Jardim Tranqüilidade"). */
     fun shownByPlatform(address: String, bairro: String): Boolean {
@@ -332,12 +332,18 @@ object CepBairro {
      * Card do histórico: consulta (fila própria, não segura o serviço) e grava no card da oferta o bairro dos Correios do
      * embarque e do destino ([Store.setCorreiosBairros]).
      */
-    fun saveToCard(ctx: Context, store: Store, source: String, pickupAddr: String?, dropAddr: String?, onSaved: (String) -> Unit = {}) {
+    fun saveToCard(ctx: Context, store: Store, source: String, pickupAddr: String?, dropAddr: String?,
+                   onRisk: (List<RiskLearn.Plan>) -> Unit = {}, onSaved: (String) -> Unit = {}) {
         if (pickupAddr.isNullOrBlank() && dropAddr.isNullOrBlank()) return
         executor.execute {
             try {
                 val p = lookup(ctx, pickupAddr)
                 val d = lookup(ctx, dropAddr)
+                // Rua fora do mapa de risco num bairro do mapa: entra no mapa e a tarja já fica roxa ([RiskLearn])
+                try {
+                    val learned = store.riskFromLookup(pickupAddr, p, dropAddr, d)
+                    if (learned.isNotEmpty()) onRisk(learned)
+                } catch (_: Exception) {}
                 val pt = text(pickupAddr, p)
                 val dt = text(dropAddr, d)
                 if (pt == null && dt == null) return@execute

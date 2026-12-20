@@ -9,6 +9,7 @@ import 'manual_entry_screen.dart';
 import 'trip_import.dart';
 import '../widgets/app_sheet.dart';
 import '../widgets/platform_tabs.dart';
+import 'history_display.dart';
 import 'history_filters.dart';
 import '../widgets/ui_states.dart';
 
@@ -37,6 +38,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   List<OfferRecord> _all = const [];
   final Set<String> _selectedPlatforms = {}; // vazio = todos os apps
   final Set<String> _selectedStatuses = {}; // vazio = todos os status
+  HistoryDateFilter? _dateFilter; // null = todas as datas
   String _version = ''; // ex.: v1.5.1 (121) — ao lado do título
   Timer? _timer;
   // Seleção para excluir em lote: "time" dos cards marcados (sobrevive à atualização automática de 4 s)
@@ -56,6 +58,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     Native.uiFlag(_hintFlag).then((seen) {
       if (mounted && !seen) setState(() => _hintSeen = false);
     });
+    _loadDisplay();
     Native.getAppVersion().then((v) {
       if (mounted)
         setState(() => _version = (v['versionDisplay'] ?? '').toString());
@@ -70,6 +73,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   void dispose() {
     _timer?.cancel();
     _filterRev.dispose();
+    _displayRev.dispose();
     super.dispose();
   }
 
@@ -371,6 +375,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
             onLongPress: _selecting ? null : () => _showItemOptions(o))
         : OfferTile(
             offer: o,
+            showAddresses: _display.addresses,
+            showMarkers: _display.markers,
+            showDetails: _display.details,
             campaignTag: _idc?.tagFor(o.time) ?? _um?.tagFor(o.time),
             onLongPress: _selecting ? null : () => _showItemOptions(o));
     if (!_selecting) return tile;
@@ -431,64 +438,110 @@ class _HistoryScreenState extends State<HistoryScreen> {
     }
   }
 
-  /// Apaga o histórico inteiro só depois de confirmar (o botão fica ao lado do de sincronizar: um toque errado
-  /// apagava tudo sem aviso).
+  /// "Limpar histórico": apaga todos os cards neste aparelho e no outro (cada card vai como exclusão pela
+  /// sincronização em tempo real). Irreversível nos dois: antes, oferece o backup do histórico.
   Future<void> _clear() async {
+    final n = _items.length;
+    final choice = await showActionSheet<String>(
+      context,
+      title: 'Apagar todo o histórico?',
+      subtitle: 'Apaga as $n corridas neste aparelho e no outro. Não pode ser desfeito.',
+      actions: const [
+        SheetAction(
+          value: 'backup',
+          label: 'Fazer backup e apagar',
+          subtitle: 'Guarda uma cópia antes de apagar',
+          icon: Icons.cloud_upload_rounded,
+        ),
+        SheetAction(
+          value: 'clear',
+          label: 'Apagar sem backup',
+          subtitle: 'Neste aparelho e no outro',
+          icon: Icons.delete_forever_rounded,
+          destructive: true,
+        ),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'backup') {
+      final b = await _runHistoryBackup(failSuffix: ' Nada foi apagado.');
+      if (!mounted || b == _BackupResult.failed) return;
+      // Pelo menu de compartilhar não dá para saber se a cópia foi guardada: confirma antes de apagar
+      if (b == _BackupResult.shared && !await _confirmClearAfterShare(n)) return;
+    }
+    final gone = await Native.clearHistory();
+    await _load();
+    if (!mounted) return;
+    _snack('Histórico apagado: $gone corrida(s). O outro aparelho apaga as mesmas assim que receber.');
+  }
+
+  /// Depois do menu de compartilhar: a cópia foi guardada? Só então apaga.
+  Future<bool> _confirmClearAfterShare(int n) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: Neon.surface,
-        title: Text('Apagar TODO o histórico?',
-            style: TextStyle(color: Neon.red, fontWeight: FontWeight.bold)),
-        content: Text(
-          'Isso apaga as ${_items.length} corridas deste aparelho, de todos os dias, e não pode ser desfeito.\n\n'
-          'O outro aparelho recebe as mudanças sozinho, em tempo real: não precisa apagar para sincronizar.',
-          style: TextStyle(color: Neon.white),
-        ),
+        title: const Text('Apagar agora?'),
+        content: Text('Depois de guardar a cópia, apague as $n corridas neste aparelho e no outro.'),
         actions: [
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('CANCELAR'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text('APAGAR TUDO', style: TextStyle(color: Neon.red)),
+            child: Text('Apagar tudo', style: TextStyle(color: Neon.red)),
           ),
         ],
       ),
     );
-    if (ok != true) return;
-    await Native.clearHistory();
-    await _load();
+    return ok == true;
+  }
+
+  /// "Sem internet" + " Nada foi apagado." → "Sem internet. Nada foi apagado."
+  static String _withSuffix(String m, String suffix) =>
+      suffix.isEmpty ? m : '${RegExp(r'[.!?]$').hasMatch(m.trim()) ? m.trim() : '${m.trim()}.'}$suffix';
+
+  void _snack(String text, {bool error = false, bool ok = false}) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(text),
+      backgroundColor: error ? Neon.red : (ok ? const Color(0xFF15803D) : null),
+      duration: const Duration(seconds: 5),
+    ));
   }
 
   /// Backup só do histórico: abre o menu de compartilhar ("Salvar no Drive" = sua conta Google).
   /// Restaurar: Configurações → Restaurar backup (o histórico é somado ao atual).
   Future<void> _backupHistory() async {
+    await _runHistoryBackup();
+  }
+
+  /// Faz o backup do histórico: direto na conta Google conectada ([_BackupResult.drive]) ou pelo menu de compartilhar
+  /// ([_BackupResult.shared], arquivo gerado — guardar é com o motorista). Mostra o resultado ([failSuffix] vai no
+  /// fim da mensagem de falha).
+  Future<_BackupResult> _runHistoryBackup({String failSuffix = ''}) async {
+    final n = _items.length;
     // Conta Google conectada (Configurações): vai direto para a pasta do Amigão no Drive
     if (await Native.googleEmail() != null) {
       final r = await Native.driveBackup('historico');
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(r['success'] == true
-            ? '✓ Backup do histórico (${_items.length} cards) salvo na sua conta Google.'
-            : (r['message']?.toString() ?? 'Falha ao salvar no Google Drive.')),
-        backgroundColor:
-            r['success'] == true ? const Color(0xFF15803D) : Neon.red,
-        duration: const Duration(seconds: 5),
-      ));
-      return;
+      if (!mounted) return _BackupResult.failed;
+      final ok = r['success'] == true;
+      _snack(
+        ok
+            ? '✓ Backup do histórico ($n cards) salvo na sua conta Google.'
+            : _withSuffix(r['message']?.toString() ?? 'Falha ao salvar no Google Drive.', failSuffix),
+        error: !ok,
+        ok: ok,
+      );
+      return ok ? _BackupResult.drive : _BackupResult.failed;
     }
     final res = await Native.exportBackup(kind: 'historico');
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(res['success'] == true
-          ? '✓ Backup do histórico (${_items.length} cards) gerado. Escolha "Salvar no Drive" para guardar na sua conta Google.'
-          : (res['message']?.toString() ?? 'Erro ao gerar o backup.')),
-      backgroundColor:
-          res['success'] == true ? const Color(0xFF15803D) : Neon.red,
-      duration: const Duration(seconds: 5),
-    ));
+    if (!mounted) return _BackupResult.failed;
+    final ok = res['success'] == true;
+    _snack(
+      ok
+          ? '✓ Backup do histórico ($n cards) gerado. Escolha "Salvar no Drive" para guardar na sua conta Google.'
+          : _withSuffix(res['message']?.toString() ?? 'Erro ao gerar o backup.', failSuffix),
+      error: !ok,
+      ok: ok,
+    );
+    return ok ? _BackupResult.shared : _BackupResult.failed;
   }
 
   bool _matchesPlatform(OfferRecord o) {
@@ -537,19 +590,21 @@ class _HistoryScreenState extends State<HistoryScreen> {
     }
   }
 
-  int _countPlatform(String id) =>
-      _items.where((o) => o.source.toLowerCase() == id.toLowerCase()).length;
+  bool _matchesDate(OfferRecord o) => _dateFilter == null || _dateFilter!.contains(o.time);
 
-  // Contador de status considerando as plataformas selecionadas
+  int _countPlatform(String id) =>
+      _items.where((o) => _matchesDate(o) && o.source.toLowerCase() == id.toLowerCase()).length;
+
+  // Contador de status considerando as plataformas e a data selecionadas
   int _countForStatus(String statusId) {
-    final base = _items.where(_matchesPlatform);
+    final base = _items.where((o) => _matchesPlatform(o) && _matchesDate(o));
     if (statusId == 'all') return base.length;
     return base.where((o) => _matchesStatus(o, statusId)).length;
   }
 
   List<OfferRecord> get _filteredItems {
     return _items.where((o) {
-      final matchPlatform = _matchesPlatform(o);
+      final matchPlatform = _matchesPlatform(o) && _matchesDate(o);
       final matchStatus = _selectedStatuses.isEmpty ||
           _selectedStatuses.any((s) => _matchesStatus(o, s));
       return matchPlatform && matchStatus;
@@ -576,7 +631,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         if (id != null) _selectedPlatforms.add(id);
       });
 
-  int get _activeFilterCount => _selectedStatuses.length;
+  int get _activeFilterCount => _selectedStatuses.length + (_dateFilter == null ? 0 : 1);
 
   void _changeFilters(VoidCallback fn) {
     setState(fn);
@@ -590,16 +645,20 @@ class _HistoryScreenState extends State<HistoryScreen> {
   void _clearFilters() {
     _selectedPlatforms.clear();
     _selectedStatuses.clear();
+    _dateFilter = null;
   }
 
+  /// Filtros ligados, para o botão "Filtros" (a data entra como um deles: "Hoje", "7 dias", "12/12").
   List<HistoryFilter> get _activeStatusFilters => [
+        if (_dateFilter != null)
+          HistoryFilter('date', _dateFilter!.label(dayStart(DateTime.now())), Icons.event_rounded, Neon.cyan),
         for (final g in historyFilterGroups())
           for (final f in g.filters)
             if (_selectedStatuses.contains(f.id)) f,
       ];
 
   Map<String?, int> get _platformCounts => {
-        null: _items.length,
+        null: _items.where(_matchesDate).length,
         for (final t in PlatformTabs.defaultTabs)
           if (t.id != null) t.id: _countPlatform(t.id!),
       };
@@ -617,12 +676,22 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   Widget _filterGrid({double? width}) => ValueListenableBuilder<int>(
         valueListenable: _filterRev,
-        builder: (_, __, ___) => FilterGrid(
-          width: width,
-          groups: historyFilterGroups(),
-          count: _countForStatus,
-          isOn: _selectedStatuses.contains,
-          onToggle: (id) => _changeFilters(() => _toggleStatus(id)),
+        builder: (_, __, ___) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            DateFilterBlock(
+              value: _dateFilter,
+              onChanged: (v) => _changeFilters(() => _dateFilter = v),
+            ),
+            FilterGrid(
+              width: width,
+              groups: historyFilterGroups(),
+              count: _countForStatus,
+              isOn: _selectedStatuses.contains,
+              onToggle: (id) => _changeFilters(() => _toggleStatus(id)),
+            ),
+          ],
         ),
       );
 
@@ -636,7 +705,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 child: OutlinedButton(
                   onPressed: _activeFilterCount == 0
                       ? null
-                      : () => _changeFilters(_selectedStatuses.clear),
+                      : () => _changeFilters(() {
+                            _selectedStatuses.clear();
+                            _dateFilter = null;
+                          }),
                   child: const Text('Limpar'),
                 ),
               ),
@@ -729,7 +801,113 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
   }
 
-  /// Fileira de filtros: "Filtros" à esquerda, aplicativos à direita.
+  // ───────────── Exibição ─────────────
+  // O que o card mostra (endereços e marcadores), ao lado de "Filtros". Fica só neste aparelho e muda na hora:
+  // gaveta no celular e painel suspenso na tela larga. Em celular de 320 dp o botão não cabe na fileira (as abas
+  // de aplicativo ficam ao lado de "Filtros", na mesma fileira) e a opção vai para o menu "Mais opções".
+
+  CardDisplay _display = const CardDisplay();
+  final _displayRev = ValueNotifier<int>(0);
+  final _displayMenu = MenuController();
+  bool _displayOpen = false;
+
+  Future<void> _loadDisplay() async {
+    final noAddresses = await Native.uiFlag(CardDisplay.addressesHiddenFlag);
+    final noMarkers = await Native.uiFlag(CardDisplay.markersHiddenFlag);
+    final noDetails = await Native.uiFlag(CardDisplay.detailsHiddenFlag);
+    if (mounted) setState(() => _display = CardDisplay(addresses: !noAddresses, markers: !noMarkers, details: !noDetails));
+  }
+
+  void _setDisplay(CardDisplay v) {
+    setState(() => _display = v);
+    _displayRev.value++;
+    Native.setUiFlag(CardDisplay.addressesHiddenFlag, !v.addresses);
+    Native.setUiFlag(CardDisplay.markersHiddenFlag, !v.markers);
+    Native.setUiFlag(CardDisplay.detailsHiddenFlag, !v.details);
+  }
+
+  /// Cabem os dois botões (só ícone) na fileira, ao lado das abas de aplicativo?
+  static bool _displayFits(double rowWidth) =>
+      rowWidth - PlatformTabs.widthOf(PlatformTabs.defaultTabs) - 8 >= CardDisplay.iconPairWidth;
+
+  bool get _displayInline => _wide || _displayFits(MediaQuery.sizeOf(context).width - 32);
+
+  Widget _displayPanel() => ValueListenableBuilder<int>(
+        valueListenable: _displayRev,
+        builder: (_, __, ___) => DisplayPanel(display: _display, onChanged: _setDisplay),
+      );
+
+  void _setDisplayOpen(bool v) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _displayOpen != v) setState(() => _displayOpen = v);
+    });
+  }
+
+  Future<void> _openDisplay() async {
+    if (_wide && _displayInline) {
+      _displayMenu.isOpen ? _displayMenu.close() : _displayMenu.open();
+      return;
+    }
+    setState(() => _displayOpen = true);
+    await showAppSheet<void>(
+      context,
+      title: 'Exibição',
+      subtitle: 'O que aparece no card',
+      icon: Icons.visibility_rounded,
+      builder: (ctx) => _displayPanel(),
+    );
+    if (mounted) setState(() => _displayOpen = false);
+  }
+
+  /// Painel suspenso da tela larga: vidro fosco (camada única) com os interruptores.
+  Widget _displayPopover() {
+    const width = 380.0;
+    return SizedBox(
+      width: width,
+      child: FrostedGlass(
+        radius: Radii.xl,
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Exibição', style: AppText.title),
+            const SizedBox(height: 2),
+            Text('O que aparece no card', style: AppText.caption.copyWith(color: Neon.textDim)),
+            const SizedBox(height: 12),
+            _displayPanel(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _displayControl({required bool compact}) {
+    final button = DisplayButton(
+      display: _display,
+      compact: compact,
+      open: _displayOpen,
+      onTap: _openDisplay,
+    );
+    if (!_wide) return button;
+    return MenuAnchor(
+      controller: _displayMenu,
+      alignmentOffset: const Offset(0, 8),
+      onOpen: () => _setDisplayOpen(true),
+      onClose: () => _setDisplayOpen(false),
+      style: const MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(Colors.transparent),
+        shadowColor: WidgetStatePropertyAll(Colors.transparent),
+        surfaceTintColor: WidgetStatePropertyAll(Colors.transparent),
+        elevation: WidgetStatePropertyAll(0),
+        padding: WidgetStatePropertyAll(EdgeInsets.zero),
+      ),
+      menuChildren: [_displayPopover()],
+      child: button,
+    );
+  }
+
+  /// Fileira de filtros: "Filtros" e "Exibição" à esquerda, aplicativos à direita.
   Widget _filterRow() {
     final tabs = PlatformTabs(
       selected: _platform,
@@ -739,12 +917,34 @@ class _HistoryScreenState extends State<HistoryScreen> {
     return LayoutBuilder(builder: (context, box) {
       final room =
           box.maxWidth - PlatformTabs.widthOf(PlatformTabs.defaultTabs) - 8;
+      // Sem espaço para o segundo botão (320 dp): só "Filtros", e a exibição vai para "Mais opções"
+      if (room < CardDisplay.iconPairWidth) {
+        return Row(
+          children: [
+            Flexible(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: _filtersControl(compact: true),
+              ),
+            ),
+            const SizedBox(width: 8),
+            tabs,
+          ],
+        );
+      }
       return Row(
         children: [
           Flexible(
             child: Align(
               alignment: Alignment.centerLeft,
-              child: _filtersControl(compact: room < 150),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(child: _filtersControl(compact: room < 150)),
+                  const SizedBox(width: 8),
+                  _displayControl(compact: room < 300),
+                ],
+              ),
             ),
           ),
           const SizedBox(width: 8),
@@ -1082,6 +1282,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
           icon: Icons.cloud_upload_rounded,
           color: Neon.cyan,
         ),
+        if (_items.isNotEmpty && !_displayInline)
+          SheetAction(
+            value: 'display',
+            label: 'Exibição',
+            subtitle: 'Mostrar ou ocultar endereços, marcadores e detalhes no card',
+            icon: Icons.visibility_rounded,
+            color: Neon.cyan,
+          ),
         if (_items.isNotEmpty)
           SheetAction(
             value: 'select',
@@ -1094,7 +1302,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           SheetAction(
             value: 'clear',
             label: 'Limpar histórico',
-            subtitle: 'Apaga todos os cards deste aparelho',
+            subtitle: 'Apaga todos os cards, neste aparelho e no outro',
             icon: Icons.delete_outline,
             destructive: true,
           ),
@@ -1104,6 +1312,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
     switch (action) {
       case 'backup':
         await _backupHistory();
+      case 'display':
+        await _openDisplay();
       case 'select':
         _startSelecting();
       case 'clear':
@@ -1117,11 +1327,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
     // No modo seleção, o "voltar" do Android sai da seleção em vez de sair do app
     return PopScope(
-      canPop: !_selecting && !(_filterOpen && _wide),
+      canPop: !_selecting && !((_filterOpen || _displayOpen) && _wide),
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         if (_filterMenu.isOpen) {
           _filterMenu.close();
+        } else if (_displayMenu.isOpen) {
+          _displayMenu.close();
         } else if (_selecting && !_deleting) {
           _stopSelecting();
         }
@@ -1280,3 +1492,6 @@ class BonusTile extends StatelessWidget {
     );
   }
 }
+
+/// Como terminou o backup do histórico antes de apagar.
+enum _BackupResult { drive, shared, failed }

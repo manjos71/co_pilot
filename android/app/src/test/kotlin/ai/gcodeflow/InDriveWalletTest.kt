@@ -150,4 +150,109 @@ class InDriveWalletTest {
         assertEquals("−R$ 7,81", InDriveWallet.brl(-7.81))
         assertEquals("R$ 5,00", InDriveWallet.brl(5.0))
     }
+
+    // ------------------------------------------------- bônus (separado da carteira, paga as taxas primeiro)
+
+    private fun done(time: Long, price: Double, end: Long) = JSONObject().put("time", time).put("source", "inDrive")
+        .put("price", price).put("accepted", true).put("acceptedAt", time).put("tripStartedAt", time + 60_000)
+        .put("tripEndedAt", end)
+
+    @Test
+    fun exemploDoMotorista_bonusDaCampanhaPagaATaxaEACarteiraFicaIntacta() {
+        // 13/12: saldo informado R$ 2,37, recarga de R$ 19,10 e corridas com R$ 13,84 de taxa → carteira R$ 7,63.
+        // 14/12 00:00: bônus da campanha (R$ 41) lançado como RECARGA (até a v1.5.118). Corrida de R$ 49 hoje.
+        val midnight = t0 + 10 * 3600_000L
+        var w = InDriveWallet.withBase(InDriveWallet.empty(), 2.37, t0)
+        w = InDriveWallet.withRecharge(w, 19.1, t0 + 69_000)
+        w = InDriveWallet.withRecharge(w, 41.0, midnight)
+        val r49 = midnight + 3 * 3600_000L
+        val hist = JSONArray()
+            .put(done(t0 + 3600_000L, 108.04, t0 + 2 * 3600_000L)) // taxa 13,84
+            .put(done(r49, 49.0, r49 + 30 * 60_000L)) // taxa 6,28
+        // Antes: o bônus somava à carteira e a taxa saía dela (o erro que o motorista apontou)
+        assertEquals(7.63 + 41.0 - 6.28, InDriveWallet.balance(w, hist, pct, now = r49 + 3600_000L), 0.01)
+
+        // Agora: a recarga do crédito da campanha (id no início do dia em ponto) passa a ser bônus
+        w = InDriveWallet.markCampaignCredits(w) { it == midnight }!!
+        assertNull(InDriveWallet.markCampaignCredits(w) { it == midnight }) // já migrada
+        val l = InDriveWallet.ledger(w, hist, pct, now = r49 + 3600_000L)
+        assertEquals(7.63, l.balance, 0.001) // carteira como estava ontem
+        assertEquals(34.72, l.bonus, 0.001) // 41 − 6,28
+        assertEquals(6.28, l.paidByBonus[r49]!!, 0.001) // o motorista fica com os R$ 49 inteiros
+        assertNull(l.paidByBonus[t0 + 3600_000L]) // corrida de ontem, antes do bônus: taxa saiu da carteira
+    }
+
+    @Test
+    fun bonusMenorQueATaxa_pagaOQueTemEORestoSaiDaCarteira() {
+        var w = InDriveWallet.withBase(InDriveWallet.empty(), 10.0, t0)
+        w = InDriveWallet.withRecharge(w, 2.0, t0 + 10, bonus = true)
+        val hist = JSONArray().put(done(t0 + 100, 100.0, t0 + 1_000)) // taxa 12,81
+        val l = InDriveWallet.ledger(w, hist, pct, now = t0 + 2_000)
+        assertEquals(0.0, l.bonus, 0.001)
+        assertEquals(10.0 - 10.81, l.balance, 0.001)
+        assertEquals(2.0, l.paidByBonus[t0 + 100]!!, 0.001)
+    }
+
+    @Test
+    fun correcaoDoBonus_valeDaliEmDianteECorridaAntesContinuaPagaPeloBonus() {
+        var w = InDriveWallet.withBase(InDriveWallet.empty(), 7.63, t0)
+        w = InDriveWallet.withRecharge(w, 41.0, t0 + 10, bonus = true)
+        val a = done(t0 + 100, 49.0, t0 + 1_000) // pago pelo bônus de 41
+        // Motorista confere no inDrive e informa o bônus depois da corrida: R$ 30
+        w = InDriveWallet.withBonus(w, 30.0, t0 + 2_000)
+        val b = done(t0 + 3_000, 20.0, t0 + 4_000) // taxa 2,562, sai dos R$ 30 informados
+        val l = InDriveWallet.ledger(w, JSONArray().put(a).put(b), pct, now = t0 + 5_000)
+        assertEquals(7.63, l.balance, 0.001)
+        assertEquals(27.44, l.bonus, 0.001)
+        assertEquals(6.28, l.paidByBonus[t0 + 100]!!, 0.001)
+        assertEquals(2.56, l.paidByBonus[t0 + 3_000]!!, 0.001)
+        // Bônus zerado (acabou): a próxima taxa sai da carteira
+        val zero = InDriveWallet.withBonus(w, 0.0, t0 + 6_000)
+        val c = done(t0 + 7_000, 20.0, t0 + 8_000)
+        val l2 = InDriveWallet.ledger(zero, JSONArray().put(a).put(b).put(c), pct, now = t0 + 9_000)
+        assertEquals(0.0, l2.bonus, 0.001)
+        assertEquals(7.63 - 2.562, l2.balance, 0.01)
+        assertNull(l2.paidByBonus[t0 + 7_000])
+    }
+
+    @Test
+    fun taxaReservadaNoAceiteEOfertaNaTelaSaemDoBonusPrimeiro() {
+        var w = InDriveWallet.withBase(InDriveWallet.empty(), 5.0, t0)
+        w = InDriveWallet.withRecharge(w, 20.0, t0 + 10, bonus = true)
+        val hist = JSONArray().put(accepted(100.0, t0 + 1_000)) // aceita, taxa 12,81 reservada
+        val l = InDriveWallet.ledger(w, hist, pct, now = t0 + 2_000)
+        assertEquals(5.0, l.balance, 0.001) // carteira intacta
+        assertEquals(7.19, l.bonus, 0.001)
+        assertEquals(12.81, l.reservedFromBonus, 0.001)
+        // Oferta de R$ 100 na tela: o bônus que resta (7,19) paga parte; a carteira fica 5 − 5,62
+        assertEquals(-0.62, InDriveWallet.projected(w, hist, pct, t0 + 2_000, extraFee = 12.81), 0.001)
+        // Oferta de R$ 20 (taxa 2,56): o bônus cobre, a carteira não muda
+        assertEquals(5.0, InDriveWallet.projected(w, hist, pct, t0 + 2_000, extraFee = 2.562), 0.001)
+    }
+
+    @Test
+    fun juncaoEntreAparelhos_bonusEMarcaDeBonusChegamAoOutro() {
+        val midnight = t0 + 500
+        // Aparelho A já migrou o crédito da campanha e informou o bônus; B ainda tem a recarga antiga
+        val old = InDriveWallet.withRecharge(InDriveWallet.withBase(InDriveWallet.empty(), 7.63, t0), 41.0, midnight)
+        val a = InDriveWallet.withBonus(InDriveWallet.markCampaignCredits(old) { it == midnight }!!, 34.72, t0 + 900)
+        val ab = InDriveWallet.merge(old, a) // B recebe de A
+        val ba = InDriveWallet.merge(a, old) // A recebe de B (versão antiga): não volta a ser recarga
+        for (m in listOf(ab, ba)) {
+            val l = InDriveWallet.ledger(m, JSONArray(), pct, now = t0 + 1_000)
+            assertEquals(7.63, l.balance, 0.001)
+            assertEquals(34.72, l.bonus, 0.001)
+        }
+        // Bônus informado mais recente vence
+        val newer = InDriveWallet.withBonus(a, 20.0, t0 + 950)
+        assertEquals(20.0, InDriveWallet.ledger(InDriveWallet.merge(a, newer), JSONArray(), pct, t0 + 1_000).bonus, 0.001)
+        assertEquals(20.0, InDriveWallet.ledger(InDriveWallet.merge(newer, a), JSONArray(), pct, t0 + 1_000).bonus, 0.001)
+    }
+
+    @Test
+    fun recargaDigitadaNaoViraBonus() {
+        val w = InDriveWallet.withRecharge(InDriveWallet.withBase(InDriveWallet.empty(), 5.0, t0), 20.0, t0 + 1_234)
+        assertNull(InDriveWallet.markCampaignCredits(w) { false })
+        assertEquals(25.0, InDriveWallet.balance(w, JSONArray(), pct), 0.001)
+    }
 }

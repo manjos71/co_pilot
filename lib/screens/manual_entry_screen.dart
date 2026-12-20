@@ -50,6 +50,16 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
   final _toll = TextEditingController();
   /// Corrida cancelada: taxa de deslocamento paga pela plataforma.
   final _cancelFee = TextEditingController();
+  /// Distância pela rota de carro entre o embarque e o destino (18/12): card recuperado só com os endereços.
+  final _pickupFocus = FocusNode();
+  final _dropoffFocus = FocusNode();
+  bool _routing = false;
+  /// A distância percorrida veio da rota (e não do motorista): endereço trocado → calcula de novo.
+  bool _kmFromRoute = false;
+  String? _routeKey;
+  String? _routeNote;
+  bool _routeFailed = false;
+
   /// Só a 99 paga taxa de deslocamento no cancelamento; preenchida, a corrida fica cancelada.
   bool get _hasCancelFee => !_isBonus && _source == '99';
 
@@ -59,6 +69,13 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
   @override
   void initState() {
     super.initState();
+    // Saiu do campo de endereço com os dois preenchidos e a distância vazia: calcula pela rota
+    _pickupFocus.addListener(() {
+      if (!_pickupFocus.hasFocus) _calcRoute(auto: true);
+    });
+    _dropoffFocus.addListener(() {
+      if (!_dropoffFocus.hasFocus) _calcRoute(auto: true);
+    });
     final e = widget.editing;
     if (e == null) return;
     String n(num v) => v == 0 ? '' : (v % 1 == 0 ? v.toInt().toString() : v.toString().replaceAll('.', ','));
@@ -67,7 +84,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
     if (e.adjustedFrom != null) _adjusted.text = n(e.price);
     _pickupKm.text = n(e.pickupKm);
     _pickupMin.text = n(e.pickupMin);
-    // Obrigatórios do card: valor, distância percorrida e tempo total (embarque + viagem)
+    // Distância percorrida e tempo total (embarque + viagem): dão o R\$/km e o R\$/h do card
     _totalKm.text = n(_r2(e.pickupKm + e.tripKm));
     _totalMin.text = n(e.pickupMin + e.tripMin);
     _rating.text = e.rating != null ? n(e.rating!) : '';
@@ -82,6 +99,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
     if (e.tripStartedAt != null) _startedAt = DateTime.fromMillisecondsSinceEpoch(e.tripStartedAt!);
     if (e.tripEndedAt != null) _endedAt = DateTime.fromMillisecondsSinceEpoch(e.tripEndedAt!);
     _reservation = e.reservation;
+    if (!_isBonus) WidgetsBinding.instance.addPostFrameCallback((_) => _calcRoute(auto: true));
   }
 
   @override
@@ -89,7 +107,69 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
     for (final c in [_price, _adjusted, _pickupKm, _pickupMin, _totalKm, _totalMin, _rating, _pickupAddress, _dropoffAddress, _note, _feePct, _tip, _toll, _cancelFee]) {
       c.dispose();
     }
+    _pickupFocus.dispose();
+    _dropoffFocus.dispose();
     super.dispose();
+  }
+
+  static String _kmText(double v) => v.toStringAsFixed(1).replaceAll('.', ',').replaceAll(RegExp(r',0$'), '');
+
+  /// Distância percorrida pela rota de carro do embarque ao destino (somados os km até o embarque, se houver).
+  /// [auto]: só com a distância vazia (ou já vinda da rota) e endereços novos; a falha fica na linha abaixo do botão.
+  Future<void> _calcRoute({bool auto = false}) async {
+    final from = _pickupAddress.text.trim(), to = _dropoffAddress.text.trim();
+    if (_isBonus || from.isEmpty || to.isEmpty || _routing) return;
+    final key = '$from|$to';
+    if (auto && (key == _routeKey || !((_num(_totalKm.text) ?? 0) <= 0 || _kmFromRoute))) return;
+    _routeKey = key;
+    setState(() => _routing = true);
+    try {
+      final r = await Native.routeDistance(from, to);
+      if (!mounted) return;
+      final stale = '${_pickupAddress.text.trim()}|${_dropoffAddress.text.trim()}' != key;
+      final pk = _num(_pickupKm.text) ?? 0.0;
+      setState(() {
+        _routing = false;
+        if (stale) return; // endereço mudou durante o cálculo: o próximo cálculo vale
+        _kmFromRoute = true;
+        _routeFailed = false;
+        _totalKm.text = _kmText(_r2(pk + r.km));
+        _routeNote = 'Rota de carro: ${_kmText(r.km)} km'
+            '${r.min > 0 ? ' (~${r.min} min sem trânsito)' : ''}'
+            '${pk > 0 ? ', mais ${_kmText(pk)} km até o embarque' : ''}. '
+            'De ${r.from} até ${r.to}. Confira se os endereços achados são os da corrida.';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      final msg = e is RouteError ? e.message : 'Não foi possível calcular a rota agora.';
+      setState(() {
+        _routing = false;
+        _routeFailed = true;
+        _routeNote = msg;
+      });
+      if (!auto) _snack(msg);
+    }
+  }
+
+  Widget _routeButton() {
+    final ready = _pickupAddress.text.trim().isNotEmpty && _dropoffAddress.text.trim().isNotEmpty;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const SizedBox(height: 10),
+      OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(minimumSize: const Size(44, 48)),
+        onPressed: !ready || _routing ? null : () => _calcRoute(),
+        icon: _routing
+            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+            : const Icon(Icons.route_rounded, size: 18),
+        label: Text(_routing ? 'Calculando a rota…' : 'Calcular a distância pela rota'),
+      ),
+      if (_routeNote != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(_routeNote!,
+              style: AppText.caption.copyWith(color: _routeFailed ? Neon.amber : Neon.textDim)),
+        ),
+    ]);
   }
 
   static double _r2(double v) => (v * 100).round() / 100;
@@ -98,7 +178,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
-    // Distância e tempo totais (obrigatórios); o embarque, se informado, é parte deles
+    // Nenhum campo é obrigatório: o que ficar em branco só deixa de mostrar o resultado que depende dele ([_missing])
     final totalKm = _num(_totalKm.text) ?? 0.0;
     final totalMin = (_num(_totalMin.text) ?? 0).round();
     final pickupKm = _num(_pickupKm.text) ?? 0.0;
@@ -150,6 +230,8 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
         final upd = <String, dynamic>{
           'price': _num(_price.text) ?? e.price,
           'note': _note.text.trim(),
+          // Plataforma trocada na edição (ex.: bônus lançado na Uber que era da 99)
+          if (_source != e.source) 'source': _source,
         };
         if (!_isBonus) {
           upd.addAll({
@@ -201,14 +283,66 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
       );
 
-  Widget _numField(TextEditingController c, String label, {String? suffix, bool required = false, bool integer = false}) {
+  /// Campos em branco e o que deixa de aparecer por causa deles (aviso, não impede salvar).
+  List<String> _missing() {
+    bool blank(TextEditingController c) => (_num(c.text) ?? 0) <= 0;
+    if (_isBonus) {
+      return [
+        if (widget.editing == null && blank(_price)) 'Sem o valor: o bônus não soma nos ganhos.',
+        if (_note.text.trim().isEmpty) 'Sem a descrição: o card mostra só "Bônus".',
+      ];
+    }
+    final e = widget.editing;
+    final counted = e == null || e.manual || e.acceptedVia == 'print' || _startedAt != null;
+    return [
+      if (e == null && blank(_price) && !(_hasCancelFee && !blank(_cancelFee)))
+        'Sem o valor da corrida: ela não soma nos ganhos do dia e do mês.',
+      if (blank(_totalKm))
+        'Sem a distância percorrida: o card não mostra o R\$/km (nem o custo do veículo pela distância). '
+            'Com o embarque e o destino, "Calcular a distância pela rota" preenche.',
+      if (blank(_totalMin)) 'Sem o tempo total: o card não mostra o R\$/h.',
+      if (_endedAt == null) 'Sem o fim: a corrida não conta como concluída nos ganhos.',
+      if (_endedAt != null && !counted) 'Sem o embarque: a corrida não conta como concluída nos ganhos.',
+      if (_pickupAddress.text.trim().isEmpty && _dropoffAddress.text.trim().isEmpty)
+        'Sem os endereços: o card não mostra os botões de mapa.',
+    ];
+  }
+
+  Widget _missingBox() {
+    final m = _missing();
+    if (m.isEmpty) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.all(12),
+      decoration: Glass.card(radius: Radii.md, tint: Neon.amber),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(Icons.info_outline_rounded, size: 18, color: Neon.amber),
+          const SizedBox(width: 8),
+          Expanded(child: Text('Pode salvar assim. Só fica de fora:', style: AppText.headline)),
+        ]),
+        const SizedBox(height: 6),
+        for (final t in m)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text('• $t', style: AppText.caption.copyWith(color: Neon.textDim)),
+          ),
+      ]),
+    );
+  }
+
+  Widget _numField(TextEditingController c, String label, {String? suffix, bool integer = false}) {
     return TextFormField(
       controller: c,
       keyboardType: TextInputType.numberWithOptions(decimal: !integer),
       style: TextStyle(color: Neon.white),
       decoration: _dec(label, suffix: suffix),
+      onChanged: (_) => setState(() {
+        // Distância digitada pelo motorista: a rota não a troca mais sozinha
+        if (identical(c, _totalKm)) _kmFromRoute = false;
+      }),
       validator: (v) {
-        if ((v == null || v.trim().isEmpty)) return required ? 'Obrigatório' : null;
+        if ((v == null || v.trim().isEmpty)) return null;
         final n = _num(v);
         if (n == null || n < 0) return 'Valor inválido';
         return null;
@@ -249,12 +383,11 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
           children: [
-            if (!_isBonus)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text('* obrigatório: valor, distância percorrida e tempo total. O resto pode ficar em branco.',
-                    style: TextStyle(color: Neon.textDim, fontSize: 11.5)),
-              ),
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text('Nenhum campo é obrigatório: o que ficar em branco só deixa de mostrar o resultado que depende dele.',
+                  style: TextStyle(color: Neon.textDim, fontSize: 11.5)),
+            ),
             _section('PLATAFORMA'),
             Wrap(
               spacing: 8,
@@ -268,7 +401,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
               ],
             ),
             _section(_isBonus ? 'BÔNUS' : 'VALOR E ACEITE'),
-            _numField(_price, _isBonus ? 'Valor do bônus (R\$) *' : 'Valor da corrida (R\$) *', required: true),
+            _numField(_price, _isBonus ? 'Valor do bônus (R\$)' : 'Valor da corrida (R\$)'),
             const SizedBox(height: 10),
             if (_hasAdjusted) ...[
               _numField(_adjusted, 'Valor ajustado pela plataforma (R\$)'),
@@ -326,14 +459,14 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
                 controller: _note,
                 style: TextStyle(color: Neon.white),
                 decoration: _dec('Descrição', hint: 'Ex: Promoção 20 viagens, Meta semanal'),
-                validator: (v) => (v == null || v.trim().isEmpty) ? 'Descreva o bônus' : null,
+                onChanged: (_) => setState(() {}),
               ),
             ] else ...[
               _section('DISTÂNCIA E TEMPO'),
               Row(children: [
-                Expanded(child: _numField(_totalKm, 'Distância percorrida *', suffix: 'km', required: true)),
+                Expanded(child: _numField(_totalKm, 'Distância percorrida', suffix: 'km')),
                 const SizedBox(width: 8),
-                Expanded(child: _numField(_totalMin, 'Tempo total *', suffix: 'min', required: true, integer: true)),
+                Expanded(child: _numField(_totalMin, 'Tempo total', suffix: 'min', integer: true)),
               ]),
               Padding(
                 padding: const EdgeInsets.only(top: 4, bottom: 10),
@@ -356,9 +489,20 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
               ),
               _numField(_rating, 'Nota do passageiro (opcional)', suffix: '★'),
               _section('ENDEREÇOS'),
-              TextFormField(controller: _pickupAddress, style: TextStyle(color: Neon.white), decoration: _dec('Embarque')),
+              TextFormField(
+                  controller: _pickupAddress,
+                  focusNode: _pickupFocus,
+                  style: TextStyle(color: Neon.white),
+                  decoration: _dec('Embarque'),
+                  onChanged: (_) => setState(() {})),
               const SizedBox(height: 10),
-              TextFormField(controller: _dropoffAddress, style: TextStyle(color: Neon.white), decoration: _dec('Destino')),
+              TextFormField(
+                  controller: _dropoffAddress,
+                  focusNode: _dropoffFocus,
+                  style: TextStyle(color: Neon.white),
+                  decoration: _dec('Destino'),
+                  onChanged: (_) => setState(() {})),
+              _routeButton(),
               _section('CICLO DA CORRIDA'),
               _dateTile('Embarque', _startedAt, (d) => _startedAt = d),
               const SizedBox(height: 10),
@@ -377,6 +521,7 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
                 maxLines: 2,
               ),
             ],
+            _missingBox(),
             const SizedBox(height: 24),
             FilledButton.icon(
               onPressed: _saving ? null : _save,

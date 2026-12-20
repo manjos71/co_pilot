@@ -56,4 +56,13 @@ class InDriveCampaignTest {
         assertEquals(0, InDriveCampaign.done(cfg.copy(adjust = -20), arr))
         assertEquals(2, InDriveCampaign.parse(InDriveCampaign.toJson(adj).toString())?.adjust)
     }
+
+    @Test
+    fun idDoCreditoEhOInicioDoDiaEmPontoQueRecargaDigitadaNuncaTem() {
+        assertTrue(InDriveCampaign.isDayStart(InDriveCampaign.creditAt(cfg)))
+        assertTrue(InDriveCampaign.isDayStart(at(14, 0)))
+        assertFalse(InDriveCampaign.isDayStart(at(14, 0) + 1))
+        assertFalse(InDriveCampaign.isDayStart(at(13, 15) + 47_636))
+        assertFalse(InDriveCampaign.isDayStart(0L))
+    }
 }

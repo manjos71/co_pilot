@@ -17,6 +17,8 @@ import '../widgets/semaforo_tarja.dart';
 import '../widgets/ui_states.dart';
 import '../widgets/bento.dart';
 import '../services/day_report.dart';
+import '../services/live_ride.dart';
+import '../widgets/live_ride_card.dart';
 import '../services/vehicle_cost.dart';
 
 /// Nome do passageiro no card do Histórico: sem espaços sobrando e curto (até 18 letras, com "…").
@@ -64,6 +66,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   UberMissionsStatus? _uberMission; // missões da Uber (a linha só aparece com uma em andamento)
   bool _cameraBusy = false;
 
+  /// Corrida em andamento: cobre o card "Hoje" sozinha do aceite ao fim; o toque longo alterna os dois.
+  LiveRide? _live;
+  NavEtaInfo? _navEta; // hora de chegada do Waze (deste aparelho ou do outro)
+  bool _navAccess = true; // "Acesso a notificações" liberado
+  bool _showToday = false; // o motorista pediu o "Hoje" durante esta corrida
+  bool _liveHintSeen = false; // a dica do toque longo some depois do primeiro uso
+
   @override
   void initState() {
     super.initState();
@@ -102,6 +111,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         widget.view == HomeView.inicio ? Native.inDriveCampaign() : Future.value(null),
         widget.view == HomeView.inicio ? Native.fuelLog() : Future.value(null),
         widget.view == HomeView.inicio ? Native.uberMissions() : Future.value(null),
+        widget.view == HomeView.inicio ? Native.navEta() : Future.value(null),
+        widget.view == HomeView.inicio ? Native.navEtaAccess() : Future.value(true),
       ]);
       if (!mounted) return;
       final verInfo = results[3] as Map<String, dynamic>;
@@ -118,6 +129,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         DayReport.pauseMinutes = _settings.pauseMinutes;
         _allHistory = results[2] as List<OfferRecord>;
         _history = _allHistory.where((o) => o.price >= 4.0).toList();
+        _navEta = results[10] as NavEtaInfo?;
+        _navAccess = results[11] as bool;
+        if (widget.view == HomeView.inicio) {
+          final live = LiveRide.from(_allHistory, now: DateTime.now(), nav: _navEta);
+          // Corrida nova (ou a encadeada que começou): cobre o "Hoje" de novo
+          if (live?.ride.time != _live?.ride.time) _showToday = false;
+          _live = live;
+        }
         _versionDisplay = (verInfo['versionDisplay'] ?? '') as String;
       });
     } catch (_) {
@@ -420,7 +439,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               const SizedBox(height: 12),
               Text(
                 mapsOnly
-                    ? 'Os mapas do arquivo são SOMADOS aos seus: nenhum mapa seu é apagado, e o semáforo, os custos e o histórico não mudam. Mapa com o mesmo nome fica com a versão mais recente.'
+                    ? 'Os mapas do arquivo são SOMADOS aos seus: nenhum mapa seu é apagado, e o semáforo, os custos e o histórico não mudam. Um mapa que você já tinha recebido fica com o contorno do arquivo (a não ser que você tenha redesenhado o seu depois) e ganha as ruas novas; as ruas que você acrescentou continuam.'
                     : 'O histórico do backup é SOMADO ao atual (nada é apagado). As configurações do backup substituem as atuais, menos os ajustes próprios deste aparelho.',
                 style: TextStyle(color: Neon.amber, fontSize: 11.5),
               ),
@@ -522,8 +541,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(w.configured ? 'Carteira inDrive' : 'Carteira inDrive · informar saldo',
-                  maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.body.copyWith(color: Neon.textDim)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(w.configured ? 'Carteira inDrive' : 'Carteira inDrive · informar saldo',
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.body.copyWith(color: Neon.textDim)),
+                  // Bônus separado da carteira: paga as próximas taxas
+                  if (w.configured && w.bonus > 0.005)
+                    Text('Bônus ${walletBrl(w.bonus)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppText.caption.copyWith(color: Neon.lime, fontWeight: FontWeight.w600)),
+                ],
+              ),
             ),
             const SizedBox(width: 8),
             if (w.configured)
@@ -638,12 +669,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  s.finished
-                      ? 'Campanha 99 cumprida'
-                      : s.windowNote != null && s.done == 0
-                          ? 'Campanha 99 · ${s.windowNote}'
-                          : 'Campanha 99 · Fase ${s.phaseIdx + 1} · ${s.done}/${c.totalRides}'
-                              '${s.windowNote != null ? ' · ${s.windowNote}' : ''}',
+                  c.completa
+                      ? (s.windowNote != null && s.done == 0
+                          ? 'Completa 99 · ${s.windowNote}'
+                          : 'Completa 99 · ${s.done}/${s.finished ? c.totalRides : c.cumRides(s.phaseIdx)}'
+                              '${s.phaseIdx > 0 ? ' · garantido ${walletBrl(s.guarantee)}' : ''}'
+                              '${s.windowNote != null ? ' · ${s.windowNote}' : ''}')
+                      : s.finished
+                          ? 'Multiplica 99 cumprida'
+                          : s.windowNote != null && s.done == 0
+                              ? 'Multiplica 99 · ${s.windowNote}'
+                              : 'Multiplica 99 · Fase ${s.phaseIdx + 1} · ${s.done}/${c.totalRides}'
+                                  '${s.windowNote != null ? ' · ${s.windowNote}' : ''}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppText.body.copyWith(color: Neon.textDim),
@@ -651,13 +688,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
               const SizedBox(width: 8),
               Text('+${walletBrl(s.bonus)}',
-                  style: AppText.headline.copyWith(
-                      color: Neon.amber, fontFeatures: const [FontFeature.tabularFigures()])),
+                  style:
+                      AppText.headline.copyWith(color: Neon.amber, fontFeatures: const [FontFeature.tabularFigures()])),
               if (s.tf != null) ...[
                 const SizedBox(width: 8),
                 Text('TF ${s.tf!.round()}%',
-                    style: AppText.caption.copyWith(
-                        color: tfBad ? Neon.red : Neon.textDim, fontWeight: FontWeight.w700)),
+                    style:
+                        AppText.caption.copyWith(color: tfBad ? Neon.red : Neon.textDim, fontWeight: FontWeight.w700)),
               ],
               const SizedBox(width: 2),
               Icon(Icons.chevron_right_rounded, size: 20, color: Neon.textDim),
@@ -673,6 +710,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// Campanha do inDrive no período: "Campanha inDrive · 7/9 · bônus R$ 36".
   Future<void> _openGoal() async {
     if (await showGoalSheet(context)) _refresh();
+  }
+
+  /// Toque longo no card do topo: com corrida em andamento alterna corrida ↔ "Hoje"; sem ela, abre a meta do turno.
+  void _onTodayLongPress() {
+    if (_live == null) {
+      _openGoal();
+      return;
+    }
+    setState(() {
+      _showToday = !_showToday;
+      _liveHintSeen = true;
+    });
+  }
+
+  Future<void> _enableNavEta() async {
+    try {
+      await Native.openNavEtaAccess();
+    } catch (_) {
+      _snack('Não foi possível abrir o acesso a notificações.', false);
+    }
   }
 
   /// Meta do turno numa linha: carinha, "R$ 180 de 300" e, pelo ritmo atual, "chega 21:40" ou o R$/h que precisa
@@ -934,6 +991,351 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
+                _whatsNewItem(
+                  icon: Icons.touch_app_rounded,
+                  iconColor: Neon.lilac,
+                  title: 'Barra do Mapa Maior e Contorno com Desfazer (v1.5.144)',
+                  description:
+                      'Os botões sobre o mapa (desfazer ponto, limpar contorno, centralizar e tela cheia) ficaram maiores e '
+                      'mais afastados, e cabem no celular. Limpar o contorno agora tem "Desfazer", para um toque errado não '
+                      'apagar o contorno (nem levá-lo assim ao outro aparelho).',
+                ),
+                _whatsNewItem(
+                  icon: Icons.link_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Corrida Encadeada da 99 Não Termina Antes de Começar (v1.5.143)',
+                  description:
+                      'A avaliação ou o pagamento que aparece logo depois do fim de uma corrida é dela: não conclui mais a '
+                      'corrida seguinte, aceita durante a viagem e que ainda não teve embarque (20/12: o "Avaliar como '
+                      'anônimo" da R\$ 16,20 concluiu a R\$ 16,10 antes da busca, e o embarque real virou outro card).',
+                ),
+                _whatsNewItem(
+                  icon: Icons.emoji_events_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Nota do Card da Completa Acompanha o Valor (v1.5.143)',
+                  description:
+                      'Quando a estimativa da campanha muda (horário ou corrida corrigida), o card automático atualiza o '
+                      'valor e também a nota com as corridas, o garantido e o ganho. Card que você editou fica como está.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.record_voice_over_rounded,
+                  iconColor: Neon.purple,
+                  title: 'Área de Risco Conferida de Novo na Corrida Aceita (v1.5.142)',
+                  description:
+                      'Quando o endereço chega ou é corrigido depois da tarja (corrida aceita antes da leitura, endereço '
+                      'pelo topo da navegação ou editado à mão), o Amigão confere o mapa de risco de novo. Se o embarque, '
+                      'uma parada ou o destino estiver numa área de risco, o card fica roxo e você ouve: "Atenção: a '
+                      'corrida atual tem destino em área de risco: Rua …" (uma vez por trecho, com os avisos por voz '
+                      'ligados). O roxo também não some mais quando o card é ajustado (valor da tela final, horários).',
+                ),
+                _whatsNewItem(
+                  icon: Icons.share_location_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Mapas Compartilhados Chegam com o Contorno da Origem (v1.5.142)',
+                  description:
+                      'Quem já tinha recebido um mapa e depois aprovou ou ignorou uma rua sugerida deixava de receber o '
+                      'contorno novo: o mapa dele parecia "mais novo" e o arquivo era descartado. Agora, ao restaurar o '
+                      'arquivo, o contorno da origem vale (a não ser que a pessoa tenha redesenhado o dela depois), as ruas '
+                      'novas entram e as que ela acrescentou ficam. Entre o seu celular e o tablet, contorno mudado num e '
+                      'rua aprovada no outro também não se apagam mais. Quem recebe precisa desta versão.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.map_rounded,
+                  iconColor: Neon.lilac,
+                  title: 'Mapa Novo em Branco e Ruas Fáceis de Excluir (v1.5.142)',
+                  description:
+                      'O mapa novo nasce sem contorno e sem ruas: você marca o contorno tocando no mapa e depois pede as '
+                      'ruas à IA. Na lista de ruas, o botão de excluir cabe no celular e tem "Desfazer"; toque na rua '
+                      'para configurar e toque longo para ignorar.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.speed_rounded,
+                  iconColor: Neon.purple,
+                  title: 'Odômetro de Sessão que Vira a Meia-Noite (v1.5.141)',
+                  description:
+                      'O odômetro no fim de uma sessão que terminou depois da meia-noite era gravado, mas não aparecia: '
+                      'ia para o dia seguinte. Agora ele fica no dia em que a sessão começou, e a primeira sessão do '
+                      'dia seguinte começa desse valor (e não de zero). O que você já tinha digitado aparece sozinho.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.stairs_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Campanha Completa 99 (v1.5.140)',
+                  description:
+                      'A campanha da 99 agora tem dois formatos: Multiplica (a que já existia, +% por corrida) e '
+                      'Completa (valor garantido). Na Completa você informa as faixas como a 99 mostra (6, 9 e 11 '
+                      'corridas com o valor garantido de cada uma); o Amigão soma o que as corridas do horário renderam '
+                      'e mostra quanto a 99 completa até o garantido. A tarja da 99 avisa quantas faltam para a faixa e, '
+                      'na corrida que a fecha, quanto ela garante. Quando o horário acaba, entra um card de bônus com a '
+                      'diferença estimada. A finalização da Completa é a do dia inteiro.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.local_gas_station_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Custos do Veículo Seguem os Abastecimentos (v1.5.139)',
+                  description:
+                      'A cada abastecimento registrado no Início, os custos do veículo (Ajustes) ficam com o preço do '
+                      'litro desse abastecimento e com o rendimento igual à média do Início, nos dois aparelhos. O preço '
+                      'vale nos dois sentidos: digitado nos custos do veículo, é ele que já vem preenchido no próximo '
+                      'abastecimento. Apagar um abastecimento não mexe no preço. O rendimento foi alinhado uma vez à '
+                      'média dos abastecimentos já registrados.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.navigation_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'Corrida em Andamento no Início, com o Waze (v1.5.138)',
+                  description:
+                      'Do aceite ao fim, a corrida cobre o card Hoje sozinha: R\$/h ao vivo contra o previsto, a fase (a '
+                      'caminho ou em viagem), os minutos e a hora prevista do fim. Atrasou, o R\$/h cai minuto a minuto; '
+                      'adiantou, sobe. Com o Waze navegando, a hora de chegada dele entra na conta (e vai do celular para '
+                      'o tablet). Toque longo alterna entre a corrida e o Hoje; terminou sem corrida encadeada, volta o '
+                      'Hoje. Sem corrida, o toque longo no Hoje continua abrindo a meta do turno. O acesso a notificações '
+                      'fica em Ajustes → Corridas → "Hora de chegada do Waze".',
+                ),
+                _whatsNewItem(
+                  icon: Icons.alt_route_rounded,
+                  iconColor: Neon.purple,
+                  title: 'Distância pela Rota e Odômetro na Sessão Certa (v1.5.137)',
+                  description:
+                      'Editar corrida: com o embarque e o destino preenchidos, "Calcular a distância pela rota" põe os km '
+                      'da rota de carro entre eles (mapa do OpenStreetMap), como você fazia no Waze. Com a distância vazia, '
+                      'o cálculo é sozinho ao sair do campo de endereço; a linha abaixo do botão mostra os endereços '
+                      'achados, para conferir. Relatório: o "Fim" da última sessão grava na hora do toque, e não na hora '
+                      'em que a tela foi aberta (o 145 de hoje tinha caído na sessão 2).',
+                ),
+                _whatsNewItem(
+                  icon: Icons.fact_check_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Marcadores Corrigidos e Ruas Já Decididas (v1.5.136)',
+                  description:
+                      'Uber: a tela "Destino de <nome>" marca o início quando o toque em "Iniciar" não é lido, e o toque em '
+                      '"Encerrar" ou "Coletar pagamento" encerra a corrida aceita mesmo sem início visto. inDrive: o lance '
+                      'em "Oferecendo sua tarifa" que o passageiro não pegou vira "Contraproposta não veio" (oferta nova '
+                      'lida ou 30 min sem a tela da corrida). 99: o "Chegue antes de" da corrida seguinte e as telas depois '
+                      'do fim ("Gostou das informações no mapa", "Valor da corrida +R\$") encerram a corrida que ficou '
+                      'aberta, sem trocar o destino dela pelo embarque da seguinte; o 2º fim também vale por "Ótima '
+                      'corrida" e "Deixe um elogio"; e o "Buscando" com a oferta ainda na tela não a dá como dispensada. '
+                      'Áreas de risco: rua já aprovada ou ignorada em qualquer mapa não volta como sugestão.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.route_rounded,
+                  iconColor: Neon.purple,
+                  title: 'Odômetro Parcial por Sessão (v1.5.135)',
+                  description:
+                      'No Relatório (Dia, Turno e Meta), o bloco "Odômetro por sessão" mostra cada sessão com "Início" e '
+                      '"Fim". A primeira começa em 0. Se você só informar o fim da sessão 2, os km valem para as duas '
+                      'juntas. Se a sessão começar com o odômetro em outro valor, toque em "Início": os km dela são fim − '
+                      'início. O total entra no km sem passageiro, no custo e no lucro.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.schedule_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Mês: Horas por Dia e Valor por Hora (v1.5.134)',
+                  description:
+                      'No Relatório → Mês entraram dois cartões: "Horas por dia" (média de horas trabalhadas por dia '
+                      'trabalhado, sem as pausas, com o total de horas do mês) e "Valor por hora" (ganho das corridas ÷ '
+                      'todas as horas do mês, o mesmo cálculo do "Por hora trabalhada" do relatório do dia).',
+                ),
+                _whatsNewItem(
+                  icon: Icons.calendar_month_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Ganhos do Mês e Projeção; Card Sem Campo Obrigatório (v1.5.133)',
+                  description:
+                      'No Assistente → Relatório, o novo segmento "Mês" mostra o bruto e o líquido acumulados no mês, a '
+                      'média por dia trabalhado e a projeção do mês no ritmo atual (média por dia trabalhado × dias do '
+                      'mês), com o gráfico do acumulado dia a dia (projeção tracejada) e o ganho de cada dia. As setas '
+                      'mostram os meses anteriores. O mês não muda se você limpar o histórico: antes de limpar, o Amigão '
+                      'guarda os ganhos (mês atual e os 2 anteriores) e os manda ao outro aparelho. Excluir um card solto '
+                      'continua valendo como correção. No card do histórico nenhum campo é mais obrigatório: um aviso diz '
+                      'o que fica de fora (ex.: sem a distância percorrida, o card não mostra o R\$/km; sem o tempo, o '
+                      'R\$/h). Distância ou tempo em branco aparecem como "—" e não contam para a cor da corrida.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.shield_rounded,
+                  iconColor: Neon.purple,
+                  title: 'Área de Risco que Aprende: Ruas Novas Pendentes de Aprovação (v1.5.132)',
+                  description:
+                      'Quando a rua da oferta não consta no seu mapa, mas o bairro corrigido pelos Correios é um bairro '
+                      'do mapa e o município confere, a tarja já fica roxa (se o bairro dos Correios ainda não estava '
+                      'guardado, volta roxa assim que ele chega) e a rua vira pendente de aprovação: o Amigão avisa por '
+                      'notificação e as ruas esperam em Semáforo → Áreas de risco → "Ruas para aprovar", onde você aprova '
+                      '(entra no mapa como roxo) ou ignora (entra no mapa marcada "ignorada", sem roxo); as duas vão aos dois '
+                      'aparelhos e não voltam a ser sugeridas. Novo também em cada rua do mapa: além de excluir, dá para '
+                      '"Ignorar" (fica na lista sem deixar a tarja roxa) e "Reativar" depois. Rua que já consta, bairro '
+                      'fora do mapa e município diferente não são sugeridos. Já entraram como pendentes as ruas de hoje que '
+                      'ficaram de fora (Wilson Silva, João de Aquino, Flor de Ouro, Antônio Vieira de Carvalho, São Joaquim '
+                      'e Bastos).',
+                ),
+                _whatsNewItem(
+                  icon: Icons.emoji_events_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Campanha 99: Bônus Só no Selo da Tarja (v1.5.131)',
+                  description:
+                      'A tarja da 99 continua com o selo da campanha (quanto a oferta rende a mais se a fase for '
+                      'cumprida), mas esse bônus não entra mais no R\$/km nem no R\$/h do semáforo: o acréscimo só é pago '
+                      'quando a fase é cumprida.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.edit_note_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'Pop-up da Corrida Não Lida Volta a Abrir e Leitura da 99 Mais Certa (v1.5.130)',
+                  description:
+                      'O pop-up para preencher a corrida que o Amigão não leu travava ao abrir desde a v1.5.98 (e o app '
+                      'reiniciava sem aviso): agora ele aparece. Campanha 99: o bônus conta só as fases cumpridas; a fase '
+                      'em andamento mostra quanto rende "se cumprir". Na 99: a lista "Escolha uma" não mistura mais o valor '
+                      'de um card com os trechos de outro e ignora o card "Cancelada pelo passageiro"; se a 99 voltou a '
+                      '"Buscando" antes do aceite, a oferta lida foi dispensada e o aceite vira corrida não lida (com o '
+                      'pop-up); o aviso "Chegue antes de" da corrida em andamento não aceita a oferta nova; a tela de apps '
+                      'recentes e a página da campanha não contam como tela da 99; e o "Finalizar corrida" visto antes do '
+                      'fim gravado não cria card repetido. Com sua autorização, o aceite da oferta de R\$ 14,80 das 10:29 '
+                      'de 15/12 foi desfeito.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.redeem_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Campanha 99: Card de Bônus por Fase, Barra por Fase e Filtro de Data (v1.5.129)',
+                  description:
+                      'Ao cumprir uma fase da campanha da 99, o Amigão cria o card de bônus no histórico com o valor '
+                      'estimado (confira o valor pago na 99 e edite, se preciso). Fase que já tem card lançado por você '
+                      '(com "fase 1", "fase 2" na nota) não ganha outro. A barra mostra cada fase separada: "Fase 1 · 6 de '
+                      '6". Em Corridas → Filtros entrou a Data: todas, hoje, ontem, 7 dias ou outro dia (com setas e '
+                      'calendário). E editar a plataforma de um card (ex.: bônus lançado na Uber que era da 99) agora vale. '
+                      'Quando o painel da 99 mostra "Valor da última corrida", esse valor passa para a corrida que acabou '
+                      'de terminar (ex.: corrida interrompida e ajustada pela 99). Corrigidos, com sua autorização, 3 cards '
+                      'de 15/12: R\$ 29,20 → R\$ 11,62 (Mikail), R\$ 10,80 → R\$ 8,00 e a duplicata das 12:05 removida; '
+                      'total da 99 do dia: R\$ 237,64.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.check_circle_rounded,
+                  iconColor: Neon.okGreen,
+                  title: '99: Aceite na Oferta Certa com Várias Solicitações (v1.5.128)',
+                  description:
+                      'Quando a 99 mostra várias solicitações e você volta a uma oferta vista antes, o aceite ia para a '
+                      'última lida. Agora o Amigão reconhece a corrida pelos endereços da tela "Corrida aceita"; e, se '
+                      'mesmo assim errar, o embarque mostrado na navegação passa o aceite para a oferta certa, em vez de '
+                      'trocar o endereço do card errado. Corrigido o caso de hoje às 14:24: o aceite, o início, o fim e o '
+                      'valor de R\$ 8,50 foram para o card de R\$ 7,60, e o card das 14:24:37 voltou a ser a oferta de '
+                      'R\$ 10,80 não aceita.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.visibility_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Exibição: Campo Detalhes e Botões de Mapa Sempre à Mão (v1.5.127)',
+                  description:
+                      'Em Exibição entrou o campo "Detalhes": deslocamento e tempo (km · min), custo operacional e '
+                      'líquido. Dá para mostrar ou ocultar, como Endereços e Marcadores. Os botões de mapa (Embarque e '
+                      'Destino) agora ficam sempre visíveis, mesmo com os endereços ocultos.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.visibility_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Exibição: Ocultar Endereços e Marcadores nos Cards (v1.5.126)',
+                  description:
+                      'Em Corridas, ao lado de "Filtros", o novo botão "Exibição" liga e desliga duas partes do card: '
+                      '"Endereços" (embarque, destino e bairro dos Correios) e "Marcadores" (como cada '
+                      'etapa foi vista: "1º marcador", "editado", "deduzido"). A escolha vale na hora e fica guardada neste '
+                      'aparelho. Em tela estreita, o botão fica em "Mais opções". Também corrigi o aviso "Previsto/Real", '
+                      'que podia passar da borda do card em telas estreitas.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.tune_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Marcadores: Novo Padrão e Fim pela Cobrança em Dinheiro (v1.5.125)',
+                  description:
+                      'O padrão dos marcadores passa a ser o que você já usa e funciona, com tudo o que está a mais e ainda '
+                      'não foi lido, sem tirar nada. No inDrive, o início é "A viagem começou" e o fim é "Avalie seu '
+                      'passageiro" ou "Comentários". No 2º fim da 99 entraram "Cobrar do passageiro" e "O passageiro '
+                      'pagou", as telas da corrida em dinheiro: se a avaliação não vem, o fim é marcado por elas. Nos seus '
+                      'aparelhos, só foram acrescentadas essas duas frases; o resto ficou como estava.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.flag_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Etapas Editadas e Deduzidas Indicadas no Card (v1.5.124)',
+                  description:
+                      'Quando nenhum marcador viu a etapa, o card agora diz de onde ela veio: "(editado)" quando foi '
+                      'acertada à mão ou por correção autorizada, e "(deduzido)" quando o app a deduziu, por exemplo o '
+                      'fim pelo início da corrida seguinte. Vale para aceite, embarque e fim.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.flag_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Fim com o Marcador e o Texto Reconhecido (v1.5.122–v1.5.123)',
+                  description:
+                      'O fim da corrida agora mostra qual marcador o detectou, como já acontecia no aceite e no embarque. '
+                      'E as três etapas mostram também o texto que o marcador reconheceu, por exemplo: Fim 07:54 (1º '
+                      'marcador: "Cobrar pagamento"). As corridas que já estavam no histórico ganharam essas informações '
+                      'a partir do registro de diagnóstico, que guarda só os últimos dias. Na v1.5.122 o marcador do fim '
+                      'era gravado, mas não chegava à tela; a v1.5.123 corrige.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.fact_check_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'Valores da 99 de 14/12 e Recompensa sem Duplicar (v1.5.121)',
+                  description:
+                      'Com a sua autorização, duas corridas da 99 de hoje ficaram com o valor final da lista da 99: a '
+                      'das 08:59 de R\$ 8,60 para R\$ 9,16 e a da Elaine de R\$ 15,70 para R\$ 15,90 (o valor anterior '
+                      'aparece riscado). Com a Recompensa que você lançou, o total da 99 hoje fica R\$ 96,72. E a '
+                      'leitura da central de ganhos da 99 agora conta o bônus lançado à mão: não cria outro card com a '
+                      'mesma recompensa.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.fact_check_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'Corridas da 99 de 14/12 Corrigidas (v1.5.120)',
+                  description:
+                      'Com a sua autorização, quatro corridas da 99 de hoje foram acertadas conforme o registro. A de '
+                      'R\$ 14,20 das 10:06 deixou de ser aceita: o aceite das 10:23 veio da tela do próprio Amigão. A da '
+                      'Elaine (07:43) ficou com o embarque na Rua dos Corretores de Imóveis, 105. A de R\$ 21,36 (09:27) '
+                      'ficou com fim às 09:52, quando apareceu a cobrança em dinheiro, e com o destino da oferta (Rua José '
+                      'Santino da Silva, 119) de volta. A da Deise (R\$ 23, 07:36) ficou cancelada pela passageira às '
+                      '07:43. A correção vai também para o outro aparelho.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.account_balance_wallet_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Bônus do inDrive Separado da Carteira (v1.5.119)',
+                  description:
+                      'O bônus da campanha do inDrive agora fica à parte da carteira. A taxa das corridas sai primeiro '
+                      'do bônus e, quando ele acaba, o resto sai da carteira. Na corrida paga pelo bônus você fica com o '
+                      'valor inteiro, e o card mostra "paga pelo bônus". O Início e a carteira mostram o bônus ao lado do '
+                      'saldo, e a carteira ganhou o campo "Bônus" para acertar pelo valor que o inDrive mostra. O crédito '
+                      'da campanha que tinha entrado como recarga passa sozinho para o bônus. No campo "Saldo", zero e '
+                      'negativo agora valem (botão Positivo/Negativo, para teclado sem o sinal de menos) e, se o valor não '
+                      'serve, a mensagem diz o porquê.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.delete_sweep_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Limpar Histórico nos Dois Aparelhos (v1.5.119)',
+                  description:
+                      '"Limpar histórico" (Corridas → ⋯) agora apaga as corridas neste aparelho e no outro, como a '
+                      'exclusão por seleção. Antes de apagar, ele oferece "Fazer backup e apagar": se o backup falhar, '
+                      'nada é apagado.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.fact_check_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Leitura da 99: Fim, Embarque e Aceites (v1.5.119)',
+                  description:
+                      'Correções com base nas corridas de 14/12. O fim da corrida em dinheiro não se perde quando o '
+                      '"Cobrar pagamento" aparece só por um instante. No início da corrida, o destino não substitui mais o '
+                      'embarque. A tela do próprio Amigão não é mais lida como se fosse a 99 (gerava aceite falso). A tela '
+                      'de cancelamento não deixa a corrida cancelada "em andamento", então o toque numa oferta logo depois '
+                      'não fica guardado. E o aviso "corrida cancelada" sem autor (oferta que deixou de existir) não '
+                      'cancela corrida.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.record_voice_over_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Avisos por Voz: Corrida com Parada (v1.5.118)',
+                  description:
+                      'Quando a tarja aparece numa oferta com parada, o Amigão fala "Atenção: corrida com 1 parada". Se '
+                      'você aceitar, no início da corrida ele lembra: "Pergunte ao passageiro o endereço da parada". '
+                      'Fala o aparelho que leu a oferta, pelo som de navegação (abaixa a música e sai no carro pelo '
+                      'Bluetooth/Android Auto), uma vez só por aviso. Liga e desliga em Ajustes → Corridas → "Avisos '
+                      'por voz", com "Ouvir exemplo".',
+                ),
                 _whatsNewItem(
                   icon: Icons.image_rounded,
                   iconColor: Neon.cyan,
@@ -1309,8 +1711,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   icon: Icons.palette_rounded,
                   iconColor: Neon.amber,
                   title: 'Tema Areia Nobre (v1.5.80)',
-                  description:
-                      'Novo tema em Ajustes → Tema: fundo areia, cartões marfim, destaques em ouro velho e '
+                  description: 'Novo tema em Ajustes → Tema: fundo areia, cartões marfim, destaques em ouro velho e '
                       'azul-petróleo, roxo em tom ameixa e texto carvão. Todas as cores com bom contraste para ler '
                       'no sol; as cores do semáforo continuam as mesmas.',
                 ),
@@ -2775,8 +3176,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       _rowInfo(
                           'Tempo Estimado', '${rec.totalMin} min (Emb: ${rec.pickupMin}min, Viag: ${rec.tripMin}min)'),
                       if (rec.rating != null) _rowInfo('Nota Passageiro', '★ ${rec.rating!.toStringAsFixed(2)}'),
-                      _rowInfo('Ganho / Km', 'R\$ ${rec.perKm.toStringAsFixed(2)}/km (${rec.kmStatus})'),
-                      _rowInfo('Ganho / Hora', 'R\$ ${rec.perHour.toStringAsFixed(2)}/h (${rec.hourStatus})'),
+                      _rowInfo('Ganho / Km', rec.totalKm <= 0
+                          ? '— (sem a distância percorrida)'
+                          : 'R\$ ${rec.perKm.toStringAsFixed(2)}/km (${rec.kmStatus})'),
+                      _rowInfo('Ganho / Hora', rec.totalMin <= 0
+                          ? '— (sem o tempo total)'
+                          : 'R\$ ${rec.perHour.toStringAsFixed(2)}/h (${rec.hourStatus})'),
                       if (rec.realPerHour != null)
                         _rowInfo('Ganho / Hora real',
                             'R\$ ${rec.realPerHour!.toStringAsFixed(2)}/h (${rec.actualDurationMin} min em vez de ${rec.totalMin})'),
@@ -3220,31 +3625,52 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               color: _accessibilityOn ? Neon.lime : Neon.red,
               title: 'Leitura',
               value: _accessibilityOn ? 'Ativa' : 'Desligada',
-              subtitle:
-                  _accessibilityOn ? 'Lendo ofertas em segundo plano' : 'Toque para ativar em Acessibilidade',
+              subtitle: _accessibilityOn ? 'Lendo ofertas em segundo plano' : 'Toque para ativar em Acessibilidade',
               onTap: Native.openAccessibilitySettings,
               tint: _loaded && !_accessibilityOn,
             ),
           ]),
           const SizedBox(height: 12),
-          BentoTile(
-            icon: Icons.payments_rounded,
-            color: Neon.lime,
-            title: 'Hoje',
-            value: brl(report.totalEarnings),
-            subtitle: [
-              '$done ${done == 1 ? 'corrida concluída' : 'corridas concluídas'}',
-              // Só aparece quando houve pausa de 20+ min: cada sessão tem o próprio R\$/h no Relatório
-              if (report.sessions.length > 1) '${report.sessions.length} sessões',
-              if (perHour != null) perHour,
-            ].join('  •  '),
-            onTap: widget.onNavigate == null ? null : () => widget.onNavigate!(1),
-            onLongPress: _openGoal,
-            child: Row(children: [
-              Expanded(child: BentoStat(value: '${today.length}', label: 'Lidas', color: Neon.cyan)),
-              Expanded(child: BentoStat(value: '$goodCount', label: 'Boas', color: Neon.okGreen)),
-              Expanded(child: BentoStat(value: '$badCount', label: 'Ruins', color: Neon.red)),
-            ]),
+          // Corrida em andamento cobre o "Hoje" sozinha; o toque longo alterna os dois (sem corrida: meta do turno)
+          AnimatedSwitcher(
+            duration: Motion.medium,
+            switchInCurve: Motion.ease,
+            switchOutCurve: Motion.ease,
+            layoutBuilder: (current, previous) => Stack(
+              alignment: Alignment.topCenter,
+              children: [...previous, if (current != null) current],
+            ),
+            child: _live != null && !_showToday
+                ? LiveRideCard(
+                    key: ValueKey('live-${_live!.ride.time}'),
+                    live: _live!,
+                    onTap: widget.onNavigate == null ? null : () => widget.onNavigate!(1),
+                    onLongPress: _onTodayLongPress,
+                    showHint: !_liveHintSeen,
+                    navAccess: _navAccess,
+                    onEnableNav: _enableNavEta,
+                  )
+                : BentoTile(
+                    key: const ValueKey('hoje'),
+                    icon: Icons.payments_rounded,
+                    color: Neon.lime,
+                    title: 'Hoje',
+                    value: brl(report.totalEarnings),
+                    subtitle: [
+                      '$done ${done == 1 ? 'corrida concluída' : 'corridas concluídas'}',
+                      // Só aparece quando houve pausa de 20+ min: cada sessão tem o próprio R\$/h no Relatório
+                      if (report.sessions.length > 1) '${report.sessions.length} sessões',
+                      if (perHour != null) perHour,
+                      if (_live != null) 'corrida em andamento: toque longo',
+                    ].join('  •  '),
+                    onTap: widget.onNavigate == null ? null : () => widget.onNavigate!(1),
+                    onLongPress: _onTodayLongPress,
+                    child: Row(children: [
+                      Expanded(child: BentoStat(value: '${today.length}', label: 'Lidas', color: Neon.cyan)),
+                      Expanded(child: BentoStat(value: '$goodCount', label: 'Boas', color: Neon.okGreen)),
+                      Expanded(child: BentoStat(value: '$badCount', label: 'Ruins', color: Neon.red)),
+                    ]),
+                  ),
           ),
           if (goalStatus(_allHistory, _settings) case final g?) ...[
             const SizedBox(height: 8),
@@ -3414,6 +3840,14 @@ class _Header extends StatelessWidget {
 }
 
 /// Cartão detalhado de uma oferta no histórico
+/// Taxa do inDrive no detalhe do card: o que saiu do motorista e o que o bônus pagou.
+String _inDriveFeeText(OfferRecord o) {
+  String brl(double v) => 'R\$ ${v.toStringAsFixed(2).replaceAll('.', ',')}';
+  if (o.feeBonus <= 0.005) return '−${brl(o.feeValue)}';
+  if (o.feeOwn <= 0.005) return '${brl(o.feeValue)} paga pelo bônus';
+  return '−${brl(o.feeOwn)}; ${brl(o.feeBonus)} paga pelo bônus';
+}
+
 class OfferTile extends StatelessWidget {
   const OfferTile({
     super.key,
@@ -3421,11 +3855,20 @@ class OfferTile extends StatelessWidget {
     this.big = false,
     this.onLongPress,
     this.campaignTag,
+    this.showAddresses = true,
+    this.showMarkers = true,
+    this.showDetails = true,
   });
 
   final OfferRecord offer;
   final bool big;
   final VoidCallback? onLongPress;
+
+  /// Exibição do card (Corridas → Exibição): endereços (com bairro dos Correios; os botões de mapa ficam sempre), marcadores e detalhes
+  /// (como cada etapa foi vista: "1º marcador", "editado"...).
+  final bool showAddresses;
+  final bool showMarkers;
+  final bool showDetails;
 
   /// Campanha do inDrive: "corrida 7/9 para bônus R$ 36" (só nas corridas que contam).
   final String? campaignTag;
@@ -3518,8 +3961,7 @@ class OfferTile extends StatelessWidget {
                     label: FittedBox(
                       fit: BoxFit.scaleDown,
                       child: Text(_mapLabel(label),
-                          maxLines: 1,
-                          style: TextStyle(color: color, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                          maxLines: 1, style: TextStyle(color: color, fontSize: 12.5, fontWeight: FontWeight.w600)),
                     ),
                     style: FilledButton.styleFrom(
                       minimumSize: const Size(0, 38),
@@ -3558,6 +4000,9 @@ class OfferTile extends StatelessWidget {
         '${two(dt.hour)}:${two(dt.minute)}:${two(dt.second)}';
   }
 
+  /// Origem da etapa na linha do card; com "Marcadores" oculto em Exibição, nenhuma.
+  String? _via(String? via) => showMarkers ? via : null;
+
   static String _viaLabel(String? via) {
     switch (via) {
       case 'clique':
@@ -3567,9 +4012,16 @@ class OfferTile extends StatelessWidget {
       case 'manual':
         return ' (manual)';
       default:
-        // "marcador 1º" / "marcador 2º": teste dos Marcadores de Corrida (Semáforo) que marcou a etapa
-        if (via != null && via.startsWith('marcador ')) return ' (${via.substring(9)} marcador)';
+        // 'marcador 1º' ou 'marcador 1º: "Cobrar pagamento"': teste dos Marcadores de Corrida (Semáforo) que marcou a
+        // etapa e o texto que ele reconheceu
+        final m = via == null ? null : RegExp(r'^marcador (\d+º)(?::\s*(.*))?$').firstMatch(via);
+        if (m != null) {
+          return m.group(2) == null ? ' (${m.group(1)} marcador)' : ' (${m.group(1)} marcador: ${m.group(2)})';
+        }
         if (via == 'fim da anterior') return ' (fim da anterior)';
+        // Acertado à mão (edição ou correção autorizada) e deduzido pelo app (ex.: fim pelo início da seguinte)
+        if (via == 'editado') return ' (editado)';
+        if (via != null && via.startsWith('inferido')) return ' (deduzido)';
         return '';
     }
   }
@@ -3586,6 +4038,7 @@ class OfferTile extends StatelessWidget {
             child: Text(
               '$label: ${_formatDateTime(epochMs)}${_viaLabel(via)}',
               style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w700),
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
           ),
@@ -3657,8 +4110,9 @@ class OfferTile extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (stackBadges) ...[
-              Row(children: [
-                if (offer.accepted) ...[_acceptedBadge(), const SizedBox(width: 6)],
+              // Wrap: em tela estreita (ou fonte grande) o segundo selo desce em vez de cortar
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                if (offer.accepted) _acceptedBadge(),
                 _statusBadge(statusColor, statusLabel),
               ]),
               const SizedBox(height: 8),
@@ -3742,15 +4196,16 @@ class OfferTile extends StatelessWidget {
               spacing: 6,
               runSpacing: 6,
               children: [
+                // Distância ou tempo em branco no card: sem R\$/km ou R\$/h ("—"), não um valor inventado
                 _metricBadge(
                   label: '\$/Km',
-                  value: 'R\$ ${offer.perKm.toStringAsFixed(2)}',
-                  color: Neon.forSemaforo(offer.kmStatus),
+                  value: offer.totalKm <= 0 ? 'R\$ —' : 'R\$ ${offer.perKm.toStringAsFixed(2)}',
+                  color: offer.totalKm <= 0 ? Neon.textDim : Neon.forSemaforo(offer.kmStatus),
                 ),
                 _metricBadge(
                   label: '\$/Hora',
-                  value: 'R\$ ${offer.perHour.toStringAsFixed(0)}/h',
-                  color: Neon.forSemaforo(offer.hourStatus),
+                  value: offer.totalMin <= 0 ? 'R\$ —/h' : 'R\$ ${offer.perHour.toStringAsFixed(0)}/h',
+                  color: offer.totalMin <= 0 ? Neon.textDim : Neon.forSemaforo(offer.hourStatus),
                   extra: realPerHour == null ? null : '→ R\$ ${realPerHour.toStringAsFixed(0)}/h real',
                   extraColor:
                       realPerHour != null && realPerHour > offer.perHour ? Neon.okGreen : const Color(0xFFF87171),
@@ -3767,18 +4222,20 @@ class OfferTile extends StatelessWidget {
                   ),
               ],
             ),
-            const SizedBox(height: 8),
-            Text(
-              '${offer.totalKm.toStringAsFixed(1)} km · ${offer.totalMin} min'
-              '${offer.pickupKm > 0 ? ' (Busca: ${offer.pickupKm.toStringAsFixed(1)}km, Viagem: ${offer.tripKm.toStringAsFixed(1)}km)' : ''}',
-              style: TextStyle(color: Neon.textDim, fontSize: 12),
-            ),
+            if (showDetails) ...[
+              const SizedBox(height: 8),
+              Text(
+                '${offer.totalKm.toStringAsFixed(1)} km · ${offer.totalMin} min'
+                '${offer.pickupKm > 0 ? ' (Busca: ${offer.pickupKm.toStringAsFixed(1)}km, Viagem: ${offer.tripKm.toStringAsFixed(1)}km)' : ''}',
+                style: TextStyle(color: Neon.textDim, fontSize: 12),
+              ),
+            ],
             if (offer.feePct > 0 && offer.price > 0) ...[
               const SizedBox(height: 2),
               Text(
                 'Repasse ao motorista R\$ ${offer.netPrice.toStringAsFixed(2).replaceAll('.', ',')}'
                 ' (taxa ${offer.feePct.toStringAsFixed(offer.feePct % 1 == 0 ? 0 : 2).replaceAll('.', ',')}%'
-                '${offer.feeFromOffer ? ' do card' : ' padrão'}: −R\$ ${offer.feeValue.toStringAsFixed(2).replaceAll('.', ',')})',
+                '${offer.feeFromOffer ? ' do card' : ' padrão'}: ${_inDriveFeeText(offer)})',
                 style: TextStyle(
                   color: offer.feeFromOffer ? Neon.lime : Neon.cyan,
                   fontSize: 11.5,
@@ -3809,7 +4266,7 @@ class OfferTile extends StatelessWidget {
                 style: TextStyle(color: Neon.amber, fontSize: 11.5, fontWeight: FontWeight.w700),
               ),
             ],
-            if (offer.operatingCost != null && offer.operatingCost! > 0) ...[
+            if (showDetails && offer.operatingCost != null && offer.operatingCost! > 0) ...[
               const SizedBox(height: 2),
               Text(
                 'Custo operacional R\$ ${offer.operatingCost!.toStringAsFixed(2).replaceAll('.', ',')}'
@@ -3839,7 +4296,8 @@ class OfferTile extends StatelessWidget {
                 ],
               ),
             ],
-            if ((offer.pickupAddress ?? '').isNotEmpty || (offer.dropoffAddress ?? '').isNotEmpty) ...[
+            if (showAddresses &&
+                ((offer.pickupAddress ?? '').isNotEmpty || (offer.dropoffAddress ?? '').isNotEmpty)) ...[
               const SizedBox(height: 4),
               if ((offer.pickupAddress ?? '').isNotEmpty) ...[
                 Text('○ ${offer.pickupAddress}',
@@ -3853,8 +4311,11 @@ class OfferTile extends StatelessWidget {
                 if (offer.dropoffBairroCorreios != null)
                   _correiosLine(offer.dropoffBairroCorreios!, offer.dropoffBairroDiffers),
               ],
-              const SizedBox(height: 6),
-              // Mesmos botões da notificação: MAPA EMB. e MAPA DEST. (abre o mapa/Street View do endereço)
+            ],
+            if ((offer.pickupAddress ?? '').isNotEmpty || (offer.dropoffAddress ?? '').isNotEmpty) ...[
+              SizedBox(height: showAddresses ? 6 : 4),
+              // Mesmos botões da notificação: MAPA EMB. e MAPA DEST. (abre o mapa/Street View do endereço).
+              // Sempre visíveis, mesmo com os endereços ocultos.
               Row(
                 children: [
                   if ((offer.pickupAddress ?? '').isNotEmpty)
@@ -3900,22 +4361,24 @@ class OfferTile extends StatelessWidget {
                 offer.canceledAt != null) ...[
               const SizedBox(height: 4),
               if (offer.acceptedAt != null)
-                _lifecycleRow(Icons.check_circle_rounded, 'Aceita', offer.acceptedAt!, offer.acceptedVia, Neon.okGreen),
+                _lifecycleRow(
+                    Icons.check_circle_rounded, 'Aceita', offer.acceptedAt!, _via(offer.acceptedVia), Neon.okGreen),
               // Aceita durante outra corrida: o deslocamento ao embarque começou no fim da anterior
               if (offer.travelStartAt != null &&
                   offer.acceptedAt != null &&
                   offer.travelStartAt! - offer.acceptedAt! >= 60000)
-                _lifecycleRow(
-                    Icons.directions_car_rounded, 'Deslocamento', offer.travelStartAt!, 'fim da anterior', Neon.cyan),
+                _lifecycleRow(Icons.directions_car_rounded, 'Deslocamento', offer.travelStartAt!,
+                    _via('fim da anterior'), Neon.cyan),
               if (offer.bidNotTakenAt != null)
                 _lifecycleRow(Icons.call_missed_outgoing_rounded, 'Contraproposta não veio', offer.bidNotTakenAt!, null,
                     Neon.textDim),
               if (offer.arrivedAt != null)
-                _lifecycleRow(Icons.place_rounded, 'Chegada', offer.arrivedAt!, offer.arrivedVia, Neon.amber),
+                _lifecycleRow(Icons.place_rounded, 'Chegada', offer.arrivedAt!, _via(offer.arrivedVia), Neon.amber),
               if (offer.tripStartedAt != null)
-                _lifecycleRow(Icons.hail_rounded, 'Embarque', offer.tripStartedAt!, offer.tripStartedVia, Neon.cyan),
+                _lifecycleRow(
+                    Icons.hail_rounded, 'Embarque', offer.tripStartedAt!, _via(offer.tripStartedVia), Neon.cyan),
               if (offer.tripEndedAt != null)
-                _lifecycleRow(Icons.flag_rounded, 'Fim', offer.tripEndedAt!, null, Neon.white70),
+                _lifecycleRow(Icons.flag_rounded, 'Fim', offer.tripEndedAt!, _via(offer.tripEndedVia), Neon.white70),
               if (campaignTag != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
@@ -3975,15 +4438,17 @@ class OfferTile extends StatelessWidget {
                           : (offer.durationArrow == 'DOWN' ? const Color(0xFFF87171) : Neon.white70),
                     ),
                     const SizedBox(width: 5),
-                    Text(
-                      'Previsto: ${offer.totalMin} min · Real: ${offer.actualDurationMin} min'
-                      '${offer.durationDiffMin != null && offer.durationDiffMin != 0 ? " (${offer.durationDiffMin! > 0 ? "+${offer.durationDiffMin}" : "${offer.durationDiffMin}"} min)" : ""}',
-                      style: TextStyle(
-                        color: offer.durationArrow == 'UP'
-                            ? Neon.okGreen
-                            : (offer.durationArrow == 'DOWN' ? const Color(0xFFF87171) : Neon.white70),
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
+                    Flexible(
+                      child: Text(
+                        'Previsto: ${offer.totalMin} min · Real: ${offer.actualDurationMin} min'
+                        '${offer.durationDiffMin != null && offer.durationDiffMin != 0 ? " (${offer.durationDiffMin! > 0 ? "+${offer.durationDiffMin}" : "${offer.durationDiffMin}"} min)" : ""}',
+                        style: TextStyle(
+                          color: offer.durationArrow == 'UP'
+                              ? Neon.okGreen
+                              : (offer.durationArrow == 'DOWN' ? const Color(0xFFF87171) : Neon.white70),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ),
                   ],

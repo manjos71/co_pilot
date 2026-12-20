@@ -108,11 +108,11 @@ void main() {
     await tester.pumpAndSettle();
     TextField byLabel(String l) => tester.widget<TextField>(find.ancestor(of: find.text(l), matching: find.byType(TextField)));
     // Abre com os totais do card (0,4 + 1,7 km; 1 + 4 min)
-    expect(byLabel('Distância percorrida *').controller!.text, '2,1');
-    expect(byLabel('Tempo total *').controller!.text, '5');
+    expect(byLabel('Distância percorrida').controller!.text, '2,1');
+    expect(byLabel('Tempo total').controller!.text, '5');
 
-    await tester.enterText(find.ancestor(of: find.text('Distância percorrida *'), matching: find.byType(TextField)), '10');
-    await tester.enterText(find.ancestor(of: find.text('Tempo total *'), matching: find.byType(TextField)), '30');
+    await tester.enterText(find.ancestor(of: find.text('Distância percorrida'), matching: find.byType(TextField)), '10');
+    await tester.enterText(find.ancestor(of: find.text('Tempo total'), matching: find.byType(TextField)), '30');
     await tester.scrollUntilVisible(find.text('Salvar alterações'), 200, scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Salvar alterações'));
@@ -165,7 +165,7 @@ void main() {
 
     testWidgets('leitura do fim escapou: lança o valor ajustado', (tester) async {
       await open(tester, card(price: 13.9));
-      expect(text(tester, 'Valor da corrida (R\$) *'), '13,9');
+      expect(text(tester, 'Valor da corrida (R\$)'), '13,9');
       expect(text(tester, adjLabel), isEmpty);
       await tester.enterText(field(adjLabel), '15,02');
       final data = await save(tester);
@@ -176,7 +176,7 @@ void main() {
 
     testWidgets('card já ajustado abre com os dois valores; esvaziar desfaz o ajuste', (tester) async {
       await open(tester, card(price: 23.8, listed: 19.8));
-      expect(text(tester, 'Valor da corrida (R\$) *'), '19,8');
+      expect(text(tester, 'Valor da corrida (R\$)'), '19,8');
       expect(text(tester, adjLabel), '23,8');
       await tester.enterText(field(adjLabel), '');
       final data = await save(tester);

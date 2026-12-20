@@ -23,9 +23,18 @@ class ChartBand {
 }
 
 class ChartSeries {
-  ChartSeries(this.name, this.points);
+  ChartSeries(this.name, this.points, {this.dashed = false, this.colorIndex, this.labelLastOnly = false});
   final String name;
   final List<ChartPoint> points;
+
+  /// Linha tracejada (ex.: projeção do mês).
+  final bool dashed;
+
+  /// Cor da paleta (null = a da posição da série).
+  final int? colorIndex;
+
+  /// Escreve o valor só no último ponto (séries que acompanham outra, para não embolar os números).
+  final bool labelLastOnly;
 }
 
 /// Especificação de gráfico. Vem do app (ex.: R$/h da jornada) ou da IA, num bloco ```grafico {json}```:
@@ -176,9 +185,9 @@ class ChartView extends StatelessWidget {
             Wrap(spacing: 12, children: [
               for (var i = 0; i < spec.series.length; i++)
                 Row(mainAxisSize: MainAxisSize.min, children: [
-                  Container(width: 10, height: 10, color: _palette[i % _palette.length]),
+                  Container(width: 10, height: 10, color: _palette[(spec.series[i].colorIndex ?? i) % _palette.length]),
                   const SizedBox(width: 4),
-                  Text(spec.series[i].name, style: TextStyle(color: Neon.white70, fontSize: 11)),
+                  Flexible(child: Text(spec.series[i].name, style: TextStyle(color: Neon.white70, fontSize: 11))),
                 ]),
             ]),
         ],
@@ -276,8 +285,9 @@ class _ChartPainter extends CustomPainter {
       if (i % xLabelEvery == 0) _text(canvas, xl, Offset(x, top + h + 4), center: true);
     }
     for (var si = 0; si < spec.series.length; si++) {
-      final color = _palette[si % _palette.length];
-      final pts = [...spec.series[si].points]..sort((a, b) => a.x.compareTo(b.x));
+      final series = spec.series[si];
+      final color = _palette[(series.colorIndex ?? si) % _palette.length];
+      final pts = [...series.points]..sort((a, b) => a.x.compareTo(b.x));
       final line = Paint()
         ..color = color
         ..strokeWidth = 2.4
@@ -287,9 +297,21 @@ class _ChartPainter extends CustomPainter {
         final o = Offset(px(pts[i].x), py(pts[i].y));
         i == 0 ? path.moveTo(o.dx, o.dy) : path.lineTo(o.dx, o.dy);
       }
-      canvas.drawPath(path, line);
+      if (series.dashed) {
+        for (final m in path.computeMetrics()) {
+          for (var d = 0.0; d < m.length; d += 12) {
+            canvas.drawPath(m.extractPath(d, math.min(d + 7, m.length)), line);
+          }
+        }
+      } else {
+        canvas.drawPath(path, line);
+      }
       for (final p in pts) {
         final o = Offset(px(p.x), py(p.y));
+        if (series.labelLastOnly && !identical(p, pts.last)) {
+          canvas.drawCircle(o, 2.5, Paint()..color = color);
+          continue;
+        }
         canvas.drawCircle(o, 3.5, Paint()..color = color);
         _text(canvas, p.y.toStringAsFixed(spec.valueDecimals).replaceAll('.', spec.valueDecimals > 0 ? ',' : '.'),
             Offset(o.dx, o.dy - 15), center: true, color: Neon.white, size: 9.5);

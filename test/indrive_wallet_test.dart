@@ -25,6 +25,12 @@ void main() {
       expect(parseBrlAmount(''), isNull);
       expect(parseBrlAmount('abc'), isNull);
     });
+    test('zero vale na correção do saldo ou do bônus', () {
+      expect(parseBrlAmount('0', allowZero: true), 0);
+      expect(parseBrlAmount('0,00', allowZero: true), 0);
+      expect(parseBrlAmount('-0', allowNegative: true, allowZero: true), 0);
+      expect(parseBrlAmount('abc', allowZero: true), isNull);
+    });
     test('formato do saldo', () {
       expect(walletBrl(5), 'R\$ 5,00');
       expect(walletBrl(-7.81), '−R\$ 7,81');
@@ -51,7 +57,10 @@ void main() {
             return wallet;
           case 'setInDriveBalance':
             final v = (call.arguments as Map)['amount'] as double;
-            return wallet = {'configured': true, 'balance': v, 'projected': v};
+            return wallet = {...wallet, 'configured': true, 'balance': v, 'projected': v};
+          case 'setInDriveBonus':
+            final v = (call.arguments as Map)['amount'] as double;
+            return wallet = {...wallet, 'bonus': v};
           case 'addInDriveRecharge':
             final v = (call.arguments as Map)['amount'] as double;
             final b = (wallet['balance'] as double) + v;
@@ -91,7 +100,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), '5');
     await tester.pump();
-    await tester.tap(find.text('Salvar saldo'));
+    await tester.tap(find.text('Salvar saldo R\$ 5,00'));
     await tester.pumpAndSettle();
     expect(calls.last.method, 'setInDriveBalance');
     expect((calls.last.arguments as Map)['amount'], 5.0);
@@ -107,11 +116,65 @@ void main() {
     expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
     await tester.enterText(find.byType(TextField), '20');
     await tester.pump();
-    await tester.tap(find.text('Salvar recarga'));
+    await tester.tap(find.text('Salvar recarga R\$ 20,00'));
     await tester.pumpAndSettle();
     expect(calls.last.method, 'addInDriveRecharge');
     expect((calls.last.arguments as Map)['amount'], 20.0);
     expect(find.text('Saldo do inDrive: R\$ 12,19'), findsOneWidget);
+  });
+
+  testWidgets('bônus: informa o bônus que o inDrive mostra (separado da carteira)', (tester) async {
+    wallet = {'configured': true, 'balance': 7.63, 'projected': 7.63, 'bonus': 41.0};
+    await openSheet(tester);
+    expect(find.text('R\$ 7,63'), findsOneWidget);
+    expect(find.text('Bônus R\$ 41,00 · paga as próximas taxas'), findsOneWidget);
+    await tester.tap(find.text('Bônus'));
+    await tester.pumpAndSettle();
+    expect(find.text('Bônus que o inDrive mostra agora'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '34,72');
+    await tester.pump();
+    await tester.tap(find.text('Salvar bônus R\$ 34,72'));
+    await tester.pumpAndSettle();
+    expect(calls.last.method, 'setInDriveBonus');
+    expect((calls.last.arguments as Map)['amount'], 34.72);
+    expect(find.text('Saldo do inDrive: R\$ 7,63 · bônus R\$ 34,72'), findsOneWidget);
+  });
+
+  testWidgets('saldo: negativo pelo segmento (teclado sem "−") e zero também salvam', (tester) async {
+    wallet = {'configured': true, 'balance': 42.35, 'projected': 42.35};
+    await openSheet(tester);
+    await tester.tap(find.text('Saldo'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Negativo'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), '3,50');
+    await tester.pump();
+    await tester.tap(find.text('Salvar saldo −R\$ 3,50'));
+    await tester.pumpAndSettle();
+    expect(calls.last.method, 'setInDriveBalance');
+    expect((calls.last.arguments as Map)['amount'], -3.5);
+
+    await openSheet(tester);
+    await tester.tap(find.text('Saldo'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '0');
+    await tester.pump();
+    await tester.tap(find.text('Salvar saldo R\$ 0,00'));
+    await tester.pumpAndSettle();
+    expect(calls.last.method, 'setInDriveBalance');
+    expect((calls.last.arguments as Map)['amount'], 0.0);
+  });
+
+  testWidgets('valor que não dá para salvar explica o porquê', (tester) async {
+    wallet = {'configured': true, 'balance': 5.0, 'projected': 5.0};
+    await openSheet(tester);
+    await tester.enterText(find.byType(TextField), 'abc');
+    await tester.pump();
+    expect(find.text('Valor não reconhecido. Ex.: 7,63'), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
+    await tester.enterText(find.byType(TextField), '0');
+    await tester.pump();
+    expect(find.text('A recarga precisa ser maior que zero'), findsOneWidget);
   });
 
   Future<void> pumpHome(WidgetTester tester) async {
@@ -131,6 +194,14 @@ void main() {
     await pumpHome(tester);
     expect(find.text('Carteira inDrive'), findsOneWidget);
     expect(find.text('R\$ 5,00'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Início: bônus aparece embaixo, separado do saldo', (tester) async {
+    wallet = {'configured': true, 'balance': 7.63, 'projected': 7.63, 'bonus': 34.72};
+    await pumpHome(tester);
+    expect(find.text('R\$ 7,63'), findsOneWidget);
+    expect(find.text('Bônus R\$ 34,72'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

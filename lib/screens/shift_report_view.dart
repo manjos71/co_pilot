@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import '../bridge.dart';
 import '../services/day_report.dart';
 import '../services/earnings_goal.dart';
+import '../services/month_earnings.dart';
 import '../theme.dart';
 import '../widgets/app_sheet.dart';
 import '../widgets/bento.dart';
@@ -70,7 +71,13 @@ String reportRangeLabel(DateTime from, DateTime to, DateTime now) {
   return same ? '${day(from)} ${hm(from)} → ${hm(to)}' : '${day(from)} ${hm(from)} → ${day(to)} ${hm(to)}';
 }
 
-enum ReportMode { day, shift, goal }
+enum ReportMode { day, shift, goal, month }
+
+const _monthNames = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro',
+  'outubro', 'novembro', 'dezembro'];
+
+/// "dezembro de 2026".
+String reportMonthLabel(DateTime m) => '${_monthNames[m.month - 1]} de ${m.year}';
 
 class _ShiftReportViewState extends State<ShiftReportView> {
   late DateTime _now = widget.now ?? DateTime.now();
@@ -78,6 +85,10 @@ class _ShiftReportViewState extends State<ShiftReportView> {
   ReportMode _mode = ReportMode.day;
   int? _shiftIdx; // null = o turno mais recente
   AppSettings? _settings; // para a meta
+  late DateTime _month = DateTime(_now.year, _now.month);
+
+  /// Ganhos guardados no "Limpar histórico": o mês soma o histórico e eles.
+  List<OfferRecord> _archive = const [];
 
   @override
   void initState() {
@@ -85,10 +96,29 @@ class _ShiftReportViewState extends State<ShiftReportView> {
     _loadSettings();
   }
 
+  /// A tela fica aberta o dia todo: a cada histórico novo o "agora" anda junto (18/12: o 145 informado às 16:57
+  /// foi gravado às 08:46, hora em que o relatório abriu, e caiu na sessão 2). Quem olhava "hoje" segue no novo hoje.
+  @override
+  void didUpdateWidget(covariant ShiftReportView old) {
+    super.didUpdateWidget(old);
+    _refreshNow();
+  }
+
+  void _refreshNow() {
+    if (widget.now != null) return;
+    final wasToday = _isToday;
+    _now = DateTime.now();
+    if (wasToday) _day = DateTime(_now.year, _now.month, _now.day);
+  }
+
   Future<void> _loadSettings() async {
     try {
       final s = await Native.getSettings();
       if (mounted) setState(() => _settings = s);
+    } catch (_) {}
+    try {
+      final a = await Native.earningsArchive();
+      if (mounted) setState(() => _archive = a);
     } catch (_) {}
   }
 
@@ -102,6 +132,7 @@ class _ShiftReportViewState extends State<ShiftReportView> {
   ({DateTime from, DateTime to})? _range(List<({DateTime from, DateTime to})> shifts) {
     switch (_mode) {
       case ReportMode.day:
+      case ReportMode.month:
         return null;
       case ReportMode.shift:
         if (shifts.isEmpty) return null;
@@ -116,18 +147,31 @@ class _ShiftReportViewState extends State<ShiftReportView> {
   }
 
   /// Km do odômetro do turno para o período mostrado: gravados no fim dele (ou agora, se ainda corre).
-  Future<void> _editOdometer(DayReport r, DateTime stamp) async {
-    final ctl = TextEditingController(
-        text: r.odoLast == null ? '' : r.odoLast!.km.toStringAsFixed(1).replaceAll('.', ',').replaceAll(',0', ''));
-    final last = r.odoLast;
+  Future<void> _editOdometer(DayReport r, DateTime stamp) => _editOdo(current: r.odoLast, stamp: stamp);
+
+  /// Lê o odômetro de início ou de fim de uma sessão (ou do período): grava em [stamp]; [current] é a leitura que
+  /// a nova substitui.
+  Future<void> _editOdo({OdometerReading? current, required DateTime stamp, bool start = false, String? sessionLabel}) async {
+    String fmt(double v) => v.toStringAsFixed(1).replaceAll('.', ',').replaceAll(',0', '');
+    final ctl = TextEditingController(text: current == null ? '' : fmt(current.km));
+    final last = current;
     final saving = ValueNotifier(false);
     Future<void> act(BuildContext ctx, {bool delete = false}) async {
       final km = double.tryParse(ctl.text.trim().replaceAll(',', '.'));
-      if (!delete && (km == null || km <= 0)) return;
+      if (!delete && (km == null || km < 0 || (!start && km <= 0))) return;
       saving.value = true;
       try {
-        if (last != null) DayReport.odometer = await Native.deleteOdometer(last.id);
-        if (!delete) DayReport.odometer = await Native.addOdometer(km!, at: stamp);
+        if (last != null) {
+          // Toques repetidos no mesmo campo gravam cópias com 1 ms de diferença: saem todas, senão a anterior volta
+          final same = [
+            for (final o in DayReport.odometer)
+              if (o.isStart == last.isStart && (o.id - last.id).abs() < 1000) o.id
+          ];
+          for (final id in {last.id, ...same}) {
+            DayReport.odometer = await Native.deleteOdometer(id);
+          }
+        }
+        if (!delete) DayReport.odometer = await Native.addOdometer(km!, at: stamp, start: start);
         if (ctx.mounted) Navigator.pop(ctx, true);
       } catch (_) {
         saving.value = false;
@@ -140,8 +184,10 @@ class _ShiftReportViewState extends State<ShiftReportView> {
 
     final changed = await showAppSheet<bool>(
       context,
-      title: 'Odômetro do turno',
-      subtitle: 'Km rodados neste período (parcial zerado no início)',
+      title: sessionLabel == null ? 'Odômetro do turno' : '${start ? 'Início' : 'Fim'} da $sessionLabel',
+      subtitle: start
+          ? 'Odômetro parcial quando a sessão começou'
+          : 'Odômetro parcial quando a sessão terminou',
       icon: Icons.route_rounded,
       iconColor: Neon.purple,
       builder: (ctx) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
@@ -149,12 +195,15 @@ class _ShiftReportViewState extends State<ShiftReportView> {
           controller: ctl,
           autofocus: true,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(labelText: 'Km rodados', suffixText: 'km'),
+          decoration: InputDecoration(labelText: start ? 'Odômetro no início' : 'Odômetro no fim', suffixText: 'km'),
         ),
         const SizedBox(height: 8),
         Text(
-          'Fica gravado no fim do período (${DayReport.hhmm(stamp)}), mesmo informado depois: entra no km sem '
-          'passageiro, no custo e no lucro deste relatório.',
+          start
+              ? 'Sem início, a sessão continua de onde o odômetro parou (a primeira começa em 0, ou de onde parou o dia anterior se o trabalho virou a meia-noite). Informe se zerou '
+                  'ou se o odômetro já estava com outro valor: os km da sessão serão fim − início.'
+              : 'Fica gravado em ${DayReport.hhmm(stamp)}. Se as sessões anteriores ficaram sem fim, estes km valem '
+                  'para elas juntas. Entra no km sem passageiro, no custo e no lucro deste relatório.',
           style: AppText.caption.copyWith(color: Neon.textDim),
         ),
       ]),
@@ -198,12 +247,19 @@ class _ShiftReportViewState extends State<ShiftReportView> {
         final s = _settings!;
         return reportRangeLabel(
             DateTime.fromMillisecondsSinceEpoch(s.goalStart), DateTime.fromMillisecondsSinceEpoch(s.goalEnd), _now);
+      case ReportMode.month:
+        return reportMonthLabel(_month);
     }
   }
 
   /// Cabeçalho que só entra na imagem (a tela já mostra o recorte nos controles do topo).
   Widget _exportHeader(({DateTime from, DateTime to})? range) {
-    final name = switch (_mode) { ReportMode.day => 'Dia', ReportMode.shift => 'Turno', ReportMode.goal => 'Meta' };
+    final name = switch (_mode) {
+      ReportMode.day => 'Dia',
+      ReportMode.shift => 'Turno',
+      ReportMode.goal => 'Meta',
+      ReportMode.month => 'do mês',
+    };
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -226,6 +282,8 @@ class _ShiftReportViewState extends State<ShiftReportView> {
       case ReportMode.goal:
         final f = DateTime.fromMillisecondsSinceEpoch(_settings!.goalStart);
         return 'relatorio-meta-${stamp(f)}-${two(f.hour)}${two(f.minute)}.png';
+      case ReportMode.month:
+        return 'relatorio-mes-${_month.year}-${two(_month.month)}.png';
     }
   }
 
@@ -333,6 +391,177 @@ class _ShiftReportViewState extends State<ShiftReportView> {
 
   bool get _isToday => _day == DateTime(_now.year, _now.month, _now.day);
 
+  /// Odômetro por sessão: início (0 se não informado na 1ª; senão continua) e fim de cada uma, e os km de cada grupo.
+  Widget _odoSessions(DayReport r) {
+    final ss = r.odoSessions;
+    String fmt(double v) => '${v.toStringAsFixed(1).replaceAll('.', ',').replaceAll(',0', '')} km';
+    final rows = <Widget>[];
+    for (final o in ss) {
+      final label = 'sessão ${o.index + 1}';
+      final s = o.session;
+      final startText = o.start != null
+          ? fmt(o.start!.km)
+          : (o.index == 0 ? fmt(r.odoInitial ?? 0) : (ss[o.index - 1].end != null ? fmt(ss[o.index - 1].end!.km) : 'continua'));
+      final String result;
+      if (o.km == null) {
+        result = 'sem fim: informe o odômetro no fim desta sessão ou de uma seguinte';
+      } else if (o.shared) {
+        final n = [for (final i in o.group) '${i + 1}'];
+        final names = n.length < 2 ? n.join() : '${n.sublist(0, n.length - 1).join(', ')} e ${n.last}';
+        result = '${fmt(o.km!)} nas sessões $names juntas';
+      } else {
+        result = '${fmt(o.km!)} rodados';
+      }
+      rows.add(Padding(
+        padding: EdgeInsets.only(top: o.index == 0 ? 0 : 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Sessão ${o.index + 1} · ${DayReport.hhmm(s.start)} – ${DayReport.hhmm(s.end)}', style: AppText.headline),
+          const SizedBox(height: 6),
+          Row(children: [
+            Expanded(
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(minimumSize: const Size(44, 48)),
+                onPressed: _capturing
+                    ? null
+                    : () => _editOdo(current: o.start, stamp: s.start, start: true, sessionLabel: label),
+                child: Text('Início: $startText', maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(minimumSize: const Size(44, 48)),
+                onPressed: _capturing
+                    ? null
+                    : () {
+                        // Última sessão de hoje: grava agora (o relógio do toque, não o da abertura da tela) — nunca
+                        // antes do fim dela; as outras, no fim de cada uma.
+                        final now = widget.now ?? DateTime.now();
+                        final live = o.index == ss.length - 1 && _isToday && _mode == ReportMode.day && now.isAfter(s.end);
+                        _editOdo(current: o.end, stamp: live ? now : s.end, sessionLabel: label);
+                      },
+                child: Text('Fim: ${o.end == null ? '—' : fmt(o.end!.km)}', maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 4),
+          Text(result,
+              style: AppText.caption.copyWith(color: o.km == null ? Neon.textDim : Neon.purple, fontWeight: FontWeight.w600)),
+        ]),
+      ));
+    }
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: Glass.card(radius: Radii.md, tint: Neon.purple),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(Icons.route_rounded, size: 18, color: Neon.purple),
+          const SizedBox(width: 8),
+          Expanded(child: Text('Odômetro por sessão', style: AppText.headline)),
+          if (r.odoKm != null) Text('${r.odoKm!.toStringAsFixed(1).replaceAll('.', ',')} km', style: AppText.headline),
+        ]),
+        const SizedBox(height: 10),
+        ...rows,
+      ]),
+    );
+  }
+
+  bool get _isThisMonth => _month.year == _now.year && _month.month == _now.month;
+
+  void _shiftMonth(int by) => setState(() {
+        _now = widget.now ?? DateTime.now();
+        _month = DateTime(_month.year, _month.month + by);
+      });
+
+  /// Mês: bruto e líquido acumulados, projeção pelo ritmo (média por dia trabalhado × dias do mês) e os gráficos.
+  List<Widget> _monthShot(MonthEarnings m) {
+    const brl = DayReport.brl;
+    if (m.isEmpty) {
+      return [
+        EmptyState(
+          compact: true,
+          icon: Icons.calendar_month_rounded,
+          title: 'Nenhum ganho neste mês',
+          message: _isThisMonth
+              ? 'As corridas concluídas do mês somam aqui dia a dia, mesmo se você limpar o histórico.'
+              : 'Use as setas para outro mês.',
+          actionLabel: _isThisMonth ? null : 'Voltar para este mês',
+          actionIcon: Icons.today_rounded,
+          onAction: _isThisMonth
+              ? null
+              : () => setState(() {
+                    _now = widget.now ?? DateTime.now();
+                    _month = DateTime(_now.year, _now.month);
+                  }),
+        ),
+      ];
+    }
+    final days = m.workedDays;
+    return [
+      BentoTile(
+        icon: Icons.payments_rounded,
+        color: Neon.lime,
+        title: 'Bruto no mês',
+        value: brl(m.gross),
+        subtitle: [
+          '$days ${days == 1 ? 'dia trabalhado' : 'dias trabalhados'}',
+          '${m.rides} ${m.rides == 1 ? 'corrida' : 'corridas'}',
+          'média ${brl(m.avgGross)}/dia',
+        ].join('  •  '),
+      ),
+      const SizedBox(height: 12),
+      BentoTile(
+        icon: Icons.account_balance_wallet_rounded,
+        color: Neon.okGreen,
+        title: 'Líquido no mês',
+        value: brl(m.net),
+        subtitle: m.hasCost
+            ? 'Bruto − custo do veículo e pedágios lançados nos cards • média ${brl(m.avgNet)}/dia'
+            : 'Igual ao bruto: os cards não têm custo do veículo. Configure em Ajustes → Custos do veículo.',
+      ),
+      const SizedBox(height: 12),
+      BentoRow(children: [
+        BentoTile(
+          icon: Icons.schedule_rounded,
+          color: Neon.cyan,
+          title: 'Horas por dia',
+          value: m.hours < 0.05 ? '—' : hoursLabel(m.avgHours),
+          subtitle: m.hours < 0.05
+              ? 'Sem horas registradas no mês'
+              : 'média por dia trabalhado • ${hoursLabel(m.hours)} no mês',
+        ),
+        BentoTile(
+          icon: Icons.speed_rounded,
+          color: Neon.cyan,
+          title: 'Valor por hora',
+          value: m.perHour == null ? '—' : '${brl(m.perHour!)}/h',
+          subtitle: 'média do mês, sem as pausas',
+        ),
+      ]),
+      if (m.isCurrent) ...[
+        const SizedBox(height: 12),
+        BentoTile(
+          icon: Icons.trending_up_rounded,
+          color: Neon.amber,
+          title: 'Projeção do mês no ritmo atual',
+          value: brl(m.projectedGross),
+          subtitle: [
+            'média ${brl(m.avgGross)} por dia trabalhado × ${m.daysInMonth} dias',
+            if (m.hasCost) 'líquido ${brl(m.projectedNet)}',
+          ].join('  •  '),
+        ),
+      ],
+      for (final c in [m.accumulatedChart(), m.dailyChart()]) ...[
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
+          decoration: Glass.card(),
+          child: ChartView(spec: c),
+        ),
+      ],
+    ];
+  }
+
   void _shift(int days) => setState(() {
         _now = widget.now ?? DateTime.now();
         _day = DateTime(_day.year, _day.month, _day.day + days);
@@ -353,9 +582,12 @@ class _ShiftReportViewState extends State<ShiftReportView> {
     final odoStamp = range != null
         ? range.to
         : (_isToday ? _now : DateTime(_day.year, _day.month, _day.day, 23, 59));
-    final noun = switch (_mode) { ReportMode.day => 'dia', ReportMode.shift => 'turno', ReportMode.goal => 'período' };
+    final noun = switch (_mode) { ReportMode.day => 'dia', ReportMode.shift => 'turno', ReportMode.goal => 'período', ReportMode.month => 'mês' };
     const brl = DayReport.brl;
-    final empty = r.records.isEmpty && r.bonuses.isEmpty;
+    final month = _mode == ReportMode.month
+        ? MonthEarnings.build(MonthEarnings.merge(widget.history, _archive), _month, now: _now)
+        : null;
+    final empty = month != null ? month.isEmpty : r.records.isEmpty && r.bonuses.isEmpty;
     final perHour = r.workHours > 0.05 ? '${brl(r.revenue / r.workHours)}/h' : '—';
     final charts = [
       if (r.completed.isNotEmpty || r.extrasTotal > 0) r.platformChart(),
@@ -368,6 +600,9 @@ class _ShiftReportViewState extends State<ShiftReportView> {
 
     final shot = <Widget>[
       if (_capturing) _exportHeader(range),
+      if (month != null)
+        ..._monthShot(month)
+      else ...[
       if (_mode == ReportMode.goal) ...[
         _goalTile(r),
         const SizedBox(height: 12),
@@ -450,9 +685,9 @@ class _ShiftReportViewState extends State<ShiftReportView> {
             subtitle: '${r.completedKm.toStringAsFixed(1).replaceAll('.', ',')} km em corridas • '
                 '${r.emptyKm!.toStringAsFixed(1).replaceAll('.', ',')} km sem passageiro '
                 '(${(r.emptyKm! / r.odoKm! * 100).round()}%)',
-            onTap: () => _editOdometer(r, odoStamp),
+            onTap: r.odoSessions.isEmpty ? () => _editOdometer(r, odoStamp) : null,
           ),
-        ] else if (_mode != ReportMode.day && !_capturing) ...[
+        ] else if (r.odoSessions.isEmpty && _mode != ReportMode.day && !_capturing) ...[
           const SizedBox(height: 12),
           BentoTile(
             icon: Icons.route_rounded,
@@ -462,6 +697,10 @@ class _ShiftReportViewState extends State<ShiftReportView> {
             subtitle: 'Toque e digite os km do odômetro parcial para ver km sem passageiro, custo e lucro',
             onTap: () => _editOdometer(r, odoStamp),
           ),
+        ],
+        if (r.odoSessions.isNotEmpty && !_capturing) ...[
+          const SizedBox(height: 12),
+          _odoSessions(r),
         ],
         if (r.odoReminder != null) ...[
           const SizedBox(height: 8),
@@ -506,6 +745,7 @@ class _ShiftReportViewState extends State<ShiftReportView> {
           ),
         ],
         ],
+      ],
     ];
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
@@ -515,6 +755,7 @@ class _ShiftReportViewState extends State<ShiftReportView> {
             const ButtonSegment(value: ReportMode.day, label: Text('Dia')),
             const ButtonSegment(value: ReportMode.shift, label: Text('Turno')),
             if (_hasGoal) const ButtonSegment(value: ReportMode.goal, label: Text('Meta')),
+            const ButtonSegment(value: ReportMode.month, label: Text('Mês')),
           ],
           selected: {_mode},
           showSelectedIcon: false,
@@ -542,6 +783,24 @@ class _ShiftReportViewState extends State<ShiftReportView> {
               constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
               icon: const Icon(Icons.chevron_right_rounded),
               onPressed: shiftIdx < shifts.length - 1 ? () => setState(() => _shiftIdx = shiftIdx + 1) : null,
+            ),
+          ])
+        else if (_mode == ReportMode.month)
+          Row(children: [
+            IconButton(
+              tooltip: 'Mês anterior',
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              icon: const Icon(Icons.chevron_left_rounded),
+              onPressed: () => _shiftMonth(-1),
+            ),
+            Expanded(
+              child: Text(reportMonthLabel(_month), textAlign: TextAlign.center, style: AppText.headline),
+            ),
+            IconButton(
+              tooltip: 'Próximo mês',
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              icon: const Icon(Icons.chevron_right_rounded),
+              onPressed: _isThisMonth ? null : () => _shiftMonth(1),
             ),
           ])
         else if (_mode == ReportMode.goal)

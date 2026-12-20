@@ -11,6 +11,7 @@ import 'home_screen.dart';
 import 'indrive_campaign_page.dart';
 import 'uber_mission_page.dart';
 import 'goal_sheet.dart';
+import 'voice_sheet.dart';
 import 'indrive_wallet_sheet.dart';
 import 'pause_sheet.dart';
 import 'semaforo_hub.dart';
@@ -206,8 +207,8 @@ List<AjustesEntry> ajustesEntries(AppSettings s, {required bool tablet}) {
       icon: Icons.stairs_rounded,
       color: Neon.amber,
       title: 'Campanha da 99',
-      subtitle: 'Multiplica 99: fases, bônus e taxa de finalização (liga só no dia)',
-      keywords: 'multiplica campanha fase bonus incentivo finalizacao tf 99',
+      subtitle: 'Multiplica ou Completa: fases, bônus ou valor garantido e finalização (liga só no dia)',
+      keywords: 'multiplica completa campanha fase faixa garantido bonus incentivo finalizacao tf 99',
       page: (a) => const Campaign99Page(),
     ),
     AjustesEntry(
@@ -221,6 +222,15 @@ List<AjustesEntry> ajustesEntries(AppSettings s, {required bool tablet}) {
     ),
     AjustesEntry(
       group: 'Corridas',
+      icon: Icons.record_voice_over_rounded,
+      color: Neon.cyan,
+      title: 'Avisos por voz',
+      subtitle: '${onOff(s.voiceAlerts)}: oferta com parada, lembrete do endereço e corrida em área de risco',
+      keywords: 'voz falar tts audio aviso parada paradas lembrete endereco som carro risco area roxo',
+      action: (ctx) => showVoiceSheet(ctx),
+    ),
+    AjustesEntry(
+      group: 'Corridas',
       icon: Icons.flag_circle_rounded,
       color: Neon.cyan,
       title: 'Meta do turno',
@@ -229,6 +239,16 @@ List<AjustesEntry> ajustesEntries(AppSettings s, {required bool tablet}) {
           : 'Quanto quer ganhar e até quando; o Início mostra se chega no ritmo atual',
       keywords: 'meta objetivo alvo ganho turno prazo ritmo valor hora r\$/h quando chego',
       action: (ctx) => showGoalSheet(ctx),
+    ),
+    AjustesEntry(
+      group: 'Corridas',
+      icon: Icons.navigation_rounded,
+      color: Neon.okGreen,
+      title: 'Hora de chegada do Waze',
+      subtitle: 'Corrida em andamento no Início: adiantado sobe o R\$/h, atrasado desce. Libere o acesso a notificações',
+      keywords: 'waze google maps chegada eta notificacao notificações navegacao gps corrida andamento atrasado adiantado '
+          'valor hora r\$/h tempo previsto',
+      action: (ctx) => Native.openNavEtaAccess(),
     ),
     AjustesEntry(
       group: 'Corridas',

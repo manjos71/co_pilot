@@ -318,3 +318,146 @@ class FilterTile extends StatelessWidget {
     );
   }
 }
+
+/// Meia-noite do dia de [t].
+DateTime dayStart(DateTime t) => DateTime(t.year, t.month, t.day);
+
+/// Filtro de data das Corridas: um dia, ou os 7 dias que terminam em [day]. Sem filtro = todas as datas.
+class HistoryDateFilter {
+  const HistoryDateFilter.day(this.day) : week = false;
+  const HistoryDateFilter.week(this.day) : week = true;
+
+  /// Meia-noite do dia (o último, nos 7 dias).
+  final DateTime day;
+  final bool week;
+
+  DateTime get start => week ? DateTime(day.year, day.month, day.day - 6) : day;
+  DateTime get end => DateTime(day.year, day.month, day.day + 1);
+
+  bool contains(int ms) {
+    final t = DateTime.fromMillisecondsSinceEpoch(ms);
+    return !t.isBefore(start) && t.isBefore(end);
+  }
+
+  /// "Hoje", "Ontem", "7 dias" ou "12/12".
+  String label(DateTime today) {
+    if (week) return '7 dias';
+    if (day == today) return 'Hoje';
+    if (day == DateTime(today.year, today.month, today.day - 1)) return 'Ontem';
+    return '${day.day.toString().padLeft(2, '0')}/${day.month.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  bool operator ==(Object other) => other is HistoryDateFilter && other.day == day && other.week == week;
+
+  @override
+  int get hashCode => Object.hash(day, week);
+}
+
+/// Bloco "Data" do topo dos filtros: atalhos (Todas, Hoje, Ontem, 7 dias, Outro dia), setas para andar de um dia
+/// ao outro e calendário na própria gaveta (sem abrir outro pop-up).
+class DateFilterBlock extends StatefulWidget {
+  const DateFilterBlock({super.key, required this.value, required this.onChanged, this.today, this.firstDate});
+
+  final HistoryDateFilter? value;
+  final ValueChanged<HistoryDateFilter?> onChanged;
+
+  /// Para teste; padrão = hoje.
+  final DateTime? today;
+  final DateTime? firstDate;
+
+  @override
+  State<DateFilterBlock> createState() => _DateFilterBlockState();
+}
+
+class _DateFilterBlockState extends State<DateFilterBlock> {
+  bool _calendar = false;
+
+  static const _weekdays = ['seg.', 'ter.', 'qua.', 'qui.', 'sex.', 'sáb.', 'dom.'];
+
+  DateTime get _today => dayStart(widget.today ?? DateTime.now());
+
+  void _set(HistoryDateFilter? v, {bool calendar = false}) {
+    setState(() => _calendar = calendar);
+    widget.onChanged(v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final v = widget.value;
+    final today = _today;
+    final yesterday = DateTime(today.year, today.month, today.day - 1);
+    final isDay = v != null && !v.week;
+    final other = isDay && v.day != today && v.day != yesterday;
+    Widget chip(String label, bool selected, VoidCallback onTap) => ChoiceChip(
+          label: Text(label),
+          selected: selected,
+          onSelected: (_) => onTap(),
+        );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 10, 4, 8),
+          child: Text('Data', style: AppText.caption.copyWith(color: Neon.textDim, fontWeight: FontWeight.w700)),
+        ),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          chip('Todas', v == null, () => _set(null)),
+          chip('Hoje', isDay && v.day == today, () => _set(HistoryDateFilter.day(today))),
+          chip('Ontem', isDay && v.day == yesterday, () => _set(HistoryDateFilter.day(yesterday))),
+          chip('7 dias', v != null && v.week, () => _set(HistoryDateFilter.week(today))),
+          chip(other ? v.label(today) : 'Outro dia', other || _calendar,
+              () => _set(HistoryDateFilter.day(isDay ? v.day : yesterday), calendar: true)),
+        ]),
+        if (isDay) ...[
+          const SizedBox(height: 8),
+          Row(children: [
+            IconButton(
+              tooltip: 'Dia anterior',
+              icon: const Icon(Icons.chevron_left_rounded),
+              onPressed: () => _set(HistoryDateFilter.day(DateTime(v.day.year, v.day.month, v.day.day - 1)),
+                  calendar: _calendar),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Pressable(
+                onTap: () => setState(() => _calendar = !_calendar),
+                child: Container(
+                  height: 44,
+                  alignment: Alignment.center,
+                  decoration: Glass.card(radius: Radii.sm),
+                  child: Text(
+                    '${_weekdays[v.day.weekday - 1]} ${v.label(today) == 'Hoje' || v.label(today) == 'Ontem' ? '${v.label(today).toLowerCase()}, ' : ''}'
+                    '${v.day.day.toString().padLeft(2, '0')}/${v.day.month.toString().padLeft(2, '0')}/${v.day.year}',
+                    style: AppText.body.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton(
+              tooltip: 'Dia seguinte',
+              icon: const Icon(Icons.chevron_right_rounded),
+              onPressed: v.day.isBefore(today)
+                  ? () => _set(HistoryDateFilter.day(DateTime(v.day.year, v.day.month, v.day.day + 1)), calendar: _calendar)
+                  : null,
+            ),
+          ]),
+          AnimatedSize(
+            duration: Motion.medium,
+            curve: Motion.ease,
+            child: _calendar
+                ? CalendarDatePicker(
+                    initialDate: v.day.isAfter(today) ? today : v.day,
+                    firstDate: widget.firstDate ?? DateTime(today.year - 2),
+                    lastDate: today,
+                    onDateChanged: (d) => _set(HistoryDateFilter.day(dayStart(d))),
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
+        ],
+      ],
+    );
+  }
+}

@@ -455,6 +455,7 @@ class OverlayController(private val context: Context) {
             // Campanha da 99 de hoje: quanto esta corrida rende a mais (só no dia da campanha)
             if (platformKey == "99") try {
                 Store(context).campaign99OfferBonus(offer)?.let { (pct, bonus) -> card.addView(campaignTag(pct, bonus, isCompact)) }
+                Store(context).campaign99CompletaTag(offer)?.let { card.addView(campaignTag(it, isCompact)) }
             } catch (_: Exception) {}
 
             val added = tryAddView(card, params, preferredType)
@@ -851,9 +852,13 @@ class OverlayController(private val context: Context) {
         ).apply { topMargin = sdp(8f) }
     }
 
-    private fun campaignTag(pct: Double, bonus: Double, compact: Boolean): TextView = TextView(context).apply {
+    private fun campaignTag(pct: Double, bonus: Double, compact: Boolean): TextView {
         val p = if (pct % 1.0 == 0.0) pct.toInt().toString() else pct.toString().replace('.', ',')
-        text = "Campanha 99 · +$p% · +${InDriveWallet.brl(bonus)}"
+        return campaignTag("Multiplica 99 · +$p% · +${InDriveWallet.brl(bonus)}", compact)
+    }
+
+    private fun campaignTag(label: String, compact: Boolean): TextView = TextView(context).apply {
+        text = label
         setTextColor(Color.parseColor("#FDE68A"))
         textSize = ssp(if (compact) 11f else 12.5f)
         typeface = Typeface.DEFAULT_BOLD

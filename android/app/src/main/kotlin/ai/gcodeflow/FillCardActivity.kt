@@ -92,18 +92,44 @@ class FillCardActivity : Activity() {
             window.navigationBarColor = Color.TRANSPARENT
         }
         window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        build(intent)
+        safeBuild(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        build(intent)
+        safeBuild(intent)
     }
+
+    /**
+     * O pop-up roda no mesmo processo do serviço de leitura: um erro aqui derrubava os dois no meio da corrida. Falhou,
+     * fecha e fica no diagnóstico.
+     */
+    private fun safeBuild(intent: Intent) {
+        try {
+            build(intent)
+            shownLogged = false
+        } catch (e: Exception) {
+            DiagLog.log("PREENCHER", "pop-up NÃO abriu (card ${Store.formatDateTime(intent.getLongExtra(EXTRA_TIME, 0L))}): " +
+                "${e.javaClass.simpleName}: ${e.message}")
+            finish()
+        }
+    }
+
+    private var shownLogged = false
 
     override fun onStart() {
         super.onStart()
         visibleSince = System.currentTimeMillis()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Confirma que apareceu de fato ("aberto" só diz que foi pedido ao Android)
+        if (!shownLogged && time > 0L) {
+            shownLogged = true
+            DiagLog.log("PREENCHER", "pop-up na tela (card ${Store.formatDateTime(time)})")
+        }
     }
 
     override fun onStop() {
@@ -202,8 +228,14 @@ class FillCardActivity : Activity() {
         val sideBySide = cfg.smallestScreenWidthDp >= 600 || cfg.screenWidthDp > cfg.screenHeightDp
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // Pelo decorView (que cria a janela): "window.insetsController" antes dela existir derrubava o pop-up — e o
+            // serviço junto — no Android 12 e 16 (13/12 no tablet; 15/12 no celular, nas 6 vezes: nunca apareceu)
             val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            window.insetsController?.setSystemBarsAppearance(if (p.light) light else 0, light)
+            try {
+                window.decorView.windowInsetsController?.setSystemBarsAppearance(if (p.light) light else 0, light)
+            } catch (e: Exception) {
+                android.util.Log.w("amigão", "Pop-up: cor das barras do sistema não aplicada: ${e.message}")
+            }
         }
 
         val root = FrameLayout(this)
@@ -649,7 +681,7 @@ class FillCardActivity : Activity() {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     .putExtra(EXTRA_TIME, time)
                     .putExtra(EXTRA_AT_END, atEnd))
-                DiagLog.log("PREENCHER", "pop-up aberto para o card ${Store.formatDateTime(time)}" + if (atEnd) " (fim da viagem)" else "")
+                DiagLog.log("PREENCHER", "pop-up pedido ao Android para o card ${Store.formatDateTime(time)}" + if (atEnd) " (fim da viagem)" else "")
             } catch (e: Exception) {
                 android.util.Log.w("amigão", "Pop-up de preencher card falhou: ${e.message}")
             }

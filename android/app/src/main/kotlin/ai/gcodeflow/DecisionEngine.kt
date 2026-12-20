@@ -73,7 +73,8 @@ object DecisionEngine {
                         for (j in 0 until rulesArr.length()) {
                             val rObj = rulesArr.optJSONObject(j) ?: continue
                             val street = rObj.optString("street", "").trim()
-                            if (street.isNotEmpty()) {
+                            // Rua ignorada: continua na lista do mapa, mas não deixa a tarja roxa
+                            if (street.isNotEmpty() && !rObj.optBoolean("ignored", false)) {
                                 activeRules.add(AddressRule(
                                     street = street,
                                     city = rObj.optString("city", "").ifEmpty { null },
@@ -98,6 +99,16 @@ object DecisionEngine {
         return activeRules
     }
 
+    /**
+     * Regra de área de risco que o endereço [address] aciona sozinho (sem o resto da oferta), ou null. Usada na releitura
+     * da corrida aceita ([RiskRecheck]): o endereço que chega depois da oferta (navegação, edição) diz qual trecho é.
+     */
+    fun riskRule(address: String?, settings: Settings): AddressRule? {
+        if (address.isNullOrBlank()) return null
+        val norm = listOf(normalizeForSearch(address))
+        return rulesFor(settings).firstOrNull { it.matchesOffer(norm) }
+    }
+
     /** inDrive sempre; 99 quando o card é "Negocia" (motorista pode contrapropor, como no inDrive). */
     fun isNegotiable(offer: Offer): Boolean {
         if (offer.source.equals("inDrive", ignoreCase = true)) return true
@@ -114,19 +125,27 @@ object DecisionEngine {
         return (feePctOverride ?: Store.offerFeePct(offer.source, offer.rawTexts) ?: settings.inDriveFeePct).coerceIn(0.0, 50.0)
     }
 
-    /** [extra]: ganho a mais da corrida fora da tarifa (bônus da campanha da 99), somado ao R$/km e ao R$/h. */
-    fun evaluate(offer: Offer, settings: Settings, feePctOverride: Double? = null, extra: Double = 0.0): Evaluation {
+    /**
+     * [extra]: ganho a mais fora da tarifa, somado ao R$/km e ao R$/h. Ninguém passa a campanha da 99 aqui: o semáforo
+     * avalia só a corrida (pedido de 20/12); o bônus fica no selo à parte da tarja.
+     * [forceRisk]: descrição de uma regra de área de risco que vale para esta oferta por decisão fora do mapa (rua incluída
+     * agora pelos Correios, [RiskLearn]; regra já gravada no card, na releitura); sem outra regra acionada, fica com ela.
+     */
+    fun evaluate(offer: Offer, settings: Settings, feePctOverride: Double? = null, extra: Double = 0.0, forceRisk: String? = null): Evaluation {
         val cfg = settings.getThresholdsFor(offer.source)
 
         val totalKm = (offer.pickupKm + offer.tripKm).coerceAtLeast(0.1)
         val totalMin = (offer.pickupMin + offer.tripMin).coerceAtLeast(1)
+        // Card sem distância ou sem tempo (campo não preenchido): R$/km ou R$/h desconhecido (0), sem cor nos gatilhos
+        val kmUnknown = offer.pickupKm + offer.tripKm <= 0.0
+        val minUnknown = offer.tripMinUnknown || offer.pickupMin + offer.tripMin <= 0
 
         // inDrive: o semáforo avalia o que fica com o motorista (tarifa − taxa de serviço)
         val keep = 1.0 - serviceFeePct(offer, settings, feePctOverride) / 100.0
         val netPrice = offer.price * keep + extra.coerceAtLeast(0.0)
-        val perKm = netPrice / totalKm
+        val perKm = if (kmUnknown) 0.0 else netPrice / totalKm
         // Minutos da viagem desconhecidos (card compacto da 99): R$/hora não é calculado (0 = desconhecido)
-        val perHour = if (offer.tripMinUnknown) 0.0 else netPrice / (totalMin / 60.0)
+        val perHour = if (minUnknown) 0.0 else netPrice / (totalMin / 60.0)
 
         // 1. Verificação do Banco de Dados de Endereços Indesejados e Mapas Delimitados
         var matchedBlacklist: String? = null
@@ -143,8 +162,11 @@ object DecisionEngine {
             }
         }
 
+        if (matchedBlacklist == null && forceRisk != null) matchedBlacklist = forceRisk
+
         // 2. Semáforo $/Km
         val kmStatus = when {
+            kmUnknown -> SemaforoStatus.REGULAR
             perKm < cfg.kmRuim -> SemaforoStatus.BAD
             perKm >= cfg.kmBom -> SemaforoStatus.GOOD
             else -> SemaforoStatus.REGULAR
@@ -152,7 +174,7 @@ object DecisionEngine {
 
         // 3. Semáforo $/Hora
         val hourStatus = when {
-            offer.tripMinUnknown -> SemaforoStatus.REGULAR
+            minUnknown -> SemaforoStatus.REGULAR
             perHour < cfg.horaRuim -> SemaforoStatus.BAD
             perHour >= cfg.horaBom -> SemaforoStatus.GOOD
             else -> SemaforoStatus.REGULAR
@@ -175,14 +197,14 @@ object DecisionEngine {
         val isPickupExcessive = isInDrive && offer.pickupMin > settings.inDriveMaxPickupMin
 
         // Gatilhos para Fundo Vermelho (BAD)
-        val redByKm = settings.redTriggers.contains("km") && kmStatus == SemaforoStatus.BAD
-        val redByHour = !offer.tripMinUnknown && settings.redTriggers.contains("hour") && hourStatus == SemaforoStatus.BAD
+        val redByKm = !kmUnknown && settings.redTriggers.contains("km") && kmStatus == SemaforoStatus.BAD
+        val redByHour = !minUnknown && settings.redTriggers.contains("hour") && hourStatus == SemaforoStatus.BAD
         val redByRating = settings.redTriggers.contains("rating") && ratingStatus == SemaforoStatus.BAD
         val isRed = redByKm || redByHour || redByRating
 
         // Critérios para Fundo Verde (GOOD)
-        val greenByKm = !settings.greenTriggers.contains("km") || kmStatus == SemaforoStatus.GOOD
-        val greenByHour = offer.tripMinUnknown || !settings.greenTriggers.contains("hour") || hourStatus == SemaforoStatus.GOOD
+        val greenByKm = kmUnknown || !settings.greenTriggers.contains("km") || kmStatus == SemaforoStatus.GOOD
+        val greenByHour = minUnknown || !settings.greenTriggers.contains("hour") || hourStatus == SemaforoStatus.GOOD
         val greenByRating = !settings.greenTriggers.contains("rating") || (offer.rating == null || ratingStatus == SemaforoStatus.GOOD)
         val isGreen = !isRed && settings.greenTriggers.isNotEmpty() && greenByKm && greenByHour && greenByRating
 

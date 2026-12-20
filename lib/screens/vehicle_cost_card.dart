@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../bridge.dart';
 import '../services/gemini_service.dart';
 import '../services/vehicle_cost.dart';
 import '../services/vehicle_lookup.dart';
@@ -35,6 +36,25 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
   final _ctrls = <String, TextEditingController>{};
   bool _busy = false;
   String? _status;
+
+  /// Abastecimentos registrados: o rendimento e o preço de cada energia seguem eles (19/12).
+  FuelLogStatus? _fuelLog;
+
+  Future<void> _loadFuel() async {
+    final f = await Native.fuelLog();
+    if (mounted) setState(() => _fuelLog = f);
+  }
+
+  /// "Pelos abastecimentos: média de 4 (6,38 km/l) e preço do último (18/12)." — null sem abastecimento da energia.
+  String? _fuelNote(FuelKind f) {
+    final es = _fuelLog?.entriesOf(f.id) ?? const <FuelEntry>[];
+    final avg = _fuelLog?.averageOf(f.id);
+    if (es.isEmpty || avg == null) return null;
+    final d = es.last.at;
+    String two(int v) => v.toString().padLeft(2, '0');
+    return 'Pelos abastecimentos: média de ${es.length} (${avg.toStringAsFixed(2).replaceAll('.', ',')} ${f.perUnit}) '
+        'e preço do último (${two(d.day)}/${two(d.month)}). O preço digitado aqui já vem no próximo abastecimento.';
+  }
 
   static const _own = 'quitado,financiado';
   static const _rent = 'alugado';
@@ -159,7 +179,7 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
         ),
       ],
       const SizedBox(height: 10),
-      for (final f in fuels)
+      for (final f in fuels) ...[
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -171,6 +191,12 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
             Expanded(child: _numField('eff_${f.id}', 'Rendimento', f.perUnit, (v) => _c.fuelEfficiency[f.id] = v)),
           ]),
         ),
+        if (_fuelNote(f) case final note?)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(note, style: AppText.caption.copyWith(color: Neon.textDim)),
+          ),
+      ],
     ];
   }
 
@@ -183,12 +209,16 @@ class _VehicleCostCardState extends State<VehicleCostCard> {
   void initState() {
     super.initState();
     _load(widget.json);
+    _loadFuel();
   }
 
   @override
   void didUpdateWidget(covariant VehicleCostCard old) {
     super.didUpdateWidget(old);
-    if (widget.json != old.json && widget.json != _lastEmitted) setState(() => _load(widget.json));
+    if (widget.json != old.json && widget.json != _lastEmitted) {
+      setState(() => _load(widget.json));
+      _loadFuel(); // um abastecimento mudou o preço ou a média
+    }
   }
 
   @override

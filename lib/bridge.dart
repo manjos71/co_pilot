@@ -109,6 +109,7 @@ class AppSettings {
     this.inDriveMaxPickupMin = 10,
     this.inDriveFeePct = 12.81,
     this.showInDriveWallet = true,
+    this.voiceAlerts = true,
     this.pauseMinutes = 20,
     this.goalAmount = 0,
     this.goalStart = 0,
@@ -190,6 +191,7 @@ class AppSettings {
   /// Taxa de serviço padrão do inDrive (% da tarifa, com impostos). Varia por região; a oferta pode trazer outra.
   final double inDriveFeePct;
   final bool showInDriveWallet; // linha da carteira do inDrive no Início
+  final bool voiceAlerts; // avisos por voz: oferta com parada e lembrete no início
   final int pauseMinutes; // relatório: sem corrida por esse tempo ou mais = pausa
 
   /// Meta de ganho do turno: valor e período (início e prazo, ms desde a época); 0 = sem meta.
@@ -279,6 +281,7 @@ class AppSettings {
     int? inDriveMaxPickupMin,
     double? inDriveFeePct,
     bool? showInDriveWallet,
+    bool? voiceAlerts,
     int? pauseMinutes,
     double? goalAmount,
     int? goalStart,
@@ -340,6 +343,7 @@ class AppSettings {
       inDriveMaxPickupMin: inDriveMaxPickupMin ?? this.inDriveMaxPickupMin,
       inDriveFeePct: inDriveFeePct ?? this.inDriveFeePct,
       showInDriveWallet: showInDriveWallet ?? this.showInDriveWallet,
+      voiceAlerts: voiceAlerts ?? this.voiceAlerts,
       pauseMinutes: pauseMinutes ?? this.pauseMinutes,
       goalAmount: goalAmount ?? this.goalAmount,
       goalStart: goalStart ?? this.goalStart,
@@ -403,6 +407,7 @@ class AppSettings {
         'inDriveMaxPickupMin': inDriveMaxPickupMin,
         'inDriveFeePct': inDriveFeePct,
         'showInDriveWallet': showInDriveWallet,
+        'voiceAlerts': voiceAlerts,
         'pauseMinutes': pauseMinutes,
         'goalAmount': goalAmount,
         'goalStart': goalStart,
@@ -469,6 +474,7 @@ class AppSettings {
       inDriveMaxPickupMin: ((m['inDriveMaxPickupMin'] as num?)?.toInt() ?? 10).clamp(1, 60),
       inDriveFeePct: ((m['inDriveFeePct'] as num?)?.toDouble() ?? 12.81).clamp(0.0, 50.0),
       showInDriveWallet: (m['showInDriveWallet'] as bool?) ?? true,
+      voiceAlerts: (m['voiceAlerts'] as bool?) ?? true,
       pauseMinutes: ((m['pauseMinutes'] as num?)?.toInt() ?? 20).clamp(5, 120),
       goalAmount: (m['goalAmount'] as num?)?.toDouble() ?? 0,
       goalStart: (m['goalStart'] as num?)?.toInt() ?? 0,
@@ -546,6 +552,7 @@ class OfferRecord {
     this.listedPrice,
     this.tripStartedAt,
     this.tripStartedVia,
+    this.tripEndedVia,
     this.tripEndedAt,
     this.travelStartAt,
     this.bidNotTakenAt,
@@ -556,6 +563,7 @@ class OfferRecord {
     this.operatingCost,
     this.feePct = 0,
     this.feeFromOffer = false,
+    this.feeBonus = 0,
     this.tip = 0,
     this.toll = 0,
     this.cancelFee = 0,
@@ -572,6 +580,9 @@ class OfferRecord {
   final bool feeFromOffer;
   final double? _netPrice;
 
+  /// Parte da taxa do inDrive paga pelo bônus (separado da carteira): o motorista fica com esse valor.
+  final double feeBonus;
+
   /// Extra/gorjeta lançado pelo motorista: entra inteiro no ganho (sem taxa).
   final double tip;
 
@@ -582,8 +593,13 @@ class OfferRecord {
   final double cancelFee;
 
   /// Valor pago ao motorista (tarifa − taxa da plataforma + extra/gorjeta). É o "ganho" nos relatórios.
-  double get netPrice => _netPrice ?? price * (1 - feePct / 100) + tip;
+  double get netPrice => _netPrice ?? price * (1 - feePct / 100) + feeBonus + tip;
+
+  /// Taxa da plataforma sobre a tarifa (inteira, venha do bônus ou da carteira).
   double get feeValue => price * feePct / 100;
+
+  /// Taxa que saiu do bolso do motorista (a que o bônus não pagou).
+  double get feeOwn => (feeValue - feeBonus).clamp(0.0, double.infinity);
   final double pickupKm;
   final int pickupMin;
   final double tripKm;
@@ -665,6 +681,8 @@ class OfferRecord {
   }
   final int? tripStartedAt; // instante do início da viagem (passageiro a bordo)
   final String? tripStartedVia; // 'clique' | 'tela'
+  /// Como o fim foi visto: 'marcador 1º: "Cobrar pagamento"', 'editado', 'inferido: …'.
+  final String? tripEndedVia;
   final int? tripEndedAt;
 
   /// Início do DESLOCAMENTO ao embarque (calculado na tela, não gravado): o aceite; na corrida aceita durante
@@ -709,6 +727,7 @@ class OfferRecord {
     String? acceptedVia,
     int? tripStartedAt,
     String? tripStartedVia,
+    String? tripEndedVia,
     int? tripEndedAt,
     int? travelStartAt,
     int? actualDurationMin,
@@ -762,6 +781,7 @@ class OfferRecord {
       listedPrice: listedPrice,
       tripStartedAt: tripStartedAt ?? this.tripStartedAt,
       tripStartedVia: tripStartedVia ?? this.tripStartedVia,
+      tripEndedVia: tripEndedVia ?? this.tripEndedVia,
       tripEndedAt: tripEndedAt ?? this.tripEndedAt,
       travelStartAt: travelStartAt ?? this.travelStartAt,
       bidNotTakenAt: bidNotTakenAt,
@@ -772,6 +792,7 @@ class OfferRecord {
       operatingCost: operatingCost ?? this.operatingCost,
       feePct: feePct,
       feeFromOffer: feeFromOffer,
+      feeBonus: feeBonus,
       tip: tip,
       toll: toll,
       cancelFee: cancelFee,
@@ -831,6 +852,7 @@ class OfferRecord {
         listedPrice: (m['listedPrice'] as num?)?.toDouble(),
         tripStartedAt: (m['tripStartedAt'] as num?)?.toInt(),
         tripStartedVia: m['tripStartedVia'] as String?,
+        tripEndedVia: m['tripEndedVia'] as String?,
         tripEndedAt: (m['tripEndedAt'] as num?)?.toInt(),
         bidNotTakenAt: (m['bidNotTakenAt'] as num?)?.toInt(),
         actualDurationMin: (m['actualDurationMin'] as num?)?.toInt(),
@@ -840,6 +862,7 @@ class OfferRecord {
         operatingCost: (m['operatingCost'] as num?)?.toDouble(),
         feePct: (m['feePct'] as num?)?.toDouble() ?? 0,
         feeFromOffer: (m['feeFromOffer'] as bool?) ?? false,
+        feeBonus: (m['feeBonus'] as num?)?.toDouble() ?? 0,
         tip: (m['tip'] as num?)?.toDouble() ?? 0,
         toll: (m['toll'] as num?)?.toDouble() ?? 0,
         cancelFee: (m['cancelFee'] as num?)?.toDouble() ?? 0,
@@ -977,6 +1000,13 @@ class Native {
     }
   }
 
+  /// Fala o aviso de exemplo (Ajustes → Avisos por voz → "Ouvir exemplo").
+  static Future<void> speakTest() async {
+    try {
+      await _channel.invokeMethod('speakTest');
+    } catch (_) {}
+  }
+
   /// Abre o compartilhamento do Android com a imagem PNG (WhatsApp, e-mail, Drive…). False se não abriu.
   static Future<bool> shareImage(Uint8List png, String fileName, String subject) async {
     try {
@@ -1078,7 +1108,20 @@ class Native {
     };
   }
 
-  static Future<void> clearHistory() => _channel.invokeMethod('clearHistory');
+  /// Apaga todos os cards (neste aparelho e, pela sincronização, no outro). Devolve quantos saíram.
+  /// Ganhos guardados no "Limpar histórico" (relatório do mês): somados ao histórico, sem repetir o mesmo card.
+  static Future<List<OfferRecord>> earningsArchive() async {
+    final raw = await _channel.invokeMethod<List<dynamic>>('earningsArchive') ?? const [];
+    final out = <OfferRecord>[];
+    for (final e in raw) {
+      try {
+        out.add(OfferRecord.fromMap(e as Map<dynamic, dynamic>));
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  static Future<int> clearHistory() async => (await _channel.invokeMethod<int>('clearHistory')) ?? 0;
 
   /// Últimos valores usados nos campos variáveis dos prompts: {"litro":"6,19","km/l":"11"}.
   static Future<String?> getAppTheme() async {
@@ -1290,6 +1333,12 @@ class Native {
     return r == null ? null : InDriveWalletStatus.fromMap(r);
   }
 
+  /// Bônus que o inDrive mostra agora (separado da carteira; paga as taxas primeiro). Zero = acabou.
+  static Future<InDriveWalletStatus?> setInDriveBonus(double amount) async {
+    final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('setInDriveBonus', {'amount': amount});
+    return r == null ? null : InDriveWalletStatus.fromMap(r);
+  }
+
   /// Abastecimentos: litros, km/l de cada um e média geral.
   static Future<FuelLogStatus?> fuelLog() async {
     try {
@@ -1333,15 +1382,64 @@ class Native {
   }
 
   /// [at]: hora da leitura (ex.: fim de um turno que já acabou); sem ela, agora.
-  static Future<List<OdometerReading>> addOdometer(double km, {DateTime? at}) async {
-    final r = await _channel.invokeMethod<List<dynamic>>(
-        'addOdometer', {'km': km, if (at != null) 'at': at.millisecondsSinceEpoch});
+  static Future<List<OdometerReading>> addOdometer(double km, {DateTime? at, bool start = false}) async {
+    final r = await _channel.invokeMethod<List<dynamic>>('addOdometer',
+        {'km': km, if (at != null) 'at': at.millisecondsSinceEpoch, if (start) 'kind': 'start'});
     return [for (final e in r ?? const []) OdometerReading.fromMap(e as Map)];
+  }
+
+  /// Hora de chegada da navegação (notificação do Waze/Google Maps, deste aparelho ou do outro); null sem navegação.
+  static Future<NavEtaInfo?> navEta() async {
+    try {
+      final m = await _channel.invokeMethod<Map<dynamic, dynamic>>('navEta');
+      return m == null ? null : NavEtaInfo.fromMap(m);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// "Acesso a notificações" liberado para o Amigão (sem ele, a corrida em andamento usa a previsão da oferta).
+  static Future<bool> navEtaAccess() async {
+    try {
+      return await _channel.invokeMethod<bool>('navEtaAccess') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Abre a tela do Android que libera o acesso a notificações para o Amigão.
+  static Future<bool> openNavEtaAccess() async => await _channel.invokeMethod<bool>('openNavEtaAccess') ?? false;
+
+  /// Km de carro do [from] até o [to] (Geocoder do Android + rota do OpenStreetMap). Falha → [RouteError].
+  static Future<RouteInfo> routeDistance(String from, String to) async {
+    final m = await _channel.invokeMethod<Map<dynamic, dynamic>>('routeDistance', {'from': from, 'to': to});
+    if (m == null || m['ok'] != true) {
+      throw RouteError((m?['code'] as String?) ?? 'error',
+          (m?['message'] as String?)?.trim().isNotEmpty == true ? m!['message'] as String : 'Não foi possível calcular a rota agora.');
+    }
+    return RouteInfo(
+      km: (m['km'] as num).toDouble(),
+      min: (m['min'] as num?)?.toInt() ?? 0,
+      from: (m['from'] as String?) ?? from,
+      to: (m['to'] as String?) ?? to,
+    );
   }
 
   static Future<List<OdometerReading>> deleteOdometer(int id, {bool deleted = true}) async {
     final r = await _channel.invokeMethod<List<dynamic>>('deleteOdometer', {'id': id, 'deleted': deleted});
     return [for (final e in r ?? const []) OdometerReading.fromMap(e as Map)];
+  }
+
+  /// Ruas que o Amigão sugere para o mapa de risco (bairro dos Correios é do mapa) e esperam a aprovação.
+  static Future<List<RiskPending>> riskPending() async {
+    final r = await _channel.invokeMethod<List<dynamic>>('riskPending');
+    return [for (final m in (r ?? const [])) RiskPending.fromMap(m as Map<dynamic, dynamic>)];
+  }
+
+  /// Aprova (entra no mapa) ou recusa (não volta a ser sugerida) uma rua pendente; retorna quantas ainda esperam.
+  static Future<int> riskDecide(String id, {required bool approve}) async {
+    final r = await _channel.invokeMethod<int>('riskDecide', {'id': id, 'approve': approve});
+    return r ?? 0;
   }
 
   /// Campanha da 99 por fases: configuração e, se é hoje, o andamento.
@@ -1420,13 +1518,16 @@ class Native {
 /// github
 
 
-/// Carteira do inDrive: saldo estimado (saldo informado + recargas − taxas das corridas aceitas e concluídas).
+/// Carteira do inDrive: saldo estimado (saldo informado + recargas − taxas das corridas aceitas e concluídas) e o
+/// bônus, separado da carteira, que paga as taxas primeiro.
 class InDriveWalletStatus {
   const InDriveWalletStatus({
     required this.configured,
     required this.balance,
     required this.projected,
     this.reserved = 0,
+    this.bonus = 0,
+    this.reservedFromBonus = 0,
     this.lastRechargeAmount,
     this.lastRechargeAt,
   });
@@ -1442,6 +1543,12 @@ class InDriveWalletStatus {
 
   /// Taxas já descontadas no aceite de corridas ainda abertas (voltam se a corrida for cancelada).
   final double reserved;
+
+  /// Bônus que resta (só paga taxa; enquanto houver, a carteira não muda). Já sem as taxas reservadas que ele cobre.
+  final double bonus;
+
+  /// Quanto de [reserved] sai do bônus (o resto sai da carteira).
+  final double reservedFromBonus;
   final double? lastRechargeAmount;
   final DateTime? lastRechargeAt;
 
@@ -1452,6 +1559,8 @@ class InDriveWalletStatus {
       balance: (m['balance'] as num?)?.toDouble() ?? 0,
       projected: (m['projected'] as num?)?.toDouble() ?? 0,
       reserved: (m['reserved'] as num?)?.toDouble() ?? 0,
+      bonus: (m['bonus'] as num?)?.toDouble() ?? 0,
+      reservedFromBonus: (m['reservedFromBonus'] as num?)?.toDouble() ?? 0,
       lastRechargeAmount: (m['lastRechargeAmount'] as num?)?.toDouble(),
       lastRechargeAt: at == null || at <= 0 ? null : DateTime.fromMillisecondsSinceEpoch(at),
     );
@@ -1525,28 +1634,76 @@ class FuelLogStatus {
   }
 }
 
+/// Hora de chegada lida da navegação: [etaAt] lida em [at] (ms), do [app] ("Waze"/"Google Maps"); [peer] = veio do
+/// outro aparelho (o Waze roda no celular e o Início pode estar no tablet).
+class NavEtaInfo {
+  const NavEtaInfo({required this.etaAt, required this.at, this.app = 'Waze', this.how = '', this.remainingKm, this.peer = false});
+  final int etaAt;
+  final int at;
+  final String app;
+  final String how;
+  final double? remainingKm;
+  final bool peer;
+  DateTime get eta => DateTime.fromMillisecondsSinceEpoch(etaAt);
+  factory NavEtaInfo.fromMap(Map<dynamic, dynamic> m) => NavEtaInfo(
+        etaAt: (m['etaAt'] as num).toInt(),
+        at: (m['at'] as num).toInt(),
+        app: (m['app'] as String?) ?? 'Waze',
+        how: (m['how'] as String?) ?? '',
+        remainingKm: (m['km'] as num?)?.toDouble(),
+        peer: m['peer'] == true,
+      );
+}
+
+/// Rota de carro entre dois endereços: [km] e [min] (sem trânsito), com os endereços como o mapa os achou.
+class RouteInfo {
+  const RouteInfo({required this.km, required this.min, required this.from, required this.to});
+  final double km;
+  final int min;
+  final String from;
+  final String to;
+}
+
+/// Rota não calculada: [code] (offline, from_not_found, to_not_found, too_far, no_route...) e a frase para o motorista.
+class RouteError implements Exception {
+  const RouteError(this.code, this.message);
+  final String code;
+  final String message;
+  @override
+  String toString() => message;
+}
+
 /// Leitura do odômetro parcial do turno (zerado no começo do turno): km rodados e quando foi informada.
 class OdometerReading {
-  const OdometerReading(this.id, this.km);
+  const OdometerReading(this.id, this.km, {this.isStart = false});
   final int id; // momento da leitura (ms)
   final double km;
+
+  /// Odômetro no início de uma sessão (sem ele, a sessão continua de onde parou; a 1ª começa em 0). Falso = no fim.
+  final bool isStart;
   DateTime get at => DateTime.fromMillisecondsSinceEpoch(id);
   factory OdometerReading.fromMap(Map<dynamic, dynamic> m) =>
-      OdometerReading((m['id'] as num).toInt(), (m['km'] as num).toDouble());
+      OdometerReading((m['id'] as num).toInt(), (m['km'] as num).toDouble(), isStart: m['kind'] == 'start');
 }
 
-/// Fase da campanha: corridas concluídas pedidas e % sobre o valor original de cada uma.
+/// Fase da campanha: corridas pedidas a mais que a anterior e, na Multiplica, % sobre o valor original de cada uma;
+/// na Completa, [guarantee] é o valor garantido (R\$) ao chegar ao total de corridas até ela.
 class Campaign99Phase {
-  const Campaign99Phase(this.rides, this.pct);
+  const Campaign99Phase(this.rides, this.pct, {this.guarantee = 0});
   final int rides;
   final double pct;
+  final double guarantee;
 }
 
-/// Campanha da 99 por fases (ex.: Multiplica 99). Vale só no [day] ("yyyy-MM-dd").
+/// Formato da campanha da 99: Multiplica (+% por corrida) ou Completa (valor garantido por faixa).
+enum Campaign99Kind { multiplica, completa }
+
+/// Campanha da 99 por fases (Multiplica 99 ou Completa 99). Vale só no [day] ("yyyy-MM-dd").
 class Campaign99Config {
   const Campaign99Config({
     required this.day,
     required this.phases,
+    this.kind = Campaign99Kind.multiplica,
     this.cap = 300,
     this.tfMin = 80,
     this.adjust = 0,
@@ -1555,6 +1712,8 @@ class Campaign99Config {
   });
 
   final String day;
+  final Campaign99Kind kind;
+  bool get completa => kind == Campaign99Kind.completa;
 
   /// Horário da campanha no dia ("HH:MM"): só contam as corridas dentro dele.
   final String start;
@@ -1571,14 +1730,25 @@ class Campaign99Config {
     Campaign99Phase(2, 52),
   ];
 
+  /// Completa 99 de 20/12/2026, 11:00–13:59: 6 corridas → R\$ 101, 9 → R\$ 161, 11 → R\$ 216.
+  static const templateCompleta = [
+    Campaign99Phase(6, 0, guarantee: 101),
+    Campaign99Phase(3, 0, guarantee: 161),
+    Campaign99Phase(2, 0, guarantee: 216),
+  ];
+
+  /// Total de corridas até a fase [i] (inclusive).
+  int cumRides(int i) => phases.take(i + 1).fold(0, (a, p) => a + p.rides);
+
   int get totalRides => phases.fold(0, (a, p) => a + p.rides);
 
   Map<String, dynamic> toJson() => {
         'day': day,
+        'kind': kind.name,
         'start': start,
         'end': end,
         'phases': [
-          for (final p in phases) {'rides': p.rides, 'pct': p.pct}
+          for (final p in phases) {'rides': p.rides, 'pct': p.pct, 'guarantee': p.guarantee}
         ],
         'cap': cap,
         'tfMin': tfMin,
@@ -1593,9 +1763,11 @@ class Campaign99Config {
       if (day.isEmpty) return null;
       return Campaign99Config(
         day: day,
+        kind: m['kind'] == 'completa' ? Campaign99Kind.completa : Campaign99Kind.multiplica,
         phases: [
           for (final p in (m['phases'] as List? ?? const []))
-            Campaign99Phase((p['rides'] as num).toInt(), (p['pct'] as num).toDouble()),
+            Campaign99Phase((p['rides'] as num).toInt(), (p['pct'] as num).toDouble(),
+                guarantee: (p['guarantee'] as num?)?.toDouble() ?? 0),
         ],
         cap: (m['cap'] as num?)?.toDouble() ?? 0,
         tfMin: (m['tfMin'] as num?)?.toDouble() ?? 0,
@@ -1622,6 +1794,7 @@ class Campaign99Status {
     this.phaseRides = 0,
     this.bonus = 0,
     this.phaseBonus = const [],
+    this.pendingBonus = 0,
     this.concluded = 0,
     this.notFinished = 0,
     this.open = 0,
@@ -1629,6 +1802,9 @@ class Campaign99Status {
     this.eligible = true,
     this.cancelsLeft,
     this.nextPct,
+    this.earned = 0,
+    this.guarantee = 0,
+    this.nextGuarantee,
   });
 
   final Campaign99Config? config;
@@ -1643,6 +1819,9 @@ class Campaign99Status {
   final int phaseRides;
   final double bonus;
   final List<double> phaseBonus;
+
+  /// Bônus da fase atual, ainda não cumprida: só é pago se ela for cumprida (fora de [bonus]).
+  final double pendingBonus;
   final int concluded;
   final int notFinished;
   final int open;
@@ -1650,6 +1829,12 @@ class Campaign99Status {
   final bool eligible;
   final int? cancelsLeft;
   final double? nextPct;
+
+  /// Completa: ganho das corridas no horário, valor garantido da faixa alcançada (0 sem faixa) e o da próxima.
+  /// Nela, [bonus] é a diferença que a 99 paga e [pendingBonus] a que pagaria na próxima faixa com o ganho de agora.
+  final double earned;
+  final double guarantee;
+  final double? nextGuarantee;
 
   bool get finished => config != null && phaseIdx >= config!.phases.length;
 
@@ -1673,6 +1858,7 @@ class Campaign99Status {
         phaseRides: (m['phaseRides'] as num?)?.toInt() ?? 0,
         bonus: (m['bonus'] as num?)?.toDouble() ?? 0,
         phaseBonus: [for (final v in (m['phaseBonus'] as List? ?? const [])) (v as num).toDouble()],
+        pendingBonus: (m['pendingBonus'] as num?)?.toDouble() ?? 0,
         concluded: (m['concluded'] as num?)?.toInt() ?? 0,
         notFinished: (m['notFinished'] as num?)?.toInt() ?? 0,
         open: (m['open'] as num?)?.toInt() ?? 0,
@@ -1680,6 +1866,9 @@ class Campaign99Status {
         eligible: m['eligible'] != false,
         cancelsLeft: (m['cancelsLeft'] as num?)?.toInt(),
         nextPct: (m['nextPct'] as num?)?.toDouble(),
+        earned: (m['earned'] as num?)?.toDouble() ?? 0,
+        guarantee: (m['guarantee'] as num?)?.toDouble() ?? 0,
+        nextGuarantee: (m['nextGuarantee'] as num?)?.toDouble(),
       );
 }
 
@@ -1815,7 +2004,7 @@ class UberMissionsStatus {
     return null;
   }
 
-  /// "Missão Uber: viagem 5/32 para R$ 61" do card [time], ou null se ele não conta.
+  /// "Missão Uber: viagem 5/32 para R\$ 61" do card [time], ou null se ele não conta.
   String? tagFor(int time) {
     final e = current;
     if (e == null) return null;
@@ -1854,7 +2043,7 @@ class InDriveCampaignStatus {
   /// "time" dos cards que contam, na ordem em que terminaram.
   final List<int> rideTimes;
 
-  /// "corrida 7/9 para bônus R$ 36" do card [time], ou null se ele não conta.
+  /// "corrida 7/9 para bônus R\$ 36" do card [time], ou null se ele não conta.
   String? tagFor(int time) {
     final c = config;
     if (c == null) return null;
@@ -1871,5 +2060,43 @@ class InDriveCampaignStatus {
         today: (m['today'] as String?) ?? '',
         done: (m['done'] as num?)?.toInt() ?? 0,
         rideTimes: [for (final v in (m['rideTimes'] as List? ?? const [])) (v as num).toInt()],
+      );
+}
+
+/// Rua sugerida para o mapa de risco, pendente de aprovação do motorista.
+class RiskPending {
+  const RiskPending({
+    required this.id,
+    required this.street,
+    required this.city,
+    required this.bairro,
+    required this.mapName,
+    this.example = '',
+    this.seen = 1,
+    this.lastAt = 0,
+  });
+
+  final String id;
+  final String street;
+  final String city;
+  final String bairro;
+  final String mapName;
+
+  /// Endereço da oferta em que a rua apareceu.
+  final String example;
+
+  /// Quantas ofertas com essa rua o Amigão leu.
+  final int seen;
+  final int lastAt;
+
+  factory RiskPending.fromMap(Map<dynamic, dynamic> m) => RiskPending(
+        id: (m['id'] as String?) ?? '',
+        street: (m['street'] as String?) ?? '',
+        city: (m['city'] as String?) ?? '',
+        bairro: (m['bairro'] as String?) ?? '',
+        mapName: (m['mapName'] as String?) ?? '',
+        example: (m['example'] as String?) ?? '',
+        seen: (m['seen'] as num?)?.toInt() ?? 1,
+        lastAt: (m['lastAt'] as num?)?.toInt() ?? 0,
       );
 }

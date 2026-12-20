@@ -377,17 +377,59 @@ object OfferParser {
     fun crop99RequestList(lines: List<OcrWord>): List<OcrWord>? {
         val sorted = lines.sortedWith(compareBy({ it.top }, { it.left }))
         val chooses = sorted.filter { it.text.trim().equals("Escolher", ignoreCase = true) }
-        if (chooses.isEmpty()) return null
+        if (chooses.isEmpty()) {
+            // "Escolha uma" sem nenhum "Escolher" à vista (15/12 06:21: o card de R$ 20,70 ficou "Cancelada pelo
+            // passageiro" e o de cima saiu sem o botão): os cards pelos valores, sem o cancelado. Antes a tela inteira
+            // virava uma oferta só, com o valor do cancelado e os trechos do outro.
+            if (sorted.none { listHeader99Re.containsMatchIn(it.text) }) return null
+            // Nenhum valor reconhecido: fica como antes (a tela inteira), para não perder a oferta
+            val cards = listCardsByPrice(sorted).takeIf { it.isNotEmpty() } ?: return null
+            return cards.firstOrNull { !it.canceled && it.legs >= 2 }?.body ?: emptyList()
+        }
         var prevBottom = Int.MIN_VALUE
         for (c in chooses) {
             val segment = sorted.filter { it !== c && it.top >= prevBottom && it.bottom <= c.top + (c.bottom - c.top) / 2 }
             prevBottom = c.bottom
-            val start = segment.indexOfFirst { listPrice99Re.containsMatchIn(it.text) }
-            if (start < 0) continue
+            // O card do botão começa no ÚLTIMO valor com os dois trechos depois dele: um card sem botão logo acima
+            // (cancelado) não entra junto
+            val start = segment.indices.filter { isListPrice99(segment[it].text) }
+                .lastOrNull { i -> segment.drop(i).count { listLeg99Re.containsMatchIn(it.text) } >= 2 } ?: continue
             val card = segment.drop(start)
-            if (card.count { listLeg99Re.containsMatchIn(it.text) } >= 2) return card
+            if (listCardsByPrice(segment.drop(maxOf(0, start - 3))).lastOrNull()?.canceled == true) continue
+            return card
         }
         return emptyList()
+    }
+
+    private val listHeader99Re = Regex("""escolha\s+uma""", RegexOption.IGNORE_CASE)
+    private val listCanceled99Re = Regex("""cancelad[ao]\s+pel[oa]""", RegexOption.IGNORE_CASE)
+    private val notListPrice99Re = Regex("""tarifa|taxa|recompensa|b[oô]nus|ganh|/\s*km\s*$""", RegexOption.IGNORE_CASE)
+
+    // "R$" lido como "RS"/"R5" pelo OCR ("RS1,97/km")
+    private val listPriceOcr99Re = Regex("""R[${'$'}S5]\s*\d{1,3}[.,]\d{2}(?!\s*/\s*km)""")
+
+    /** Valor do card na lista ("R$25,50 R$1,97/km"), não tarifa base, recompensa nem o R$/km sozinho. */
+    private fun isListPrice99(t: String): Boolean {
+        val m = listPriceOcr99Re.find(t) ?: return false
+        return !notListPrice99Re.containsMatchIn(t.substring(0, m.range.first) + t.substring(m.range.last + 1).substringBefore("/km"))
+    }
+
+    /** Card da lista: do valor em diante ([body]), trechos min/km e se está "Cancelada pelo passageiro". */
+    private data class ListCard(val body: List<OcrWord>, val legs: Int, val canceled: Boolean)
+
+    /**
+     * Cards da lista pelos valores: cada um vai do seu cabeçalho (a linha logo acima do valor: "Pop Nova", "Cancelada pelo
+     * passageiro") até o cabeçalho do seguinte.
+     */
+    private fun listCardsByPrice(sorted: List<OcrWord>): List<ListCard> {
+        val prices = sorted.filter { isListPrice99(it.text) }
+        fun headerTop(p: OcrWord) = p.top - (p.bottom - p.top).coerceAtLeast(1) * 5 / 2
+        return prices.mapIndexed { i, p ->
+            val until = prices.getOrNull(i + 1)?.let(::headerTop) ?: Int.MAX_VALUE
+            val region = sorted.filter { it.top >= headerTop(p) && it.top < until }
+            val body = region.filter { it.top >= p.top }
+            ListCard(body, body.count { listLeg99Re.containsMatchIn(it.text) }, region.any { listCanceled99Re.containsMatchIn(it.text) })
+        }
     }
 
     fun extract99AddressesByGeometry(lines: List<OcrWord>): Pair<String?, String?>? {
@@ -556,11 +598,25 @@ object OfferParser {
     private val priceOnlyRe = Regex("""^\W{0,2}\d?\s*R\S{0,2}\s*\d+[.,]?\d*\W{0,2}$""")
     private val strong99OfferRe = Regex("""pgto|pagto|dinheiro|corridas|negocia|aceitar por|perfil premium|cart[aã]o verif|tarifa base|escolher""", RegexOption.IGNORE_CASE)
 
-    // Tela do próprio Amigão (histórico) lida pelo OCR quando cobre a 99: virava "oferta da 99" de R$ 14,06 (04/12)
-    private val amigaoScreenRe = Regex("""Toque longo no card|\$/Hora:|Busca:\s*[\d.,]+\s*km|HIST[OÓ]RIC\w*\s*\|\s*v1\.\d""", RegexOption.IGNORE_CASE)
+    // Tela do próprio Amigão (histórico) lida pelo OCR quando cobre a 99: virava "oferta da 99" de R$ 14,06 (04/12). Com
+    // a barra de abas: a versão ao lado do título ("v1.5.118 (245)"), "📮 Correios: Gopoúva" sob os endereços, os
+    // horários "(1º marcador)" e as abas "Corridas Semáforo Assistente Ajustes" (14/12 10:23, aceite falso)
+    private val amigaoScreenRe = Regex(
+        """Toque longo no card|\$/Hora:|Busca:\s*[\d.,]+\s*km|HIST[OÓ]RIC\w*\s*\|\s*v1\.\d|""" +
+            """(?:^|\|)\s*v1\.\d+\.\d+\s*\(\d+\)\s*(?:\||$)|(?:^|\|)[^|]{0,4}Correios:\s|\d\s*[°º]\s*marcador\)|""" +
+            """Sem[aá]foro[\s|]+Assistente|""" +
+            // Página da campanha da 99: "Finalização: sem corrida aceita ainda" virou aceite falso (15/12 10:54)
+            """sem corrida aceita ainda|Fase\s*\d+\s*:\s*\d+\s*corridas""",
+        RegexOption.IGNORE_CASE)
 
     /** Tela do próprio Amigão lida no lugar da plataforma (histórico com "CORRIDA ACEITA" nos cards: 07/12 04:19 e 06:23). */
     fun isAmigaoScreen(texts: List<String>): Boolean = amigaoScreenRe.containsMatchIn(texts.joinToString(" | "))
+
+    // Apps recentes do Android ("Fechar tudo", "3 aplicativos ativos"): miniaturas de vários apps juntas, nada é a tela
+    // viva da plataforma (15/12 10:54: a página da campanha do Amigão na miniatura virou aceite falso na 99)
+    private val recentsScreenRe = Regex("""(?:^|\|)\s*Fechar tudo\s*(?:\||$)|\b\d+\s+aplicativos?\s+ativos?\b""", RegexOption.IGNORE_CASE)
+
+    fun isRecentsScreen(texts: List<String>): Boolean = recentsScreenRe.containsMatchIn(texts.joinToString(" | "))
 
     /** Índices dos textos do card da Uber (do nome do produto até o "Aceitar"/"Tenho interesse"). Vazio = sem card. */
     fun uberCardIndices(texts: List<String>): IntRange {
@@ -607,6 +663,9 @@ object OfferParser {
         } else plainTexts
         if (source.equals("99", ignoreCase = true) && amigaoScreenRe.containsMatchIn(fixedTexts.joinToString(" | "))) {
             return reject("99: tela do Amigão na área da 99")
+        }
+        if (source.equals("99", ignoreCase = true) && recentsScreenRe.containsMatchIn(fixedTexts.joinToString(" | "))) {
+            return reject("99: tela de apps recentes")
         }
         val texts = if (source.equals("99", ignoreCase = true)) {
             val uber = uberCardIndices(fixedTexts)
@@ -899,6 +958,22 @@ object OfferParser {
     }
 
     /**
+     * 99: resumo do cancelamento da corrida aceita — "Passageiro cancelou a corrida.", "Passageiro cancelou. TF não
+     * afetada … até o local de embarque", "Política de cancelamento" (14/12 10:05). Não é tela de corrida em andamento.
+     * O "OK, corrida cancelada" sem autor não entra: é de oferta e fica minutos na tela com a corrida andando (09/12).
+     */
+    fun isCancelSummary(texts: List<String>): Boolean = texts.any { cancelSummaryRe.containsMatchIn(it) }
+
+    private val cancelSummaryRe = Regex("""\bcancelou\b|pol[ií]tica de cancelamento""", RegexOption.IGNORE_CASE)
+
+    /** O aviso diz que o PASSAGEIRO cancelou, na própria frase ("Passageiro cancelou a corrida.", "cancelada pelo passageiro"). */
+    fun passengerCanceled(lowerText: String): Boolean = passengerCancelRe.containsMatchIn(lowerText)
+
+    private val passengerCancelRe = Regex(
+        """(?:passageir[oa]|usuári[oa]|usuari[oa]|cliente)\s+cancelou|cancelad[oa]\s+pel[oa]\s+(?:passageir|usuári|usuari|cliente)""",
+        RegexOption.IGNORE_CASE)
+
+    /**
      * 99, logo após o cancelamento com taxa: "Você cancelou a corrida | Taxa de Deslocamento | + Corrida na Boa |
      * Política de cancelamento | Ajuda | Confirm | +R$5,00" (26/11 09:18) ou, quando o passageiro cancela,
      * "Passageiro cancelou. TF não afetada | Taxa de Deslocamento | … | +R$5,00" (11/12 12:24, a taxa se perdia).
@@ -918,6 +993,18 @@ object OfferParser {
     private val adjustedLabelRe = Regex("""ganhos\s+(?:aument|ajust|reduz|diminu|atualiz)""", RegexOption.IGNORE_CASE)
     private val estimateRe = Regex("""\besti[mn]\w*\s*:?\s*(?:\|\s*)?r[s$]\s?(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})""", RegexOption.IGNORE_CASE)
     private val moneyAnyRe = Regex("""r[s$]\s?(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})""", RegexOption.IGNORE_CASE)
+
+    private val lastRideValueRe = Regex("""R[${'$'}S]\s*(\d{1,3}(?:\.\d{3})*),(\d{2})\s*\|\s*valor\s+da\s+[uú]ltima""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Painel da tela inicial da 99: "R$11,62 | Valor da última | corrida >" (15/12 11:38, a corrida interrompida de
+     * R$ 29,20 que a 99 ajustou para R$ 11,62). Retorna o valor, ou null se a tela não o mostra.
+     */
+    fun lastRideValue99(texts: List<String>): Double? {
+        val m = lastRideValueRe.find(texts.joinToString(" | ")) ?: return null
+        val v = "${m.groupValues[1].replace(".", "")}.${m.groupValues[2]}".toDoubleOrNull() ?: return null
+        return v.takeIf { it in 1.0..1000.0 }
+    }
 
     /**
      * 99 logo após o fim de corrida mais demorada que o previsto: "Ganhos aumentados | +R$23,80 | Estimado: R$19,80"

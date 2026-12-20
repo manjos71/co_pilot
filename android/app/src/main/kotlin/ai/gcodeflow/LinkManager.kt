@@ -184,12 +184,15 @@ object LinkManager {
                     // Sincronização iniciada pelo OUTRO aparelho: mescla o histórico dele e devolve o nosso (já
                     // mesclado), então basta apertar o botão em um aparelho só
                     val st = Store(context)
+                    // Ganhos guardados lá (histórico limpo): antes das exclusões, para o mês daqui continuar certo
+                    st.mergeEarningsArchive(req.optJSONArray("archive"))
                     st.applyDeleted(req.optString("deleted", "{}"))
                     val (n, total) = st.mergeHistoryJson(req.optString("history", "[]"))
                     // "Sincronizar tudo": configurações (a mais recente vence) e prompts salvos (somados)
                     val gotSettings = req.optJSONObject("shared")?.let { st.applySharedSettings(it, req.optLong("sharedAt", 0L)) } ?: false
                     val gotPrompts = req.optJSONArray("prompts")?.let { st.mergePrompts(it) } ?: 0
                     resp.put("history", st.getHistoryRawJson()).put("deleted", st.deletedJson()).put("merged", n).put("total", total)
+                        .put("archive", st.earningsArchiveSince(0L))
                         .put("shared", st.sharedSettingsJson()).put("sharedAt", st.sharedSettingsAt())
                         .put("prompts", st.savedPromptsJson()).put("settingsUpdated", gotSettings).put("promptsAdded", gotPrompts)
                     HistoryPush.peerSeen(context)
@@ -201,6 +204,7 @@ object LinkManager {
                     // recente) e devolve a versão final deles, para os dois ficarem iguais
                     val st = Store(context)
                     val deleted = req.optJSONObject("deleted") ?: JSONObject()
+                    st.mergeEarningsArchive(req.optJSONArray("archive"))
                     if (deleted.length() > 0) st.applyDeleted(deleted.toString())
                     val cards = req.optJSONArray("cards") ?: JSONArray()
                     var n = 0
@@ -240,6 +244,8 @@ object LinkManager {
                     resp.put("ok", true)
                     DiagLog.log("SYNC", "campanha (${req.optString("cmd")}) recebida de $who${if (changed) "" else " (já igual)"}")
                 }
+                // Hora de chegada da navegação do outro aparelho (corrida em andamento no Início): só na memória
+                "nav_eta" -> NavEta.applyPeer(req.optJSONObject("eta"))
                 "shared_settings" -> {
                     // Modo de trabalho trocado no outro aparelho: vale aqui na hora
                     val changed = req.optJSONObject("shared")?.let { Store(context).applySharedSettings(it, req.optLong("sharedAt", 0L)) } ?: false
@@ -489,6 +495,20 @@ object LinkManager {
         }.start()
     }
 
+    /**
+     * Envia ao outro aparelho os mapas de risco (uma rua incluída automaticamente por [RiskLearn]). Os mapas se juntam pela
+     * última edição ("updatedAt"), então só vale o que for mais novo lá. Fora da main thread.
+     */
+    fun pushMaps(context: Context, mapsJson: String) {
+        val app = context.applicationContext
+        val at = Store(app).sharedSettingsAt().coerceAtLeast(System.currentTimeMillis())
+        Thread {
+            val r = try { request(app, JSONObject().put("cmd", "shared_settings").put("shared", JSONObject().put("zoneMapsJson", mapsJson)).put("sharedAt", at)) }
+            catch (e: Exception) { Result(false, e.message ?: "erro") }
+            DiagLog.log("SYNC", "mapas de risco enviados: ${r.message}")
+        }.start()
+    }
+
     /** Envia ao outro aparelho uma campanha ([cmd]: "campaign_99" ou "indrive_campaign"), fora da main thread. */
     fun pushCampaign(context: Context, cmd: String, campaign: JSONObject) {
         val app = context.applicationContext
@@ -518,6 +538,11 @@ object LinkManager {
         }.start()
     }
 
+    /** Hora de chegada (ou {"ended":true}) ao outro aparelho. Chamar fora da main thread ([NavEta] já faz). */
+    fun pushNavEta(context: Context, eta: JSONObject) {
+        try { request(context, JSONObject().put("cmd", "nav_eta").put("eta", eta)) } catch (_: Exception) {}
+    }
+
     fun pushOdometerLog(context: Context, log: JSONArray) {
         val app = context.applicationContext
         Thread {
@@ -539,8 +564,9 @@ object LinkManager {
      * Envio em tempo real ([HistoryPush]): manda só os cards que mudaram e as exclusões; o outro mescla e devolve a
      * versão final desses cards, que mesclamos aqui. Null = o outro aparelho não respondeu.
      */
-    fun pushHistory(context: Context, cards: JSONArray, deleted: JSONObject): Result? {
+    fun pushHistory(context: Context, cards: JSONArray, deleted: JSONObject, archive: JSONArray = JSONArray()): Result? {
         val req = JSONObject().put("cmd", "history_push").put("ack", true).put("cards", cards).put("deleted", deleted)
+        if (archive.length() > 0) req.put("archive", archive)
         val reply = requestPeer(context, req, Store(context).settings().linkTransport, 20_000) ?: return null
         val device = reply.json.optString("device", "outro aparelho")
         if (!reply.json.optBoolean("ok", false)) return Result(false, "O $device recusou", reply.peer, device, reply.via)
@@ -556,6 +582,7 @@ object LinkManager {
         val snapshot = System.currentTimeMillis() // o histórico enviado abaixo já leva tudo até aqui
         val req = JSONObject().put("cmd", "history_sync").put("ack", true)
             .put("history", store.getHistoryRawJson()).put("deleted", store.deletedJson())
+            .put("archive", store.earningsArchiveSince(0L))
             .put("shared", store.sharedSettingsJson()).put("sharedAt", store.sharedSettingsAt())
             .put("prompts", store.savedPromptsJson())
         val pref = transport ?: Store(context).settings().linkTransport
@@ -567,6 +594,7 @@ object LinkManager {
         val device = reply.json.optString("device", "outro aparelho")
         if (store.historyPushAt() < snapshot) store.setHistoryPushAt(snapshot)
         store.setHistoryPushPeer(device, reply.via)
+        store.mergeEarningsArchive(reply.json.optJSONArray("archive"))
         store.applyDeleted(reply.json.optString("deleted", "{}"))
         val (n, total) = store.mergeHistoryJson(reply.json.optString("history", "[]"))
         val theirs = reply.json.optInt("merged", 0)

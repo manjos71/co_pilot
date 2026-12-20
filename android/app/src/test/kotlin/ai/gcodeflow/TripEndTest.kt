@@ -74,4 +74,20 @@ class TripEndTest {
         val naoIniciada = JSONArray().put(ride(min(0), 17.0, accepted = min(1), canceled = min(10)))
         assertNull(Store.pickRecentlyCanceledStarted(naoIniciada, "inDrive", min(11)))
     }
+
+    /** 20/12 99: R$ 16,20 encerrada 13:52:56; "Avaliar como anônimo" 13:55:57 concluía a R$ 16,10 aceita 13:48, sem embarque. */
+    @Test
+    fun avaliacaoLogoDepoisDoFimNaoConcluiAEncadeadaQueNaoComecou() {
+        fun r(t: Long, p: Double, a: Long, s: Long? = null, e: Long? = null) = ride(t, p, accepted = a, started = s, ended = e).put("source", "99")
+        val arr = JSONArray()
+            .put(r(min(19), 16.1, a = min(19)))                                  // encadeada: aceita 13:48, sem embarque
+            .put(r(min(0), 16.2, a = min(0), s = min(11), e = min(23)))           // 13:29 → fim 13:52
+        assertNull(Store.pickTripToEnd(arr, "99", min(26)))                       // 3 min depois do fim: tela da anterior
+        assertNull(Store.pickTripToEnd(arr, "99", min(28)))
+        // Passado o tempo das telas da anterior, o fim sem embarque visto volta a valer para a encadeada
+        assertEquals(16.1, Store.pickTripToEnd(arr, "99", min(29))!!.getDouble("price"), 0.0)
+        // Com o embarque visto, a encadeada em andamento encerra normalmente
+        arr.getJSONObject(0).put("tripStartedAt", min(25))
+        assertEquals(16.1, Store.pickTripToEnd(arr, "99", min(26))!!.getDouble("price"), 0.0)
+    }
 }
