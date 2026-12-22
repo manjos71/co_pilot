@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
@@ -81,6 +82,16 @@ class FillCardActivity : Activity() {
     private var olderBtn: TextView? = null
     private var newerBtn: TextView? = null
     private var printNav: View? = null
+    private var useBtn: TextView? = null
+
+    // "Usar este print": os campos do formulário, o aviso do que veio do print e os endereços que entram ao salvar
+    private var priceField: EditText? = null
+    private var kmField: EditText? = null
+    private var minField: EditText? = null
+    private var printNote: TextView? = null
+    private var fromPrint: PrintFill.Result? = null
+    private var reading = false
+    private var acceptedAt = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -222,6 +233,7 @@ class FillCardActivity : Activity() {
 
         val source = card.optString("source", "")
         val acc = card.optLong("acceptedAt", 0L).takeIf { it > 0L } ?: card.optLong("time")
+        acceptedAt = acc
         val hhmm = SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date(acc))
         val atEnd = intent.getBooleanExtra(EXTRA_AT_END, false)
         val cfg = resources.configuration
@@ -305,8 +317,8 @@ class FillCardActivity : Activity() {
         form.addView(header)
 
         val where = if (sideBySide) "ao lado" else "abaixo"
-        form.addView(text(if (atEnd) "A viagem terminou e este card ainda está sem dados. O valor pode estar nos prints $where."
-            else "O Amigão viu o aceite, mas não leu a oferta. Confira os prints $where e informe o que souber.",
+        form.addView(text(if (atEnd) "A viagem terminou e este card ainda está sem dados. Escolha o print $where com o valor e toque em \"Usar este print\", ou informe à mão."
+            else "O Amigão viu o aceite, mas não leu a oferta. Escolha o print $where e toque em \"Usar este print\", ou informe à mão.",
             14f, p.textDim).apply {
             setLineSpacing(0f, 1.18f)
             setPadding(0, dp(10f), 0, 0)
@@ -336,6 +348,12 @@ class FillCardActivity : Activity() {
         form.addView(text("Distância e tempo do aceite ao fim.", 12f, NativeTheme.alpha(p.textDim, 0.85f)).apply {
             setPadding(dp(4f), dp(6f), 0, 0)
         })
+        priceField = price; kmField = km; minField = min
+        printNote = text("", 13f, p.text, "Medium").apply {
+            setLineSpacing(0f, 1.15f)
+            setPadding(dp(4f), dp(8f), 0, 0)
+            visibility = View.GONE
+        }.also { form.addView(it) }
         form.addView(Space(this), LinearLayout.LayoutParams(1, 0, 1f))
 
         fun parse(e: EditText): Double? = e.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it > 0.0 }
@@ -365,8 +383,10 @@ class FillCardActivity : Activity() {
                 Toast.makeText(applicationContext, "Informe ao menos um dos campos (ou toque em Depois)", Toast.LENGTH_SHORT).show()
                 return@button
             }
-            if (store.fillCard(time, pv, kv, mv)) {
-                DiagLog.log("PREENCHER", "card ${Store.formatDateTime(time)} preenchido: valor ${pv ?: "-"}, distância ${kv ?: "-"}, tempo ${mv ?: "-"}")
+            val fp = fromPrint
+            if (store.fillCard(time, pv, kv, mv, fp?.pickup, fp?.dropoff, if (fp != null) "print" else "pop-up")) {
+                DiagLog.log("PREENCHER", "card ${Store.formatDateTime(time)} preenchido${if (fp != null) " pelo print (${fp.what})" else ""}: " +
+                    "valor ${pv ?: "-"}, distância ${kv ?: "-"}, tempo ${mv ?: "-"}")
                 Toast.makeText(applicationContext, "Card salvo", Toast.LENGTH_SHORT).show()
             }
             finish()
@@ -548,8 +568,13 @@ class FillCardActivity : Activity() {
         newerBtn = button("Mais novo  ›", Kind.SECONDARY) { step(-1) }.also {
             nav.addView(it, LinearLayout.LayoutParams(0, dp(48f), 1f).apply { marginStart = dp(8f) })
         }
-        card.addView(nav)
-        printNav = nav
+        val navBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        navBox.addView(nav)
+        useBtn = button("Usar este print", Kind.SECONDARY) { usePrint() }.also {
+            navBox.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48f)).apply { topMargin = dp(8f) })
+        }
+        card.addView(navBox)
+        printNav = navBox
         return card
     }
 
@@ -567,10 +592,60 @@ class FillCardActivity : Activity() {
             ui.post {
                 if (isFinishing || isDestroyed) return@post
                 prints = list
-                printIdx = 0
+                printIdx = startIndex(list, acceptedAt)
                 showPrint()
             }
         }
+    }
+
+    /**
+     * "Usar este print": lê o print à vista (OCR só agora, no toque) e põe o que achar nos campos. Nada é gravado: o
+     * motorista confere e toca em Salvar.
+     */
+    private fun usePrint() {
+        if (reading) return
+        val item = prints.getOrNull(printIdx) ?: return
+        val source = item.source
+        reading = true
+        useBtn?.text = "Lendo o print…"
+        setEnabledLook(useBtn, false)
+        io.execute {
+            val r = try {
+                val uri = Uri.fromFile(item.file)
+                PrintFill.read(ListPrintReader.read(this, uri), ListPrintReader.height(this, uri), source)
+            } catch (e: Exception) {
+                android.util.Log.w("amigão", "Usar este print: ${e.message}")
+                null
+            }
+            ui.post {
+                if (isFinishing || isDestroyed) return@post
+                reading = false
+                useBtn?.text = "Usar este print"
+                setEnabledLook(useBtn, prints.isNotEmpty())
+                applyPrint(item, r)
+            }
+        }
+    }
+
+    private fun applyPrint(item: RecentPrints.Item, r: PrintFill.Result?) {
+        val note = printNote ?: return
+        note.visibility = View.VISIBLE
+        if (r == null || r.isEmpty) {
+            note.setTextColor(p.textDim)
+            note.text = "Não achei valor, distância ou tempo neste print. Tente outro ou informe à mão."
+            return
+        }
+        fun num(v: Double) = if (v == Math.floor(v)) v.toLong().toString() else "%.2f".format(Locale("pt", "BR"), v).trimEnd('0').trimEnd(',')
+        r.price?.let { priceField?.setText(num(it)) }
+        r.km?.let { kmField?.setText(num(it)) }
+        r.min?.let { minField?.setText(it.toString()) }
+        fromPrint = r
+        val clock = SimpleDateFormat("HH:mm:ss", Locale("pt", "BR")).format(Date(item.at))
+        note.setTextColor(p.text)
+        note.text = "Do print das $clock (${r.what}): ${PrintFill.summary(r)}. Confira e toque em Salvar." +
+            if (r.pickup != null || r.dropoff != null) " Endereço só entra se o card estiver sem." else ""
+        DiagLog.log("PREENCHER", "card ${Store.formatDateTime(time)}: print das $clock (${item.kind}) leu ${r.what} — " +
+            "valor ${r.price ?: "-"}, distância ${r.km ?: "-"}, tempo ${r.min ?: "-"}")
     }
 
     /** [dir] +1 = mais antigo, −1 = mais novo. */
@@ -604,6 +679,7 @@ class FillCardActivity : Activity() {
         setEnabledLook(olderBtn, printIdx < n - 1)
         setEnabledLook(newerBtn, printIdx > 0)
         val seq = ++loadSeq
+        setEnabledLook(useBtn, n > 0 && !reading)
         if (n == 0) {
             printCounter?.text = ""
             printCaption?.text = "Nenhum print recente"
@@ -659,6 +735,20 @@ class FillCardActivity : Activity() {
         /** Tela de antes do pop-up, bem reduzida: o fundo desfocado. Guardada pelo serviço logo antes de abrir. */
         @Volatile var backdrop: Bitmap? = null
         @Volatile var backdropAt = 0L
+
+        /**
+         * Print que o pop-up mostra primeiro: o do toque em Aceitar (a oferta ainda na tela) mais perto do aceite, depois a
+         * oferta lida; senão o mais novo. Pura, para teste.
+         */
+        fun startIndex(list: List<RecentPrints.Item>, acceptedAt: Long): Int {
+            if (acceptedAt <= 0L) return 0
+            for (kind in listOf("toque", "oferta")) {
+                val i = list.withIndex().filter { it.value.kind == kind && abs(it.value.at - acceptedAt) <= 90_000L }
+                    .minByOrNull { abs(it.value.at - acceptedAt) }?.index
+                if (i != null) return i
+            }
+            return 0
+        }
 
         fun platformName(source: String): String = when (source.lowercase().trim()) {
             "uber" -> "Uber"

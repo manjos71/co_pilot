@@ -3584,7 +3584,12 @@ class Store(context: Context) {
      * divididos em trechos por [splitTotals]; recalcula R$/km, R$/hora e semáforo. O card deixa de pedir preenchimento.
      */
     @Synchronized
-    fun fillCard(time: Long, price: Double?, totalKm: Double?, totalMin: Int?): Boolean {
+    /**
+     * Pop-up "Preencher card". [pickup]/[dropoff]: endereços lidos do print escolhido ("Usar este print"): entram só no campo
+     * vazio, pela regra do endereço, e nunca no digitado ou no do GPS. [via]: "pop-up" (digitado) ou "print".
+     */
+    fun fillCard(time: Long, price: Double?, totalKm: Double?, totalMin: Int?, pickup: String? = null, dropoff: String? = null,
+                 via: String = "pop-up"): Boolean {
         val o = historyItemJson(time) ?: return false
         val legs = splitTotals(o.optDouble("pickupKm", 0.0), o.optInt("pickupMin", 0), totalKm, totalMin,
             o.optDouble("tripKm", 0.0), o.optInt("tripMin", 0))
@@ -3598,7 +3603,8 @@ class Store(context: Context) {
             val c = arr.getJSONObject(i)
             if (c.optLong("time", 0L) != time) continue
             c.remove("needsFill")
-            c.put("filledVia", "pop-up").put("filledAt", System.currentTimeMillis())
+            c.put("filledVia", via).put("filledAt", System.currentTimeMillis())
+            PrintFill.applyAddresses(c, pickup, dropoff)
             saveHistory(arr)
             break
         }

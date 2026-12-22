@@ -9,8 +9,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
- * Prints recentes das plataformas, na pasta privada do app: oferta lida, tela com valor (99), a tela no momento do
- * aceite e a do fim da viagem. O pop-up "Preencher card" mostra o mais novo e navega para os anteriores, para o
+ * Prints recentes das plataformas, na pasta privada do app: oferta lida, tela com valor (99), a tela no toque em Aceitar
+ * (a oferta ainda à vista, 22/12), a tela no momento do aceite e a do fim da viagem. O pop-up "Preencher card" mostra o mais novo e navega para os anteriores, para o
  * motorista achar o valor de uma corrida que escapou. Guarda até [MAX] arquivos de até 24 h.
  */
 object RecentPrints {
@@ -18,6 +18,7 @@ object RecentPrints {
         /** Rótulo curto do tipo de print. */
         val kindLabel: String get() = when (kind) {
             "oferta" -> "oferta lida"
+            "toque" -> "toque em Aceitar"
             "aceite" -> "tela no aceite"
             "fim" -> "tela no fim"
             else -> "tela com valor"

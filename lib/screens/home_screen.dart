@@ -992,6 +992,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.payments_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'Valor da Corrida em Andamento em Destaque (v1.5.149)',
+                  description:
+                      'O cartão da corrida em andamento, no Início, mostra o valor da corrida em letra grande, ao lado do '
+                      'R\$/h ao vivo. Se o valor ainda não foi lido, ele avisa em vez de mostrar R\$ 0,00.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.document_scanner_rounded,
+                  iconColor: Neon.lime,
+                  title: 'Card Vazio Preenchido pelo Print (v1.5.148)',
+                  description:
+                      'No toque em Aceitar, o Amigão guarda um print da tela, com a oferta ainda à vista. No pop-up "Preencher '
+                      'card", ele já abre nesse print: toque em "Usar este print" e o valor, a distância, o tempo e os '
+                      'endereços que faltam são preenchidos. Confira e toque em Salvar. Serve também com o print da oferta '
+                      'lida, da tela final da 99 ou dos detalhes da viagem. Endereço digitado ou pelo GPS não muda.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.speed_rounded,
+                  iconColor: Neon.lilac,
+                  title: 'Atraso de Leitura das Ofertas Registrado (v1.5.147)',
+                  description:
+                      'Cada oferta lida pelo evento da tela grava no diagnóstico quanto tempo levou desde o evento: quanto '
+                      'ficou parado antes de chegar ao Amigão e quanto a leitura levou. Serve para achar a causa dos atrasos '
+                      'de leitura. Nenhuma mudança no que aparece na tarja.',
+                ),
+                _whatsNewItem(
                   icon: Icons.fact_check_rounded,
                   iconColor: Neon.okGreen,
                   title: 'Conferir com a Lista da Uber e do inDrive (v1.5.146)',

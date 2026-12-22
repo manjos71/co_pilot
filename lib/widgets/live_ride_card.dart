@@ -53,10 +53,12 @@ class LiveRideCard extends StatelessWidget {
     };
     final onTrip = live.phase == LivePhase.onTrip;
     final ph = live.livePerHour;
-    final value = ph != null ? '${DayReport.brl(ph)}/h' : (r.netPrice > 0 ? DayReport.brl(r.netPrice) : 'Em andamento');
+    // Valor da corrida em destaque (o que fica para o motorista), seguido do R$/h ao vivo
+    final price = r.netPrice > 0 ? DayReport.brl(r.netPrice) : null;
+    final perHour = ph != null ? '${DayReport.brl(ph)}/h' : null;
     final facts = [
+      if (price == null) 'valor ainda não lido',
       if (live.predictedPerHour != null && live.hasPrediction) 'previsto ${DayReport.brl(live.predictedPerHour!)}/h',
-      if (r.netPrice > 0 && ph != null) DayReport.brl(r.netPrice),
       if (live.pace == LivePace.unknown && ph != null) 'até agora',
       if (r.passengerName != null) r.passengerName!,
     ];
@@ -111,8 +113,11 @@ class LiveRideCard extends StatelessWidget {
               spacing: 8,
               runSpacing: 2,
               children: [
-                Text(value,
-                    style: AppText.title.copyWith(color: color, fontFeatures: const [FontFeature.tabularFigures()])),
+                if (price != null)
+                  Text(price, style: AppText.title.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+                if (perHour != null || price == null)
+                  Text(perHour ?? 'Em andamento',
+                      style: AppText.title.copyWith(color: color, fontFeatures: const [FontFeature.tabularFigures()])),
                 Padding(
                   padding: const EdgeInsets.only(bottom: 3),
                   child: Text(paceText, style: AppText.caption.copyWith(color: color, fontWeight: FontWeight.w600)),

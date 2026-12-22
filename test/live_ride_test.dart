@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gcodeflow/bridge.dart';
 import 'package:gcodeflow/services/live_ride.dart';
+import 'package:gcodeflow/services/day_report.dart';
 import 'package:gcodeflow/theme.dart';
 import 'package:gcodeflow/widgets/live_ride_card.dart';
 
@@ -156,11 +157,21 @@ void main() {
         expect(find.text('Em viagem'), findsOneWidget);
         expect(find.text('▲ 10 min adiantado'), findsOneWidget);
         expect(find.textContaining('R\$ 82,00/h'), findsOneWidget);
+        // Valor da corrida em destaque, ao lado do R\$/h
+        expect(find.text(DayReport.brl(l.ride.netPrice)), findsOneWidget);
         expect(find.text('fim ~15:50 · Waze'), findsOneWidget);
         expect(find.text('Toque longo: card Hoje'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
     }
+
+    testWidgets('card ainda sem valor: avisa, sem R\$ 0,00', (tester) async {
+      final l = LiveRide.from([uber(started: t(15, 18), extra: {'price': 0.0})], now: t(15, 30))!;
+      await pump(tester, l);
+      expect(find.textContaining('valor ainda não lido'), findsOneWidget);
+      expect(find.textContaining('R\$ 0,00'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
 
     testWidgets('sem acesso às notificações: oferece liberar (alvo de 48 px)', (tester) async {
       final l = LiveRide.from([uber()], now: t(15, 30))!;

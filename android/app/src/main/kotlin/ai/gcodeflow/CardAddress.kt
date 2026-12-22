@@ -356,6 +356,8 @@ object CardAddress {
     const val VIA_GPS = "gps"
     const val VIA_DETAILS = "detalhes"
     const val VIA_LIST = "lista"
+    /** Lido do print escolhido no pop-up "Preencher card". */
+    const val VIA_PRINT = "print"
 
     fun str(o: JSONObject, k: String): String? = if (!o.has(k) || o.isNull(k)) null else o.optString(k, "").trim().takeIf { it.isNotEmpty() && it != "null" }
 

@@ -80,6 +80,13 @@ class OfferAccessibilityService : AccessibilityService() {
     private val lastOfferTimes = ConcurrentHashMap<String, Long>()
     // Última vez que QUALQUER leitura encontrou uma oferta na plataforma (inclusive repetidas/deduplicadas)
     private val lastOfferSeenAt = ConcurrentHashMap<String, Long>()
+
+    /**
+     * Atraso da leitura (diagnóstico, 22/12): por plataforma, o evento de tela que ainda não virou oferta lida. [at] = instante
+     * real do evento; [recv] = quanto ele levou para chegar ao serviço (fila da thread principal, antes do nosso código).
+     */
+    private class PendingRead(val at: Long, val recv: Long)
+    private val pendingReads = ConcurrentHashMap<String, PendingRead>()
     private val lastNotifiedOfferTime = ConcurrentHashMap<String, Long>()
 
     private val windowBoundsCache = ConcurrentHashMap<String, Rect>()
@@ -612,6 +619,7 @@ class OfferAccessibilityService : AccessibilityService() {
         }
 
         val platformKey = source.lowercase().trim()
+        notePendingRead(platformKey, event)
 
         if (platformKey == "uber" && event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
             event.text.any { it.toString().trim().equals("Ficar offline", ignoreCase = true) }) {
@@ -640,6 +648,9 @@ class OfferAccessibilityService : AccessibilityService() {
             if ((fastDecline || fastAccept) && ::overlay.isInitialized && overlay.isShowing(source)) {
                 overlay.hide(source)
             }
+            // A oferta ainda está na tela no instante do toque: o print guarda o valor de uma corrida que a leitura não pegou
+            // (o pop-up "Preencher card" lê este print em "Usar este print")
+            if (fastAccept) captureTapPrint(source, retry = true)
             // Verificação completa (nó, filhos, resource-id, tela de reserva) envolve IPC: thread de varredura.
             val clickCopy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 AccessibilityEvent(event)
@@ -1560,10 +1571,30 @@ class OfferAccessibilityService : AccessibilityService() {
         return if (key.isNotEmpty()) key else "indrive_selected_ride"
     }
 
+    /** Guarda o evento mais antigo que ainda espera a leitura (um evento velho de mais de 10 s não conta). */
+    private fun notePendingRead(platformKey: String, event: AccessibilityEvent) {
+        val now = System.currentTimeMillis()
+        val et = event.eventTime
+        if (et <= 0L) return
+        val recv = android.os.SystemClock.uptimeMillis() - et
+        if (recv !in 0L..60_000L) return
+        val old = pendingReads[platformKey]
+        if (old == null || now - old.at > 10_000L) pendingReads[platformKey] = PendingRead(now - recv, recv)
+    }
+
+    /** Registra o atraso da leitura que acabou de sair, se ela veio de um evento de tela. */
+    private fun logReadDelay(source: String, platformKey: String) {
+        val p = pendingReads.remove(platformKey) ?: return
+        val total = System.currentTimeMillis() - p.at
+        DiagLog.log("LEITURA-ATRASO", "$source: oferta lida ${total} ms depois do evento " +
+            "(chegou ao serviço ${p.recv} ms depois dele; o resto foi a leitura)")
+    }
+
     private fun handleDetectedOffer(source: String, offer: Offer, detectedBounds: Rect?) {
         val platformKey = source.lowercase().trim()
         val settings = store.settings()
         val now = System.currentTimeMillis()
+        logReadDelay(source, platformKey)
 
         nullScansCount[platformKey] = 0
         lastOfferSeenAt[platformKey] = now
@@ -2893,6 +2924,45 @@ class OfferAccessibilityService : AccessibilityService() {
             r.intersect(area) && r.width().toLong() * r.height() >= half
         }
     } catch (_: Exception) { false }
+
+    /**
+     * Print da tela no toque em Aceitar (22/12): um por toque, guardado em [RecentPrints] como "toque". Sem OCR aqui — ele
+     * só roda se o motorista escolher o print no pop-up. Na tela dividida do tablet, só o painel da plataforma.
+     */
+    private fun captureTapPrint(source: String, retry: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || FillCardActivity.visible) return
+        try {
+            takeScreenshot(Display.DEFAULT_DISPLAY, ioExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(res: ScreenshotResult) {
+                    try {
+                        val hw = Bitmap.wrapHardwareBuffer(res.hardwareBuffer, res.colorSpace) ?: return
+                        val full = hw.copy(Bitmap.Config.ARGB_8888, false)
+                        hw.recycle()
+                        if (full != null) {
+                            val b = if (tabletModeActive) ocrBoundsFor(source) else Rect()
+                            val shot = if (!b.isEmpty && b.width() > 50 && b.height() > 50 && b.right <= full.width && b.bottom <= full.height &&
+                                (b.width() < full.width || b.height() < full.height)) Bitmap.createBitmap(full, b.left.coerceAtLeast(0),
+                                b.top.coerceAtLeast(0), b.width(), b.height()) else full
+                            RecentPrints.save(this@OfferAccessibilityService, shot, source, "toque", minGapMs = 3_000L)
+                            if (shot !== full) shot.recycle()
+                            full.recycle()
+                        }
+                    } catch (e: Exception) {
+                        android.util.Log.w("amigão", "Print do toque em Aceitar falhou: ${e.message}")
+                    } finally {
+                        res.hardwareBuffer.close()
+                    }
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    // A leitura acabou de tirar um print: tenta mais uma vez, ainda com a oferta à vista
+                    if (retry && errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+                        mainHandler.postDelayed({ captureTapPrint(source, false) }, 250L)
+                    }
+                }
+            })
+        } catch (_: Exception) {}
+    }
 
     private fun captureForFillCard(source: String, kind: String, retry: Boolean, done: () -> Unit) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || FillCardActivity.visible) { done(); return }
