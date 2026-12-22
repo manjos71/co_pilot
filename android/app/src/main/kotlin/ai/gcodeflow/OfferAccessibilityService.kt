@@ -464,6 +464,8 @@ class OfferAccessibilityService : AccessibilityService() {
         try { store.fixHistory1412c() } catch (_: Exception) {}
         try { store.fixHistory1512() } catch (_: Exception) {}
         try { store.fixHistory1512b() } catch (_: Exception) {}
+        try { store.fixHistory2112() } catch (e: Exception) { DiagLog.log("HISTORICO", "correção de 21/12 falhou: ${e.message}") }
+        try { store.fixHistory2112b() } catch (e: Exception) { DiagLog.log("HISTORICO", "correção de 21/12 (noite) falhou: ${e.message}") }
         ioExecutor.execute { try { store.seedRiskPending() } catch (_: Exception) {} }
         ioExecutor.execute { try { store.fixMarkerViaFromLog() } catch (_: Exception) {} }
         // Ligação permanente com o outro aparelho (mapas/GPS enviados do tablet ao celular e vice-versa)
@@ -475,7 +477,11 @@ class OfferAccessibilityService : AccessibilityService() {
             lastGpsOpenedAt = System.currentTimeMillis()
             if (src == "Uber") ioExecutor.execute { try { confirmUberTap(UberTapTracker.Signal.NAV, "navegação ao embarque") } catch (_: Exception) {} }
         }
-        if (LinkManager.isTablet(this)) NavRelay.start(this)
+        // Coordenada exata que o app da corrida manda ao Waze/Maps: preenche o endereço que a leitura da tela errou ([NavPoints]).
+        // No tablet ela também vai ao GPS do celular; no celular é só isso
+        NavRelay.onTarget = { src, target -> NavPoints.capture(this, store, src, target) }
+        relaysNav = LinkManager.isTablet(this)
+        NavRelay.start(this, captureOnly = !relaysNav)
         // App fechado ou morto pelo sistema: o botão Amigão aparece mesmo sem a tela ter sido aberta
         if (!AmigaoBubble.uiVisible) AmigaoBubble.refresh(this, visible = true)
         IdleWatcher.start(this, store)
@@ -559,6 +565,7 @@ class OfferAccessibilityService : AccessibilityService() {
         if (System.currentTimeMillis() - lastButtonSyncAt > 15_000L) syncAddressButton()
         val pkg = event.packageName?.toString() ?: ""
         if (isOurApp(pkg)) return
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg != "com.android.systemui") frontSource = resolveSource(pkg)
         // GPS entrou em foco: o app da corrida pode tê-lo aberto com a coordenada (Android 13+, ver NavRelay)
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             (pkg.startsWith("com.google.android.apps.maps") || pkg.startsWith("com.waze"))) {
@@ -1856,7 +1863,9 @@ class OfferAccessibilityService : AccessibilityService() {
                                                         if (parsedOffer == null && !RideMarkers.offerStillOnScreen99(ocrTexts)) last99BuscandoAt = System.currentTimeMillis()
                                                     }
                                                 }
-                                                if (parsedOffer == null) fillStopFromNavHeader("99", ocrTexts)
+                                                if (parsedOffer == null) {
+                                                    if (RideDetails99.isScreen(ocrTexts)) read99Details(allBoxes) else fillStopFromNavHeader("99", ocrTexts)
+                                                }
                                                 if (parsedOffer == null && OfferParser.lastRejectReason?.startsWith("99: tela de navegação") == true) track99Navigation()
                                                 if (parsedOffer == null) RideMarkers.endScreen99(ocrTexts)?.let { end99ByScreen(it) }
                                                 if (parsedOffer == null) {
@@ -2785,6 +2794,12 @@ class OfferAccessibilityService : AccessibilityService() {
     /** Início marcado porque o botão sumiu depois do toque (plataforma → hora): desfeito se o botão voltar. */
     private val toqueStartAt = ConcurrentHashMap<String, Long>()
 
+    /** Tablet: a navegação dos apps de corrida é repassada ao celular. No celular só a coordenada interessa. */
+    @Volatile private var relaysNav = false
+
+    /** Último app à frente (troca de janela), sem contar o próprio Amigão. */
+    @Volatile private var frontSource: String? = null
+
     /** GPS (Maps/Waze) aberto ou navegação de app de corrida vista no registro do sistema: instante. */
     @Volatile private var lastGpsOpenedAt = 0L
 
@@ -3335,6 +3350,8 @@ class OfferAccessibilityService : AccessibilityService() {
      * mantendo o que já foi enviado ao GPS).
      */
     private val lastNavHeaderAddress = ConcurrentHashMap<String, String>()
+    /** Endereço do topo da navegação lido por último e quando apareceu: vale a partir da 2ª leitura igual. */
+    private val navHeaderSeen = ConcurrentHashMap<String, Pair<String, Long>>()
     /** Último endereço do topo da navegação levado ao card ("endereço|vale para o embarque"). */
     private val lastNavConfirmKey = ConcurrentHashMap<String, String>()
     private val lastFinishTapAt = ConcurrentHashMap<String, Long>()
@@ -3342,6 +3359,27 @@ class OfferAccessibilityService : AccessibilityService() {
     private val lastRatingEndAt = ConcurrentHashMap<String, Long>()
     @Volatile private var lastUberEarnings = -1.0
     private val lastPostFinishSnapshot = ConcurrentHashMap<String, String>()
+
+    @Volatile private var lastDetails99 = ""
+
+    /** Tela de detalhes da corrida da 99: os dois endereços completos vão ao card dela ([RideDetails99]). */
+    private fun read99Details(boxes: List<OfferParser.OcrWord>) {
+        val lines = boxes.sortedWith(compareBy({ it.top }, { it.left })).map { it.text }
+        val found = RideDetails99.parse(lines) ?: return
+        val key = found.joinToString("|")
+        // Duas leituras iguais, e uma vez só por corrida
+        if (details99Seen != key) { details99Seen = key; return }
+        if (lastDetails99 == key) return
+        lastDetails99 = key
+        ioExecutor.execute {
+            try {
+                val time = store.applyDetails99(found) ?: return@execute
+                if (DeviceRole.of(this).sendsRides) store.history().firstOrNull { (it["time"] as? Long) == time }?.let { RideRelay.sendRide(this, it) }
+            } catch (_: Exception) {}
+        }
+    }
+
+    @Volatile private var details99Seen = ""
 
     /**
      * Topo da tela de navegação da Uber/99 = endereço da etapa atual (embarque → parada(s) → destino). Só com
@@ -3352,11 +3390,22 @@ class OfferAccessibilityService : AccessibilityService() {
         val now = System.currentTimeMillis()
         if (now - (lastTripScreenAt[platformKey] ?: 0L) > 3 * 3600_000L) return
         val explicit = texts.firstNotNullOfOrNull { OfferParser.extractStopAddress(it) }
-        val address = (explicit?.second ?: OfferParser.extractNavHeaderAddress(texts) ?: return)
-            .replace(Regex("""^perto\s+de\s+""", RegexOption.IGNORE_CASE), "")
+        val near = Regex("""^perto\s+de\s+""", RegexOption.IGNORE_CASE)
+        // Só o texto completo da plataforma (tipo, nome, vírgula e número): o mapa escreve nomes de rua na mesma faixa da tela, e
+        // eles trocavam o endereço certo do card (21/12: "R. São Manoel 3", "AV. Aricandtva 9")
+        val address = explicit?.second?.replace(near, "")
+            ?: OfferParser.navHeaderCandidates(texts).firstNotNullOfOrNull { CardAddress.navHeader(it.replace(near, "")) } ?: return
         // Topo da navegação confirma embarque (antes do início) / destino (depois): corrige o card e o celular.
         // 99: o embarque só numa tela com certeza anterior ao início (ida ou espera) — na viagem começada o topo é o
         // destino, e o card ainda sem início trocava o embarque por ele (14/12 07:48:33; 11/12 08:37:24)
+        if (explicit == null) {
+            // Duas leituras iguais: uma letra lida errada num quadro só não troca o endereço
+            val seen = navHeaderSeen[platformKey]
+            if (seen == null || seen.first != address || now - seen.second > 10 * 60_000L) {
+                navHeaderSeen[platformKey] = address to now
+                return
+            }
+        }
         if (explicit == null && OfferParser.isStrongAddress(address)) {
             val pickupOk = platformKey != "99" || RideMarkers.before99Start(texts)
             val prev = lastNavConfirmKey[platformKey]
@@ -3544,8 +3593,14 @@ class OfferAccessibilityService : AccessibilityService() {
                 // aceita ativa com o mesmo embarque/destino (ou, sem endereço, o mesmo valor), é ELA — não um novo aceite
                 val active = store.findActiveAccepted("inDrive", screenAddrs.firstOrNull(),
                     screenAddrs.drop(1).lastOrNull(), screenPrice, now)
+                // "Pagamento do serviço 1%" da tela: a taxa que a carteira desconta, também no card que nasceu desta tela (21/12)
+                fun feeFromScreen(card: Long) {
+                    val pct = Store.offerFeePct("inDrive", texts) ?: return
+                    if (store.setFeeIfBlank(card, pct)) DiagLog.log("inDrive-ACEITE", "taxa da tela da corrida no card ${Store.formatDateTime(card)}: $pct%")
+                }
                 if (active != null) {
                     bidsNotTaken(active)
+                    feeFromScreen(active)
                     if (rideScreen) store.markRideScreen(active, now)
                     OfferParser.inDriveRidePassenger(texts)?.let { store.setPassengerIfBlank(active, it) }
                     if (screenAddrs.size > 2) store.setStops(active, screenAddrs.subList(1, screenAddrs.size - 1))
@@ -3606,8 +3661,8 @@ class OfferAccessibilityService : AccessibilityService() {
                             item = store.addAcceptedWithoutOffer("inDrive", now, "tela",
                                 "Corrida aceita sem oferta lida — informe valor, distância e tempo") { c ->
                                 c.put("offerUnread", true).put("needsFill", true)
-                                screenAddrs.firstOrNull()?.let { c.put("pickupAddress", it) }
-                                screenAddrs.drop(1).lastOrNull()?.let { c.put("dropoffAddress", it) }
+                                screenAddrs.firstOrNull()?.let { CardAddress.put(c, "pickupAddress", "inDrive", it) }
+                                screenAddrs.drop(1).lastOrNull()?.let { CardAddress.put(c, "dropoffAddress", "inDrive", it) }
                             }
                             emptyCard = true
                             unread = true
@@ -3626,10 +3681,11 @@ class OfferAccessibilityService : AccessibilityService() {
                     val fixMap = HashMap<String, Any?>()
                     fixMap["pickupAddress"] = screenAddrs.first()
                     if (screenAddrs.size >= 2) fixMap["dropoffAddress"] = screenAddrs.last()
-                    store.updateHistoryItem(item, fixMap)
+                    store.updateHistoryItem(item, fixMap, byApp = true)
                     store.setStops(item, if (screenAddrs.size > 2) screenAddrs.subList(1, screenAddrs.size - 1) else emptyList())
                 }
                 bidsNotTaken(item)
+                feeFromScreen(item)
                 // P3 (17/12): aceite pela tela "Oferecendo sua tarifa" é um LANCE à espera do passageiro; a tela da corrida
                 // ("Cancelar viagem") confirma. Lance que não veio é marcado depois ([Store.expireBidsIn])
                 if (rideScreen) store.markRideScreen(item, now)
@@ -4436,8 +4492,12 @@ class OfferAccessibilityService : AccessibilityService() {
      */
     private fun onScreenTouch(at: Long) {
         // Toque em "Navegar" (a 99 nem avisa o clique): o registro do sistema diz se um app de corrida abriu o GPS
-        NavRelay.poke(this, 600L)
-        NavRelay.poke(this, 2_000L)
+        if (relaysNav) {
+            NavRelay.poke(this, 600L)
+            NavRelay.poke(this, 2_000L)
+        }
+        // Com a corrida à vista, em rajada: o Waze abre a própria tela logo depois, e o sistema só guarda a última abertura
+        frontSource?.takeIf { at - (lastTripScreenAt[it.lowercase()] ?: 0L) < NAV_TOUCH_MS }?.let { NavRelay.watchTouch(this, it) }
         scanHandler.post {
             // Botões dos marcadores de toque (início/fim) na tela antes do toque
             val before = HashMap<String, Map<String, String>>()
@@ -4505,6 +4565,7 @@ class OfferAccessibilityService : AccessibilityService() {
         watchdogRunning = false
         LinkManager.stop()
         NavRelay.onPlatformNavigation = null
+        NavRelay.onTarget = null
         NavRelay.stop()
         IdleWatcher.stop()
         mainHandler.removeCallbacks(askFillAfterEnd)
@@ -4546,6 +4607,8 @@ class OfferAccessibilityService : AccessibilityService() {
                 AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
         private const val OFFER_GONE_RELEASE_MS = 3_000L
         private const val TRIP_SCREEN_GRACE_MS = 30_000L
+        /** Toque com o app da corrida à frente e a tela dela lida há menos que isso: pode ser o botão que abre o GPS. */
+        private const val NAV_TOUCH_MS = 10 * 60_000L
         /** Toque da Uber sem sinal da viagem depois disso não vale (corrida encadeada: a atual pode levar ~20 min). */
         private const val UBER_TAP_MAX_MS = 30 * 60_000L
         private const val CHAINED_OFFER_WINDOW_MS = 60_000L

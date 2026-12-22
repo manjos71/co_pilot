@@ -25,6 +25,10 @@ import java.util.concurrent.TimeUnit
  *    Android 16 do A11 seguia negando).
  *
  * CELULAR: abre o GPS escolhido nas Configurações navegando até a coordenada (vai para a multimídia pelo Android Auto).
+ *
+ * Nos dois aparelhos a coordenada também vai ao card da corrida ([onTarget] → [NavPoints]), para preencher o endereço que a
+ * leitura da tela errou (pedido de 21/12). No celular é só isso ([captureOnly]): a 99 abre o Waze dele com
+ * `waze://?ll=lat,lng&navigate=yes`, e nada é repassado.
  */
 object NavRelay {
     private const val TAG = "NavRelay"
@@ -41,7 +45,7 @@ object NavRelay {
     private val coordRe = Regex("""(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)""")
     private val navUriRe = Regex("""^(google\.navigation:|waze://\?|https?://(www\.)?google\.[^/]+/maps/dir/|https?://maps\.google\.[^/]+/maps\?)""", RegexOption.IGNORE_CASE)
 
-    data class Target(val lat: Double?, val lng: Double?, val query: String)
+    data class Target(val lat: Double?, val lng: Double?, val query: String, val text: String? = null)
 
     /** Até o Android 12L o log mostra a coordenada da abertura; do 13 em diante só o registro do sistema (dumpsys). */
     fun logShowsCoords(sdk: Int = android.os.Build.VERSION.SDK_INT): Boolean = sdk <= android.os.Build.VERSION_CODES.S_V2
@@ -75,19 +79,22 @@ object NavRelay {
         return dat to (m.groupValues[2].toIntOrNull() ?: return null)
     }
 
-    /** Destino dentro do dado aberto: coordenada quando houver, senão o texto (endereço) pedido. */
+    /**
+     * Destino dentro do dado aberto: coordenada quando houver, senão o texto (endereço) pedido. A 99 pode mandar os dois ao
+     * Waze ("waze://?q=Rua X, 123&ll=-23.5,-46.6"): vale a coordenada, e o texto fica em [Target.text].
+     */
     fun targetOf(dat: String): Target? {
         val decoded = try { java.net.URLDecoder.decode(dat, "UTF-8") } catch (_: Exception) { dat }
-        val q = Regex("""[?:&](?:q|ll|daddr|destination)=([^&]+)""").find(decoded)?.groupValues?.get(1)?.trim()
-            ?: return null
-        if (q.isEmpty()) return null
-        val c = coordRe.find(q)
-        if (c != null) {
+        val values = Regex("""[?:&](?:q|ll|daddr|destination)=([^&]+)""").findAll(decoded).map { it.groupValues[1].trim() }
+            .filter { it.isNotEmpty() }.toList()
+        val text = values.firstOrNull { coordRe.find(it) == null && it.any(Char::isLetter) }
+        for (q in values) {
+            val c = coordRe.find(q) ?: continue
             val lat = c.groupValues[1].toDouble()
             val lng = c.groupValues[2].toDouble()
-            if (lat in -90.0..90.0 && lng in -180.0..180.0 && !(lat == 0.0 && lng == 0.0)) return Target(lat, lng, q)
+            if (lat in -90.0..90.0 && lng in -180.0..180.0 && !(lat == 0.0 && lng == 0.0)) return Target(lat, lng, q, text)
         }
-        return Target(null, null, q)
+        return Target(null, null, values.firstOrNull() ?: return null, text)
     }
 
     // ------------------------------------------------------------------ tablet
@@ -95,18 +102,23 @@ object NavRelay {
     @Volatile private var wanted = false
     private var warned = false
 
-    fun start(context: Context) {
+    /** Celular: a coordenada só vai ao card da corrida; nada é repassado a outro aparelho. */
+    @Volatile private var captureOnly = false
+
+    fun start(context: Context, captureOnly: Boolean = false) {
         val app = context.applicationContext
         wanted = true
+        this.captureOnly = captureOnly
         if (running) return
         if (!ready(app)) {
             if (!warned) {
                 warned = true
-                DiagLog.log("NAV-LINK", "sem permissão de ler as aberturas do sistema: navegação dos apps não vai ao celular " +
+                DiagLog.log("NAV-LINK", "sem permissão de ler as aberturas do sistema: " +
+                    (if (captureOnly) "a coordenada que o app da corrida manda ao GPS não chega ao card " else "navegação dos apps não vai ao celular ") +
                     "(adb shell pm grant ai.gcodeflow.copilot ${permissionFor()})")
             }
             // Liberada pelo adb com o serviço já rodando: começa sozinho, sem reiniciar o app
-            main.postDelayed({ if (wanted) start(app) }, 60_000L)
+            main.postDelayed({ if (wanted) start(app, captureOnly) }, 60_000L)
             return
         }
         running = true
@@ -185,10 +197,32 @@ object NavRelay {
         return LastStart(time, from, dat)
     }
 
+    /** "activity" do sistema, para pedir o registro sem criar um processo a cada leitura ([readFast]). */
+    private val activityBinder: android.os.IBinder? by lazy {
+        try {
+            Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "activity") as? android.os.IBinder
+        } catch (_: Throwable) { null }
+    }
+
+    /** O mesmo texto do `dumpsys activity starter`, pedido direto ao sistema (poucos ms); null = este Android não deixa. */
+    private fun readFast(): String? {
+        val b = activityBinder ?: return null
+        return try {
+            val pipe = android.os.ParcelFileDescriptor.createPipe()
+            try {
+                // O texto tem uns 6 KB e cabe no cano (64 KB): escreve tudo antes de alguém ler
+                b.dump(pipe[1].fileDescriptor, arrayOf("starter"))
+            } finally { pipe[1].close() }
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(pipe[0]).bufferedReader().use { it.readText() }.takeIf { it.isNotBlank() }
+        } catch (_: Throwable) { null }
+    }
+
     private fun readLastStart(): LastStart? = try {
-        val p = ProcessBuilder("dumpsys", "activity", "starter").redirectErrorStream(true).start()
-        val out = p.inputStream.bufferedReader().use { it.readText() }
-        p.waitFor(3, TimeUnit.SECONDS)
+        val fast = readFast()?.takeIf { it.contains("mLastStarter:") }
+        val out = fast ?: run {
+            val p = ProcessBuilder("dumpsys", "activity", "starter").redirectErrorStream(true).start()
+            p.inputStream.bufferedReader().use { it.readText() }.also { p.waitFor(3, TimeUnit.SECONDS) }
+        }
         parseLastStarter(out).also {
             if (it == null && !dumpFailWarned) {
                 dumpFailWarned = true
@@ -211,24 +245,78 @@ object NavRelay {
         checker.schedule({
             val now = System.currentTimeMillis()
             if (now - lastCheckAt < 700L) return@schedule
-            lastCheckAt = now
-            val ls = readLastStart() ?: return@schedule
-            if (ls.key == lastStarterKey) return@schedule
-            lastStarterKey = ls.key
-            if (ls.dat.isNotEmpty() && navUriRe.containsMatchIn(ls.dat)) onNavigation(app, ls.dat, ls.fromPackage, "registro do sistema")
+            checkStarter(app)
         }, delayMs, TimeUnit.MILLISECONDS)
+    }
+
+    /** Lê a última abertura; true = era uma navegação nova. */
+    @Synchronized
+    private fun checkStarter(app: Context): Boolean {
+        lastCheckAt = System.currentTimeMillis()
+        val ls = readLastStart() ?: return false
+        if (ls.key == lastStarterKey) return false
+        lastStarterKey = ls.key
+        if (ls.dat.isEmpty() || !navUriRe.containsMatchIn(ls.dat)) return false
+        onNavigation(app, ls.dat, ls.fromPackage, "registro do sistema")
+        return true
+    }
+
+    // Rajada depois de um toque: o sistema só guarda a ÚLTIMA abertura, e o Waze abre a própria tela logo depois da que a
+    // 99 pediu — lendo de vez em quando, a coordenada já teria sumido
+    private const val BURST_MS = 4_000L
+    private const val BURST_GAP_MS = 35L
+    private val burster = Executors.newSingleThreadExecutor()
+    @Volatile private var burstUntil = 0L
+    @Volatile private var bursting = false
+
+    /** App de corrida à frente no último toque (plataforma, instante): dono da navegação que o próprio GPS repassou. */
+    @Volatile private var rideTouched: Pair<String, Long>? = null
+
+    /**
+     * Android 13+: toque na tela com a corrida da [source] à vista — pode ser o botão que abre o GPS. Lê o registro em rajada por
+     * [BURST_MS] ou até achar a navegação; outro toque durante a rajada só a prolonga.
+     */
+    fun watchTouch(context: Context, source: String) {
+        if (!running || logShowsCoords()) return
+        val now = System.currentTimeMillis()
+        rideTouched = source to now
+        burstUntil = now + BURST_MS
+        if (bursting) return
+        bursting = true
+        val app = context.applicationContext
+        burster.execute {
+            try {
+                while (running && System.currentTimeMillis() < burstUntil) {
+                    if (checkStarter(app)) break
+                    Thread.sleep(BURST_GAP_MS)
+                }
+            } catch (_: InterruptedException) {
+            } finally { bursting = false }
+        }
     }
 
     /** App de corrida abriu a navegação (ex.: a Uber deu a viagem e foi ao embarque): avisa o serviço de leitura. */
     @Volatile var onPlatformNavigation: ((String) -> Unit)? = null
 
+    /** Destino que o app da corrida mandou ao GPS: vai ao card da corrida ([NavPoints]). */
+    @Volatile var onTarget: ((String, Target) -> Unit)? = null
+
+    /**
+     * Quem pediu a navegação: o app da corrida, ou — quando o registro já mostra o próprio GPS abrindo a tela dele com o
+     * mesmo destino — o app de corrida tocado há até 10 s ([touched]). Pura, para teste.
+     */
+    fun ownerOf(pkg: String?, touched: Pair<String, Long>?, now: Long): String? = sourceOf(pkg)
+        ?: touched?.takeIf { (pkg == "com.waze" || pkg == "com.google.android.apps.maps") && now - it.second in 0..10_000L }?.first
+
     private fun onNavigation(app: Context, dat: String, pkg: String?, who: String) {
-        val source = sourceOf(pkg)
+        val source = ownerOf(pkg, rideTouched, System.currentTimeMillis())
         if (source == null) {
             if (pkg != app.packageName) DiagLog.log("NAV-LINK", "navegação aberta por ${pkg ?: "$who (app não visível)"}: não é app de corrida ($dat)")
             return
         }
         try { onPlatformNavigation?.invoke(source) } catch (_: Exception) {}
+        targetOf(dat)?.let { t -> try { onTarget?.invoke(source, t) } catch (_: Exception) {} }
+        if (captureOnly) return
         if (!DeviceRole.of(app).navRelay) {
             DiagLog.log("NAV-LINK", "$source abriu navegação, mas o modo de trabalho não repassa ao celular ($dat)")
             return

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../bridge.dart';
 import '../theme.dart';
 import 'home_screen.dart' show OfferTile;
+import 'list99_screen.dart';
 import 'manual_entry_screen.dart';
 import 'trip_import.dart';
 import '../widgets/app_sheet.dart';
@@ -436,6 +437,44 @@ class _HistoryScreenState extends State<HistoryScreen> {
         content: Text('✓ Corrida importada do print para o histórico!'),
       ));
     }
+  }
+
+  /// Conferência em lote com os prints da lista da 99, da Uber ou do inDrive: grava só o que o motorista aceitar, e dá para desfazer.
+  Future<void> _checkList99() async {
+    final n = await openList99Check(context);
+    if (n == null || !mounted) return;
+    await _load();
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(SnackBar(
+      duration: const Duration(seconds: 12),
+      content: Text(n == 1 ? '1 corrida atualizada pela lista.' : '$n corridas atualizadas pela lista.'),
+      action: SnackBarAction(label: 'Desfazer', onPressed: _undoList99),
+    ));
+  }
+
+  Future<void> _undoList99() async {
+    (int, int)? r;
+    try {
+      r = await Native.undoList99();
+    } catch (_) {}
+    if (!mounted) return;
+    await _load();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      backgroundColor: r == null ? Neon.red : null,
+      content: Text(r == null ? 'Não foi possível desfazer.' : _undoneText(r)),
+    ));
+  }
+
+  static String _undoneText((int, int) r) {
+    final (undone, kept) = r;
+    if (kept == 0) return 'Desfeito: os cards voltaram ao que eram.';
+    final stay = kept == 1
+        ? '1 card mudou depois da conferência e ficou como está.'
+        : '$kept cards mudaram depois da conferência e ficaram como estão.';
+    if (undone == 0) return 'Nada foi desfeito: $stay';
+    return 'Desfeito em ${undone == 1 ? '1 card' : '$undone cards'}. $stay';
   }
 
   /// "Limpar histórico": apaga todos os cards neste aparelho e no outro (cada card vai como exclusão pela
@@ -959,7 +998,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         children: [
           IconButton(
             onPressed: _addManualEntry,
-            tooltip: 'Adicionar card (corrida ou bônus)',
+            tooltip: 'Adicionar ou conferir cards',
             icon: Icon(Icons.add_circle_outline_rounded,
                 color: Neon.lime, size: 26),
           ),
@@ -1084,7 +1123,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
           icon: Icons.edit_rounded,
           color: Neon.cyan,
         ),
-        if (!item.isBonus)
+        // 99: conferida em lote, pela lista ("+" → Conferir com a lista), e não card a card (21/12)
+        if (!item.isBonus && item.source != '99')
           SheetAction(
             value: 'print',
             label: 'Completar pelo print',
@@ -1156,8 +1196,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
   Future<void> _addManualEntry() async {
     final choice = await showActionSheet<String>(
       context,
-      title: 'Novo card no histórico',
+      title: 'Adicionar ou conferir',
       actions: [
+        SheetAction(
+          value: 'list99',
+          label: 'Conferir com a lista',
+          subtitle: 'Prints do histórico da 99, Uber ou inDrive: corrige os cards de uma vez',
+          icon: Icons.fact_check_rounded,
+          color: Neon.okGreen,
+        ),
         SheetAction(
           value: 'ride',
           label: 'Corrida',
@@ -1182,6 +1229,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
       ],
     );
     if (choice == null || !mounted) return;
+    if (choice == 'list99') {
+      await _checkList99();
+      return;
+    }
     if (choice == 'print') {
       await _importFromPrint();
       return;

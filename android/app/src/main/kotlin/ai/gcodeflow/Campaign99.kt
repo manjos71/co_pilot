@@ -375,11 +375,78 @@ object Campaign99 {
     private const val COMPLETA_NOTE = "Campanha 99 · Completa:"
     private const val COMPLETA_NOTE_END = "(estimado; confira o valor na 99)"
 
+    // ------------------------------------------------------------------ bônus creditado no dia seguinte
+
+    fun startOfDay(ms: Long): Long = java.util.Calendar.getInstance().apply {
+        timeInMillis = ms
+        set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    private val campaignNoteRe = Regex("""completa|multiplica|campanha|fase\s*\d""", RegexOption.IGNORE_CASE)
+
+    /** Bônus de campanha da 99 (card automático da campanha ou lançado à mão com "completa", "fase N"… na nota). */
+    private fun isCampaignBonus(o: JSONObject) = o.optString("entryType") == "bonus" && o.optString("source", "").equals("99", ignoreCase = true) &&
+        !o.optBoolean("autoRewards", false) && (o.has("campaign99Completa") || o.has("campaign99Phase") || campaignNoteRe.containsMatchIn(o.optString("note", "")))
+
+    /** O motorista mudou o valor do card (ou o lançou à mão): o valor dele fica. */
+    private fun priceByHand(o: JSONObject): Boolean {
+        val auto = o.optDouble("campaign99Auto", Double.NaN)
+        return auto.isNaN() || kotlin.math.abs(o.optDouble("price", 0.0) - auto) >= 0.005
+    }
+
+    /** A 99 pagou [value] deste bônus no dia [paidDay]: o card, que é do dia da conquista, fica com o valor pago, e não é mais estimado. */
+    fun markPaid(o: JSONObject, value: Double, paidDay: Long) {
+        val byHand = priceByHand(o)
+        o.put("campaign99Paid", value).put("campaign99PaidDay", paidDay)
+        if (byHand) return
+        o.put("price", value).put("campaign99Auto", value)
+        val when_ = SimpleDateFormat("dd/MM", Locale.US).format(Date(paidDay))
+        val note = o.optString("note", "")
+        if (note.endsWith(COMPLETA_NOTE_END)) o.put("note", note.removeSuffix(COMPLETA_NOTE_END) + "(pago pela 99 em $when_)")
+    }
+
+    /**
+     * Bônus de campanha conquistado em dia anterior que a 99 credita no dia [dayStart] ("Quanto aos bônus que foram conquistados
+     * ontem, eles entram nos ganhos de ontem", 21/12): as recompensas do dia ([rewards], central de ganhos) trazem o valor, e ele
+     * é do card do dia da conquista. Retorna quanto das recompensas de hoje é de dias anteriores e os cards que mudaram.
+     * [today]: bônus já lançados no próprio dia; [auto]: card automático de recompensas do dia, se já existe.
+     */
+    fun creditLate(arr: JSONArray, dayStart: Long, rewards: Double, today: Double, auto: Double): Pair<Double, List<JSONObject>> {
+        val mine = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.filter { isCampaignBonus(it) && it.optLong("time") < dayStart }
+        var late = mine.filter { it.optLong("campaign99PaidDay", 0L) == dayStart }.sumOf { it.optDouble("campaign99Paid", 0.0) }
+        val changed = ArrayList<JSONObject>()
+        for (back in 1..3) {
+            val from = startOfDay(dayStart - back * 24 * 3600_000L + 12 * 3600_000L)
+            val group = mine.filter { startOfDay(it.optLong("time")) == from && it.optLong("campaign99PaidDay", 0L) == 0L }
+            if (group.isEmpty()) continue
+            val estimate = group.sumOf { it.optDouble("price", 0.0) }
+            val rest = rewards - late - today
+            val value = listOf(rest, rest - auto).filter { it > 0.005 }.minByOrNull { kotlin.math.abs(it - estimate) } ?: continue
+            if (kotlin.math.abs(value - estimate) > maxOf(15.0, 0.35 * estimate)) continue
+            val paid = Math.round(value * 100) / 100.0
+            // Vários cards (as fases da Multiplica): a diferença para a estimativa fica no último
+            val others = group.dropLast(1)
+            others.forEach { markPaid(it, it.optDouble("price", 0.0), dayStart) }
+            markPaid(group.last(), Math.round((paid - others.sumOf { it.optDouble("price", 0.0) }) * 100) / 100.0, dayStart)
+            changed += group
+            late += paid
+        }
+        return Math.round(late * 100) / 100.0 to changed
+    }
+
+    /** Card de campanha de dia anterior, ainda não marcado como pago, cujo valor estimado combina com o que a 99 pagou ([value]). */
+    fun lateBonus(cards: List<JSONObject>, value: Double): JSONObject? =
+        cards.filter { isCampaignBonus(it) && it.optLong("campaign99PaidDay", 0L) == 0L && !priceByHand(it) }
+            .filter { kotlin.math.abs(it.optDouble("price", 0.0) - value) <= maxOf(15.0, 0.35 * it.optDouble("price", 0.0)) }
+            .minByOrNull { kotlin.math.abs(it.optDouble("price", 0.0) - value) }
+
     private fun applyCompletaCard(c: Config, arr: JSONArray, now: Long, me: String, newCard: (Long, Double, String) -> JSONObject): List<JSONObject> {
         if (!windowOver(c, now)) return emptyList()
         val p = completaProgress(c, arr, now)
         val cards = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.filter { sameDay99Bonus(it, c) }
         val auto = cards.firstOrNull { it.has("campaign99Completa") }
+        if (auto != null && auto.has("campaign99Paid")) return emptyList()
         if (auto != null) {
             val was = auto.optDouble("campaign99Auto", Double.NaN)
             // Só o card que o motorista não editou; valor, faixa e nota acompanham a estimativa (20/12: o valor foi

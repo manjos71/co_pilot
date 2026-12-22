@@ -1132,6 +1132,35 @@ object OfferParser {
         return null
     }
 
+    /**
+     * Todas as linhas do começo da tela que podem ser o endereço da etapa atual, na ordem de [extractNavHeaderAddress] — a
+     * primeira às vezes é o nome de uma rua do mapa, e o endereço vem logo depois.
+     */
+    fun navHeaderCandidates(texts: List<String>, maxLines: Int = 10): List<String> {
+        val head = texts.take(maxLines).map { it.trim() }.filter { it.isNotEmpty() }
+        val out = ArrayList<String>()
+        fun line(i: Int, text: String) {
+            val next = head.getOrNull(i + 1)?.trim()
+            val t = if (next != null && cityCepRe.matches(next)) "$text, $next" else text
+            out += cleanAddress(t).trim(' ', ',')
+        }
+        for ((i, raw) in head.withIndex()) {
+            val idx = when {
+                navSquareOnlyRe.matches(raw) -> i + 1
+                navSquareStartRe.containsMatchIn(raw) -> i
+                else -> continue
+            }
+            val text = head.getOrNull(idx)?.replace(navSquareStartRe, "")?.trim() ?: continue
+            if (isLikelyAddress(text)) line(idx, text)
+        }
+        for ((i, raw) in head.withIndex()) {
+            val t = raw.replace(Regex("""^[•●·◦○o\-–*]\s+"""), "").replace(navSquareStartRe, "").trim()
+            if (navInstructionRe.containsMatchIn(t) || navNoiseRe.matches(t) || systemLabelRe.containsMatchIn(t.lowercase())) continue
+            if (isLikelyAddress(t)) line(i, t)
+        }
+        return out.distinct()
+    }
+
     private const val NAV_SQUARES = "▪■◼◾▫□◻◽▮⬛⬜"
     private val navSquareStartRe = Regex("""^\s*[$NAV_SQUARES]\s*""")
     private val navSquareOnlyRe = Regex("""^[\s$NAV_SQUARES]+$""")

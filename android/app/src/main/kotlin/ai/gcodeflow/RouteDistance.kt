@@ -78,19 +78,13 @@ object RouteDistance {
     /** km com 1 casa. */
     fun roundKm(meters: Double): Double = Math.round(meters / 100.0) / 10.0
 
-    /** Rota de carro de [from] até [to]. Lança [Failure] com o motivo. */
-    fun compute(context: Context, from: String, to: String): Result {
-        if (from.isBlank() || to.isBlank()) throw Failure("args", "Preencha o embarque e o destino.")
-        if (!Geocoder.isPresent()) throw Failure("no_geocoder", "Este aparelho não acha endereços (sem o serviço do Google).")
-        val g = Geocoder(context.applicationContext, Locale("pt", "BR"))
-        // O mais completo primeiro; o outro é procurado em volta dele
-        val fromFirst = specificity(from) >= specificity(to)
-        val first = if (fromFirst) from else to
-        val second = if (fromFirst) to else from
-        val p1 = geocode(g, first, null) ?: throw notFound(fromFirst)
-        val p2 = geocode(g, second, p1) ?: throw notFound(!fromFirst)
-        val a = if (fromFirst) p1 else p2
-        val b = if (fromFirst) p2 else p1
+    /**
+     * Rota de carro de [from] até [to]. Com a coordenada que o app da corrida mandou ao GPS ([fromAt], [toAt]), ela vale no lugar do
+     * endereço procurado. Lança [Failure] com o motivo.
+     */
+    fun compute(context: Context, from: String, to: String, fromAt: Point? = null, toAt: Point? = null): Result {
+        if ((from.isBlank() && fromAt == null) || (to.isBlank() && toAt == null)) throw Failure("args", "Preencha o embarque e o destino.")
+        val (a, b) = if (fromAt != null && toAt != null) fromAt to toAt else ends(context, from, to, fromAt, toAt)
         if (straightKm(a, b) > MAX_STRAIGHT_KM) {
             throw Failure("too_far", "Os endereços ficaram longe demais: inclua o bairro ou a cidade nos dois.")
         }
@@ -103,6 +97,20 @@ object RouteDistance {
         }
         throw if (offline) Failure("offline", "Não consegui falar com o serviço de rotas. Confira a internet e tente de novo.")
         else Failure("no_route", "Não achei rota de carro entre os dois endereços.")
+    }
+
+    private fun ends(context: Context, from: String, to: String, fromAt: Point?, toAt: Point?): Pair<Point, Point> {
+        if (!Geocoder.isPresent()) throw Failure("no_geocoder", "Este aparelho não acha endereços (sem o serviço do Google).")
+        val g = Geocoder(context.applicationContext, Locale("pt", "BR"))
+        if (fromAt != null) return fromAt to (geocode(g, to, fromAt) ?: throw notFound(false))
+        if (toAt != null) return (geocode(g, from, toAt) ?: throw notFound(true)) to toAt
+        // O mais completo primeiro; o outro é procurado em volta dele
+        val fromFirst = specificity(from) >= specificity(to)
+        val first = if (fromFirst) from else to
+        val second = if (fromFirst) to else from
+        val p1 = geocode(g, first, null) ?: throw notFound(fromFirst)
+        val p2 = geocode(g, second, p1) ?: throw notFound(!fromFirst)
+        return if (fromFirst) p1 to p2 else p2 to p1
     }
 
     private fun notFound(isFrom: Boolean) = Failure(

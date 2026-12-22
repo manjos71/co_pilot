@@ -124,7 +124,11 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
     _routeKey = key;
     setState(() => _routing = true);
     try {
-      final r = await Native.routeDistance(from, to);
+      // Endereço que o motorista não mudou: vale a coordenada exata que o app da corrida mandou ao GPS
+      final e = widget.editing;
+      final r = await Native.routeDistance(from, to,
+          fromAt: from == (e?.pickupAddress ?? '').trim() && e?.pickupAddressVia != 'manual' ? e?.pickupPoint : null,
+          toAt: to == (e?.dropoffAddress ?? '').trim() && e?.dropoffAddressVia != 'manual' ? e?.dropoffPoint : null);
       if (!mounted) return;
       final stale = '${_pickupAddress.text.trim()}|${_dropoffAddress.text.trim()}' != key;
       final pk = _num(_pickupKm.text) ?? 0.0;
@@ -134,9 +138,15 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
         _kmFromRoute = true;
         _routeFailed = false;
         _totalKm.text = _kmText(_r2(pk + r.km));
+        final time = (_num(_totalMin.text) ?? 0) <= 0 ? _proposedTime(r.min) : null;
+        if (time != null) {
+          _totalMin.text = '${time.total}';
+          if (time.pickup > 0 && (_num(_pickupMin.text) ?? 0) <= 0) _pickupMin.text = '${time.pickup}';
+        }
         _routeNote = 'Rota de carro: ${_kmText(r.km)} km'
             '${r.min > 0 ? ' (~${r.min} min sem trânsito)' : ''}'
             '${pk > 0 ? ', mais ${_kmText(pk)} km até o embarque' : ''}. '
+            '${time == null ? '' : 'Tempo: ${time.total} min, ${time.why}. '}'
             'De ${r.from} até ${r.to}. Confira se os endereços achados são os da corrida.';
       });
     } catch (e) {
@@ -149,6 +159,45 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
       });
       if (!auto) _snack(msg);
     }
+  }
+
+  /// Tempo proposto junto da distância (21/12): do começo do deslocamento até a entrega, pelos horários do card. Sem o fim, o da rota,
+  /// que não inclui a ida até o passageiro.
+  ({int total, int pickup, String why})? _proposedTime(int routeMin) {
+    final e = widget.editing;
+    final end = _endedAt;
+    if (end != null) {
+      // Aceita com o passageiro anterior a bordo: o deslocamento começou quando ele desceu
+      final chained = e?.travelStartAt != null && e?.acceptedAt == _acceptedAt.millisecondsSinceEpoch;
+      final from = chained ? DateTime.fromMillisecondsSinceEpoch(e!.travelStartAt!) : _acceptedAt;
+      final total = end.difference(from).inMinutes;
+      if (total > 0) {
+        String hm(DateTime d) => '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+        final go = _startedAt == null ? 0 : _startedAt!.difference(from).inMinutes.clamp(0, total);
+        return (total: total, pickup: go, why: 'do começo do deslocamento (${hm(from)}) até a entrega (${hm(end)})');
+      }
+    }
+    if (routeMin <= 0) return null;
+    final go = (_num(_pickupMin.text) ?? 0).round();
+    return (total: go + routeMin, pickup: go, why: go > 0 ? 'o da rota mais o do embarque' : 'só o da rota, sem o deslocamento até o embarque');
+  }
+
+  /// O que o app sabe do endereço que está no campo: leitura recusada, sem número ou vindo do GPS. Some quando o motorista mexe nele.
+  String? _addressHint({required bool pickup}) {
+    final e = widget.editing;
+    if (e == null) return null;
+    final text = (pickup ? _pickupAddress : _dropoffAddress).text.trim();
+    if (text != ((pickup ? e.pickupAddress : e.dropoffAddress) ?? '').trim()) return null;
+    if (text.isEmpty) {
+      final raw = pickup ? e.pickupAddressRaw : e.dropoffAddressRaw;
+      if (!e.readsAddress) return null;
+      return raw == null ? OfferRecord.addressUnread : '${OfferRecord.addressUnread}. A leitura foi: "$raw"';
+    }
+    return switch (e.addressNote(pickup: pickup)) {
+      'pelo GPS' => 'Da coordenada exata que o app da corrida mandou ao GPS.',
+      'sem número' => 'Sem número: a plataforma mostrou só a rua.',
+      _ => null,
+    };
   }
 
   Widget _routeButton() {
@@ -272,9 +321,12 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: Neon.red));
   }
 
-  InputDecoration _dec(String label, {String? hint, String? suffix}) => InputDecoration(
+  InputDecoration _dec(String label, {String? hint, String? suffix, String? helper}) => InputDecoration(
         labelText: label,
         hintText: hint,
+        helperText: helper,
+        helperMaxLines: 3,
+        helperStyle: AppText.caption.copyWith(color: helper != null && helper.startsWith('Da coordenada') ? Neon.textDim : Neon.amber),
         suffixText: suffix,
         isDense: true,
         filled: true,
@@ -493,14 +545,14 @@ class _ManualEntryScreenState extends State<ManualEntryScreen> {
                   controller: _pickupAddress,
                   focusNode: _pickupFocus,
                   style: TextStyle(color: Neon.white),
-                  decoration: _dec('Embarque'),
+                  decoration: _dec('Embarque', helper: _addressHint(pickup: true)),
                   onChanged: (_) => setState(() {})),
               const SizedBox(height: 10),
               TextFormField(
                   controller: _dropoffAddress,
                   focusNode: _dropoffFocus,
                   style: TextStyle(color: Neon.white),
-                  decoration: _dec('Destino'),
+                  decoration: _dec('Destino', helper: _addressHint(pickup: false)),
                   onChanged: (_) => setState(() {})),
               _routeButton(),
               _section('CICLO DA CORRIDA'),

@@ -992,6 +992,83 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _whatsNewItem(
+                  icon: Icons.fact_check_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'Conferir com a Lista da Uber e do inDrive (v1.5.146)',
+                  description:
+                      'No "+" do Histórico, "Conferir com a lista" agora lê também os prints do histórico da Uber e do '
+                      'inDrive (a plataforma é reconhecida pelo print). Como na 99: aceitar todos ou um por um, e desfazer '
+                      'depois. Na Uber, a distância e o tempo da viagem vêm da lista, e valor maior segue a regra do riscado. '
+                      'As listas não mostram o número: o endereço com número do card fica, e o card sem endereço recebe a rua '
+                      '— o número você informa se quiser. No inDrive, a lista mostra a hora do fim e o valor já sem a taxa de '
+                      '1%; o card continua com o valor oferecido. Endereço pelo GPS ou digitado por você não muda.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.percent_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Taxa de 1% do inDrive Guardada no Card (v1.5.146)',
+                  description:
+                      'O card criado pela tela da corrida aceita guarda a taxa que ela mostra ("Pagamento do serviço 1%"). '
+                      'Uma leitura acima da taxa normal (como "19%") é o 1% mal lido.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.card_giftcard_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Card de Recompensas da 99 Excluído Não Volta (v1.5.146)',
+                  description:
+                      'O card de recompensas que você excluir não é criado de novo ao abrir a central de ganhos da 99. '
+                      'Histórico de 21/12 corrigido: a corrida da Uber das 15:26 em um card só, com o destino e os horários '
+                      'certos; os cards da Uber das 15:30 (R\$ 0,00) e 16:04 (R\$ 17,05) excluídos; taxa de 1% nas corridas '
+                      'do inDrive das 07:10 e 16:17.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.fact_check_rounded,
+                  iconColor: Neon.okGreen,
+                  title: 'Cards da 99 Conferidos pela Lista da 99 (v1.5.145)',
+                  description:
+                      'No "+" do Histórico, "Conferir com a lista da 99": escolha os prints do "Histórico de corridas" dela, em '
+                      'qualquer ordem, mesmo com uma corrida cortada entre dois prints. O Amigão acha o card de cada corrida e '
+                      'mostra o que falta ou está diferente. Você aceita todos ou um por um, e depois de salvar dá para '
+                      'desfazer. Valor maior na lista é a compensação pela espera: o inicial fica riscado, seguido do ajustado. '
+                      'Endereço só entra com rua e número; se a lista não mostra o número, você informa. Nos cards da 99, a '
+                      'opção "Completar pelo print" saiu.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.wrong_location_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Endereço Lido Precisa de Rua e Número (v1.5.145)',
+                  description:
+                      'O endereço do card agora só vale com o tipo da rua, o nome e o número, ou com o nome de um lugar (escola, '
+                      'academia, shopping). O que não passa aparece como "Endereço não lido", e o nome de rua que o mapa mostra '
+                      'na navegação não troca mais o endereço certo. Rua que a própria plataforma mostra sem número fica com '
+                      'o aviso "sem número".',
+                ),
+                _whatsNewItem(
+                  icon: Icons.gps_fixed_rounded,
+                  iconColor: Neon.cyan,
+                  title: 'Endereço pelo GPS Quando a Leitura Falha (v1.5.145)',
+                  description:
+                      'Quando o app da corrida abre o Waze ou o Maps, o Amigão guarda a coordenada exata e usa o endereço dela '
+                      'no lugar do que não foi lido, com o aviso "pelo GPS". A lista da 99 não troca esse endereço. O número da '
+                      'casa vem do mapa e pode diferir um pouco. No celular, precisa de uma permissão dada uma vez pelo computador.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.schedule_rounded,
+                  iconColor: Neon.lilac,
+                  title: 'Distância e Tempo pelos Endereços (v1.5.145)',
+                  description:
+                      'Com o embarque e o destino preenchidos, o card sem distância recebe a da rota de carro, e o sem tempo, o '
+                      'do começo do deslocamento até a entrega, pelos horários do card.',
+                ),
+                _whatsNewItem(
+                  icon: Icons.emoji_events_rounded,
+                  iconColor: Neon.amber,
+                  title: 'Bônus da 99 Só no Dia em que Foi Ganho (v1.5.145)',
+                  description:
+                      'O bônus da 99 Completa que a plataforma paga no dia seguinte não entra mais como outro ganho: conta só no '
+                      'dia em que você o conquistou, com o valor que ela pagou.',
+                ),
+                _whatsNewItem(
                   icon: Icons.touch_app_rounded,
                   iconColor: Neon.lilac,
                   title: 'Barra do Mapa Maior e Contorno com Desfazer (v1.5.144)',
@@ -3889,6 +3966,20 @@ class OfferTile extends StatelessWidget {
     }
   }
 
+  /// "○ Rua X, 123" com "sem número" ou "pelo GPS" no fim; a leitura que não passou na regra ("Endereço não lido") fica em destaque.
+  Widget _addressLine(String mark, String text, String? note) {
+    final unread = text == OfferRecord.addressUnread;
+    return Row(children: [
+      Flexible(
+        child: Text('$mark $text',
+            style: TextStyle(color: unread ? Neon.amber : Neon.textDim, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+      if (note != null)
+        Text('  $note',
+            style: TextStyle(color: note == 'sem número' ? Neon.amber : Neon.cyan, fontSize: 11, fontWeight: FontWeight.w600)),
+    ]);
+  }
+
   /// Botão de mapa do card: o modo de trabalho deste aparelho decide onde abre o Street View/Rota (aqui ou no
   /// outro aparelho). O ícone ao lado envia sempre ao outro aparelho.
   /// "📮 Correios: Jardim Paraíso ⚠" sob o endereço (âmbar quando a plataforma mostrou outro bairro).
@@ -4296,19 +4387,16 @@ class OfferTile extends StatelessWidget {
                 ],
               ),
             ],
-            if (showAddresses &&
-                ((offer.pickupAddress ?? '').isNotEmpty || (offer.dropoffAddress ?? '').isNotEmpty)) ...[
+            if (showAddresses && (offer.addressLabel(pickup: true) ?? offer.addressLabel(pickup: false)) != null) ...[
               const SizedBox(height: 4),
-              if ((offer.pickupAddress ?? '').isNotEmpty) ...[
-                Text('○ ${offer.pickupAddress}',
-                    style: TextStyle(color: Neon.textDim, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
-                if (offer.pickupBairroCorreios != null)
+              if (offer.addressLabel(pickup: true) case final text?) ...[
+                _addressLine('○', text, offer.addressNote(pickup: true)),
+                if (offer.pickupBairroCorreios != null && text != OfferRecord.addressUnread)
                   _correiosLine(offer.pickupBairroCorreios!, offer.pickupBairroDiffers),
               ],
-              if ((offer.dropoffAddress ?? '').isNotEmpty) ...[
-                Text('● ${offer.dropoffAddress}',
-                    style: TextStyle(color: Neon.textDim, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
-                if (offer.dropoffBairroCorreios != null)
+              if (offer.addressLabel(pickup: false) case final text?) ...[
+                _addressLine('●', text, offer.addressNote(pickup: false)),
+                if (offer.dropoffBairroCorreios != null && text != OfferRecord.addressUnread)
                   _correiosLine(offer.dropoffBairroCorreios!, offer.dropoffBairroDiffers),
               ],
             ],

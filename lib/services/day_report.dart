@@ -642,7 +642,7 @@ class DayReport {
     b.writeln('\n[CORRIDAS ACEITAS] plataforma;valor_pago_ao_motorista;tarifa;taxa_%;aceite;inicio;fim;km;min_previstos;situacao;embarque;destino;custo_operacional;taxa_deslocamento_paga');
     for (final o in accepted) {
       b.writeln('${o.source};${o.netPrice.toStringAsFixed(2)};${o.price.toStringAsFixed(2)};${o.feePct.toStringAsFixed(1)};${_ms(o.acceptedAt)};${_ms(o.tripStartedAt)};${_ms(o.tripEndedAt ?? o.canceledAt)};'
-          '${o.totalKm.toStringAsFixed(1)};${o.totalMin};${_status(o)};${o.pickupAddress ?? '-'};${o.dropoffAddress ?? '-'};'
+          '${o.totalKm.toStringAsFixed(1)};${o.totalMin};${_status(o)};${o.addressLabel(pickup: true) ?? '-'};${o.addressLabel(pickup: false) ?? '-'};'
           '${(o.operatingCost ?? 0).toStringAsFixed(2)};${o.isCanceled ? o.cancelFee.toStringAsFixed(2) : '0.00'}');
     }
     b.writeln('\n[SERIE_RH — R\$/h trabalhado (sem as pausas) ao fim de cada corrida concluída] horario;R\$/h');
@@ -701,7 +701,7 @@ class DayReport {
     b.writeln('\nCorridas concluídas:');
     for (final o in completed) {
       b.writeln('  ${_ms(o.tripStartedAt)}–${_ms(o.tripEndedAt)}  ${o.source.padRight(7)} ${brl(o.netPrice).padLeft(10)}  '
-          '${o.pickupAddress ?? '-'} → ${o.dropoffAddress ?? '-'}');
+          '${o.addressLabel(pickup: true) ?? '-'} → ${o.addressLabel(pickup: false) ?? '-'}');
     }
     if (acceptedNotStarted.isNotEmpty || canceled.isNotEmpty) {
       b.writeln('\nNão concluídas: ${acceptedNotStarted.length} aceita(s) sem início, ${canceled.length} cancelada(s).');

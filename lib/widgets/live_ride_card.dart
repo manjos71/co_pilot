@@ -65,7 +65,7 @@ class LiveRideCard extends StatelessWidget {
         '${phasePred > 0 ? ' de $phasePred' : ''} min';
     final source = live.nav != null ? live.nav!.app : (live.hasPrediction ? 'previsão' : null);
     final endLine = source == null ? null : 'fim ~${DayReport.hhmm(live.endAt)} · $source';
-    final place = onTrip ? r.dropoffAddress : (r.pickupAddress ?? r.dropoffAddress);
+    final place = r.addressLabel(pickup: !onTrip);
     final logo = _logos[r.source];
 
     return Pressable(
@@ -148,7 +148,7 @@ class LiveRideCard extends StatelessWidget {
                 ],
               ),
             ),
-            if (place != null && place.trim().isNotEmpty) ...[
+            if (place != null) ...[
               const SizedBox(height: 4),
               Text('${onTrip ? 'Destino' : 'Embarque'}: $place',
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.caption.copyWith(color: Neon.textDim)),

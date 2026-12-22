@@ -21,6 +21,7 @@ class MainActivity : FlutterActivity() {
     private var pendingAttachmentResult: MethodChannel.Result? = null
     private var pendingTripResult: MethodChannel.Result? = null
     private var pendingTripPrintsResult: MethodChannel.Result? = null
+    private var pendingListPrintsResult: MethodChannel.Result? = null
     private var pendingGoogleResult: MethodChannel.Result? = null
     private lateinit var store: Store
     private var pendingCameraResult: MethodChannel.Result? = null
@@ -148,6 +149,13 @@ class MainActivity : FlutterActivity() {
                 return
             }
             readTripPrints(uris.take(3), cb)
+        } else if (requestCode == REQUEST_CODE_PICK_LIST_PRINTS) {
+            val cb = pendingListPrintsResult
+            pendingListPrintsResult = null
+            val uris = LinkedHashSet<String>()
+            data?.clipData?.let { c -> for (i in 0 until c.itemCount) uris.add(c.getItemAt(i).uri.toString()) }
+            if (uris.isEmpty()) data?.data?.let { uris.add(it.toString()) }
+            cb?.success(if (resultCode == Activity.RESULT_OK) uris.toList() else emptyList<String>())
         } else if (requestCode == REQUEST_CODE_PICK_TRIP) {
             val cb = pendingTripResult
             pendingTripResult = null
@@ -321,9 +329,16 @@ class MainActivity : FlutterActivity() {
                     // Km de carro entre o embarque e o destino do card (18/12): Geocoder + rota do OpenStreetMap
                     val from = call.argument<String>("from").orEmpty()
                     val to = call.argument<String>("to").orEmpty()
+                    // Coordenada que o app da corrida mandou ao GPS: exata, vale no lugar do endereço procurado
+                    fun exact(leg: String, label: String): RouteDistance.Point? {
+                        val lat = call.argument<Number>(leg + "Lat")?.toDouble() ?: return null
+                        val lng = call.argument<Number>(leg + "Lng")?.toDouble() ?: return null
+                        return RouteDistance.Point(lat, lng, label.ifBlank { "ponto do GPS" })
+                    }
+                    val fromAt = exact("from", from); val toAt = exact("to", to)
                     Thread {
                         val r: Map<String, Any> = try {
-                            val x = RouteDistance.compute(this, from, to)
+                            val x = RouteDistance.compute(this, from, to, fromAt, toAt)
                             DiagLog.log("ROTA", "${x.km} km (~${x.min} min) de \"${x.from.label}\" até \"${x.to.label}\"")
                             mapOf("ok" to true, "km" to x.km, "min" to x.min, "from" to x.from.label, "to" to x.to.label)
                         } catch (e: RouteDistance.Failure) {
@@ -592,6 +607,84 @@ class MainActivity : FlutterActivity() {
                         pendingTripPrintsResult = null
                         result.success(mapOf("success" to false, "message" to "Não foi possível abrir os prints: ${e.message}"))
                     }
+                }
+
+                // Conferência com a lista da 99 (21/12): escolher os prints, ler um a um (a tela mostra o andamento), comparar com o
+                // histórico e gravar só o que o motorista aceitou
+                "pickListPrints" -> {
+                    pendingListPrintsResult = result
+                    try {
+                        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            type = "image/*"
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                                    android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:DCIM/Screenshots"))
+                            }
+                        }, REQUEST_CODE_PICK_LIST_PRINTS)
+                    } catch (e: Exception) {
+                        pendingListPrintsResult = null
+                        result.error("PICK", "Não foi possível abrir os prints: ${e.message}", null)
+                    }
+                }
+                "readListPrint" -> {
+                    val uri = Uri.parse(call.argument<String>("uri").orEmpty())
+                    Thread {
+                        val r: Map<String, Any?> = try {
+                            val lines = ListPrintReader.read(this, uri)
+                            val height = ListPrintReader.height(this, uri)
+                            DiagLog.init(this)
+                            // A lista da Uber ou do inDrive tem outra cara: cada uma com a sua leitura
+                            when (val app = RideListApps.detect(lines)) {
+                                RideListApps.UBER, RideListApps.INDRIVE -> {
+                                    val page = if (app == RideListApps.UBER) RideListApps.parseUber(lines, height) else RideListApps.parseInDrive(lines, height)
+                                    DiagLog.log("LISTA99", "print ${if (app == RideListApps.INDRIVE) "do" else "da"} $app: ${page.items.size} corrida(s)${if (page.top.isNotEmpty()) " + o resto da de cima" else ""}")
+                                    mapOf("ok" to true, "rides" to page.items.size, "app" to app, "page" to RideListApps.toJson(page))
+                                }
+                                else -> {
+                                    val page = RideList99.parse(lines, height)
+                                    DiagLog.log("LISTA99", "print: ${page.rides.size} corrida(s)${if (page.top != null) " + o resto da de cima" else ""}")
+                                    mapOf("ok" to true, "rides" to page.rides.size, "app" to "99", "page" to RideList99.toJson(page))
+                                }
+                            }
+                        } catch (e: Exception) {
+                            DiagLog.log("LISTA99", "print não lido: ${e.message}")
+                            mapOf("ok" to false, "message" to ListPrintReader.reason(e))
+                        }
+                        runOnUiThread { result.success(r) }
+                    }.start()
+                }
+                "reviewList99" -> {
+                    val pages = call.argument<List<String>>("pages").orEmpty()
+                    Thread {
+                        val r: Map<String, Any?>? = try {
+                            val v = store.reviewLists(pages)
+                            DiagLog.log("LISTA99", "${v.items.size} corrida(s): ${v.items.count { it.card != null }} com card, ${v.items.count { it.changes.isNotEmpty() }} com proposta, " +
+                                "${v.missing.size} só no Amigão, ${v.lost} sem data")
+                            RideList99.toMap(v)
+                        } catch (e: Exception) {
+                            DiagLog.log("LISTA99", "conferência falhou: ${e.message}"); null
+                        }
+                        runOnUiThread { if (r != null) result.success(r) else result.error("REVIEW", "Não foi possível comparar com o histórico.", null) }
+                    }.start()
+                }
+                "applyList99" -> {
+                    val items = call.argument<List<Map<*, *>>>("items").orEmpty()
+                    val (changed, created) = store.applyList99(items)
+                    DiagLog.log("LISTA99", "aceito: $changed card(s) alterado(s), $created criado(s)")
+                    result.success(mapOf("changed" to changed, "created" to created))
+                }
+                "undoList99" -> {
+                    val r = store.undoList99()
+                    if (r != null) DiagLog.log("LISTA99", "desfeito: ${r.first} card(s), ${r.second} ficaram")
+                    result.success(r?.let { mapOf("undone" to it.first, "kept" to it.second) })
+                }
+                // Endereço digitado passa pela mesma regra das leituras: tipo de logradouro, nome e número, ou o nome de um lugar
+                "checkAddress" -> {
+                    val text = CardAddress.tidy(call.argument<String>("text"))
+                    val kind = CardAddress.classify("99", text)
+                    result.success(mapOf("text" to text, "ok" to (kind == CardAddress.Kind.NUMBERED || kind == CardAddress.Kind.PLACE), "kind" to kind.name))
                 }
 
                 "importTripImage" -> {
@@ -1342,6 +1435,7 @@ class MainActivity : FlutterActivity() {
         const val REQUEST_CODE_PICK_ATTACHMENT = 1005
         const val REQUEST_CODE_PICK_TRIP = 1006
         const val REQUEST_CODE_PICK_TRIP_PRINTS = 1007
+        const val REQUEST_CODE_PICK_LIST_PRINTS = 1008
         const val REQUEST_CODE_CAMERA = 903
     }
 }

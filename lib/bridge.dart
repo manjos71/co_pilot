@@ -537,6 +537,14 @@ class OfferRecord {
     this.note,
     this.pickupAddress,
     this.dropoffAddress,
+    this.pickupAddressRaw,
+    this.dropoffAddressRaw,
+    this.pickupAddressVia,
+    this.dropoffAddressVia,
+    this.pickupNoNumber = false,
+    this.dropoffNoNumber = false,
+    this.pickupPoint,
+    this.dropoffPoint,
     this.pickupBairroCorreios,
     this.pickupBairroDiffers = false,
     this.dropoffBairroCorreios,
@@ -639,6 +647,42 @@ class OfferRecord {
   final String? note; // observação / descrição do bônus
   final String? pickupAddress;
   final String? dropoffAddress;
+
+  /// Leitura que não passou na regra do endereço (tipo de logradouro, nome e número, ou o nome de um lugar): o campo fica vazio e
+  /// a tela avisa [addressUnread]. Só ajuda a preencher, na edição.
+  final String? pickupAddressRaw;
+  final String? dropoffAddressRaw;
+
+  /// Quem escreveu o endereço: 'manual' (motorista), 'gps' (coordenada que o app da corrida mandou ao Waze ou Maps), 'detalhes'
+  /// (tela de detalhes da corrida), 'lista' (lista da 99) ou null (oferta).
+  final String? pickupAddressVia;
+  final String? dropoffAddressVia;
+
+  /// Rua sem número: a própria plataforma mostrou assim.
+  final bool pickupNoNumber;
+  final bool dropoffNoNumber;
+
+  /// Coordenada exata que o app da corrida mandou ao GPS.
+  final GeoPoint? pickupPoint;
+  final GeoPoint? dropoffPoint;
+
+  static const addressUnread = 'Endereço não lido';
+
+  /// O app deveria ter lido o endereço deste card? Bônus e card feito pelo motorista não avisam.
+  bool get readsAddress => !isBonus && !manual;
+
+  /// Embarque ou destino para a tela: o endereço, [addressUnread], ou null quando não há o que dizer.
+  String? addressLabel({required bool pickup}) {
+    final a = (pickup ? pickupAddress : dropoffAddress)?.trim() ?? '';
+    return a.isNotEmpty ? a : (readsAddress ? addressUnread : null);
+  }
+
+  /// "pelo GPS" ou "sem número"; null = nada a dizer.
+  String? addressNote({required bool pickup}) {
+    if ((pickup ? pickupAddress : dropoffAddress)?.trim().isEmpty ?? true) return null;
+    if ((pickup ? pickupAddressVia : dropoffAddressVia) == 'gps') return 'pelo GPS';
+    return (pickup ? pickupNoNumber : dropoffNoNumber) ? 'sem número' : null;
+  }
 
   /// Bairro dos Correios (base de CEP) do embarque/destino; [pickupBairroDiffers] = a plataforma mostrou outro.
   final String? pickupBairroCorreios;
@@ -766,6 +810,14 @@ class OfferRecord {
       note: note,
       pickupAddress: pickupAddress,
       dropoffAddress: dropoffAddress,
+      pickupAddressRaw: pickupAddressRaw,
+      dropoffAddressRaw: dropoffAddressRaw,
+      pickupAddressVia: pickupAddressVia,
+      dropoffAddressVia: dropoffAddressVia,
+      pickupNoNumber: pickupNoNumber,
+      dropoffNoNumber: dropoffNoNumber,
+      pickupPoint: pickupPoint,
+      dropoffPoint: dropoffPoint,
       pickupBairroCorreios: pickupBairroCorreios,
       pickupBairroDiffers: pickupBairroDiffers,
       dropoffBairroCorreios: dropoffBairroCorreios,
@@ -833,6 +885,14 @@ class OfferRecord {
         note: m['note'] as String?,
         pickupAddress: m['pickupAddress'] as String?,
         dropoffAddress: m['dropoffAddress'] as String?,
+        pickupAddressRaw: m['pickupAddressRaw'] as String?,
+        dropoffAddressRaw: m['dropoffAddressRaw'] as String?,
+        pickupAddressVia: m['pickupAddressVia'] as String?,
+        dropoffAddressVia: m['dropoffAddressVia'] as String?,
+        pickupNoNumber: (m['pickupNoNumber'] as bool?) ?? false,
+        dropoffNoNumber: (m['dropoffNoNumber'] as bool?) ?? false,
+        pickupPoint: GeoPoint.of(m['pickupLat'], m['pickupLng']),
+        dropoffPoint: GeoPoint.of(m['dropoffLat'], m['dropoffLng']),
         pickupBairroCorreios: (m['pickupBairroCorreios'] as String?)?.trim().isEmpty ?? true
             ? null
             : (m['pickupBairroCorreios'] as String).trim(),
@@ -976,6 +1036,38 @@ class Native {
   static Future<Map<String, dynamic>?> pickTripPrints() async {
     final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('pickTripPrints');
     return r?.map((k, v) => MapEntry(k.toString(), v));
+  }
+
+  /// Conferência com a lista da 99: prints escolhidos juntos (vazio = nenhum).
+  static Future<List<String>> pickListPrints() async =>
+      (await _channel.invokeMethod<List<dynamic>>('pickListPrints') ?? const []).cast<String>();
+
+  /// Lê um print da lista: {ok, rides, page} ou {ok: false, message}.
+  static Future<Map<String, dynamic>> readListPrint(String uri) async {
+    final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('readListPrint', {'uri': uri});
+    return r?.map((k, v) => MapEntry(k.toString(), v)) ?? const {'ok': false};
+  }
+
+  /// Prints lidos ([pages]) contra o histórico. Não grava nada.
+  static Future<Map<dynamic, dynamic>> reviewList99(List<String> pages) async =>
+      await _channel.invokeMethod<Map<dynamic, dynamic>>('reviewList99', {'pages': pages}) ?? const {};
+
+  /// Grava o que o motorista aceitou: (cards alterados, cards criados).
+  static Future<(int, int)> applyList99(List<Map<String, dynamic>> items) async {
+    final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('applyList99', {'items': items});
+    return ((r?['changed'] as num?)?.toInt() ?? 0, (r?['created'] as num?)?.toInt() ?? 0);
+  }
+
+  /// Desfaz a última conferência: (cards desfeitos, cards que mudaram depois e ficaram); null = nada a desfazer.
+  static Future<(int, int)?> undoList99() async {
+    final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('undoList99');
+    return r == null ? null : ((r['undone'] as num?)?.toInt() ?? 0, (r['kept'] as num?)?.toInt() ?? 0);
+  }
+
+  /// Endereço digitado pela regra do app: [ok] com tipo de logradouro, nome e número, ou o nome de um lugar.
+  static Future<({String text, bool ok})> checkAddress(String text) async {
+    final r = await _channel.invokeMethod<Map<dynamic, dynamic>>('checkAddress', {'text': text});
+    return (text: (r?['text'] as String?) ?? text, ok: r?['ok'] == true);
   }
 
   /// Caminho reverso: escolhe o print dos detalhes de uma corrida e devolve os campos lidos (ou null).
@@ -1410,9 +1502,15 @@ class Native {
   /// Abre a tela do Android que libera o acesso a notificações para o Amigão.
   static Future<bool> openNavEtaAccess() async => await _channel.invokeMethod<bool>('openNavEtaAccess') ?? false;
 
-  /// Km de carro do [from] até o [to] (Geocoder do Android + rota do OpenStreetMap). Falha → [RouteError].
-  static Future<RouteInfo> routeDistance(String from, String to) async {
-    final m = await _channel.invokeMethod<Map<dynamic, dynamic>>('routeDistance', {'from': from, 'to': to});
+  /// Km de carro do [from] até o [to] (Geocoder do Android + rota do OpenStreetMap). A coordenada exata ([fromAt], [toAt]), quando
+  /// o app da corrida a mandou ao GPS, vale no lugar do endereço procurado. Falha → [RouteError].
+  static Future<RouteInfo> routeDistance(String from, String to, {GeoPoint? fromAt, GeoPoint? toAt}) async {
+    final m = await _channel.invokeMethod<Map<dynamic, dynamic>>('routeDistance', {
+      'from': from,
+      'to': to,
+      if (fromAt != null) ...{'fromLat': fromAt.lat, 'fromLng': fromAt.lng},
+      if (toAt != null) ...{'toLat': toAt.lat, 'toLng': toAt.lng},
+    });
     if (m == null || m['ok'] != true) {
       throw RouteError((m?['code'] as String?) ?? 'error',
           (m?['message'] as String?)?.trim().isNotEmpty == true ? m!['message'] as String : 'Não foi possível calcular a rota agora.');
@@ -1653,6 +1751,20 @@ class NavEtaInfo {
         remainingKm: (m['km'] as num?)?.toDouble(),
         peer: m['peer'] == true,
       );
+}
+
+/// Coordenada que o app da corrida mandou ao GPS.
+class GeoPoint {
+  const GeoPoint(this.lat, this.lng);
+  final double lat;
+  final double lng;
+
+  static GeoPoint? of(Object? lat, Object? lng) => lat is num && lng is num ? GeoPoint(lat.toDouble(), lng.toDouble()) : null;
+
+  @override
+  bool operator ==(Object other) => other is GeoPoint && other.lat == lat && other.lng == lng;
+  @override
+  int get hashCode => Object.hash(lat, lng);
 }
 
 /// Rota de carro entre dois endereços: [km] e [min] (sem trânsito), com os endereços como o mapa os achou.
